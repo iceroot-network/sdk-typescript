@@ -164,12 +164,28 @@ test("the checked path refuses a well-formed message that breaks a rule, with th
   }
 });
 
-test("the plain path refuses sign-in text of version 2 and of version 1, and signs other text", () => {
+test("the plain path refuses sign-in text of version 2 and of version 1, and signs other text", async () => {
   const chain = chainOf("iceroot-devnet");
   const key = keyOf("signer");
+  // A sign-in message of version 1, built as the Solar-compatible profile's sign-in builds it.
+  const solar = sdk.profiles.devnet({ relays: ["http://127.0.0.1:4003/api"] });
+  const wallet = await sdk.Keys.fromLegacyPassphrase("probe passphrase", solar);
   try {
     const message = id.IdSignIn.build(chain, request(key));
+    const version1 = [ORIGIN, "https://other.example"].map((origin) =>
+      sdk.SignIn.build(
+        {
+          origin,
+          publicKey: wallet.publicKey,
+          nonce: NONCE,
+          issuedAt: new Date("2026-09-27T10:00:00Z"),
+          expiresAt: new Date("2026-09-27T10:05:00Z"),
+        },
+        solar,
+      ),
+    );
     const texts = [
+      ...(await Promise.all(version1)),
       message,
       id.IdSignIn.build(chain, request(key, { origin: "https://other.example" })),
       id.IdSignIn.build(chainOf("iceroot-testnet"), request(key)),
@@ -195,6 +211,7 @@ test("the plain path refuses sign-in text of version 2 and of version 1, and sig
     // Bytes that are not UTF-8 text are no message: they could be a transaction's.
     assert.throws(() => id.IdMessages.sign(key, chain, new Uint8Array([0xff, 0x03, 0x5a, 0x01])), sdk.InvalidArgument);
   } finally {
+    await wallet.release();
     key.release();
   }
 });
