@@ -21,6 +21,14 @@
 //   - the three transactions of the native results: the draft the module builds equals the one
 //     native Rust builds (id, unsigned bytes, signing payload, fee, floor, length), and the
 //     transaction signed in the module decodes in Heartwood's decoder as what it was built as.
+//   - the rest of the surface, with plain values: a key from the platform's generator, a proof of
+//     possession for each role (inside the transactions that carry them), a ceremony from a chain,
+//     an authorization's currency, the chain's identity and address checks.
+//
+// The report's `signed` lists every transaction the module signed (hex, with the phrase account
+// that signs it or the ceremony it is under). scripts/check-id-signatures.mjs hands the list to
+// native Rust, which verifies each signature and each proof of possession with Heartwood's
+// verifier: the signatures made in WebAssembly are checked there, not only decoded.
 
 (function () {
   "use strict";
@@ -92,6 +100,7 @@
     var sdk = ctx.sdk;
     var failures = [];
     var tally = {};
+    var signed = [];
     var profile = sdk.profiles.idDevnet({ relays: ["http://127.0.0.1:4003/api"] });
 
     function count(name, by) {
@@ -343,6 +352,10 @@
           addresses.refused += 1;
         } else {
           equal("I01 " + record.note, error === undefined ? bytes : String(error), record.output.address);
+          if (input.network_prefix === "tice") {
+            equal("I01 " + record.note + " (chain parse)", bytesToHex(firstChain.parseAddress(input.text)), record.output.address);
+            count("chain.parseAddress");
+          }
           addresses.parsed += 1;
         }
       } else if (record.op === "address_from_key") {
@@ -570,6 +583,7 @@
       equal(label + " (members)", draft.summary.members, build.members);
 
       var transaction = draft.sign(signer);
+      signed.push({ label: label, hex: transaction.hex, account: scenario.sender, ceremony: null });
       var again = draft.sign(signer);
       equal(label + " (signed id)", transaction.id, build.id);
       equal(label + " (signed length)", transaction.bytes.length, build.length);
@@ -596,6 +610,118 @@
       }
       count("transactions signed and decoded");
     }
+
+    // ---- the rest of the surface, with plain values -------------------------------------------
+
+    // A key from the platform's generator signs; its transaction carries the key and is checked
+    // natively against it.
+    var made = id.IdKey.generate();
+    var sibling = id.IdKey.generate();
+    var third = id.IdKey.generate();
+    equal("a generated key (address bytes)", bytesToHex(chain.parseAddress(made.address("tice"))), made.addressBytes);
+    equal("a generated key differs from another", made.publicKey !== sibling.publicKey, true);
+    var generatedBuilder = id.IdBuilder.create(chain, id.FeeSchedule.firstMilestone(), made.address("tice"), 1n);
+    var generatedDraft = generatedBuilder.burn(5n);
+    var generatedTx = generatedDraft.sign(made);
+    equal("a generated key signs (id)", generatedTx.id, generatedDraft.id);
+    equal("a generated key signs (carried key)", id.IdTransaction.decode(generatedTx.bytes).summary("tice").carriedKey, true);
+    signed.push({ label: "burn by a generated key", hex: generatedTx.hex, account: null, ceremony: null });
+    count("generated keys signed");
+
+    // A proof of possession for each role, inside the transaction that carries it.
+    var sender1 = id.IdBuilder.create(chain, id.FeeSchedule.firstMilestone(), made.address("tice"), 1n);
+    var proofs = [
+      ["second", sender1.secondKeyRegister(sender1.prove("second", sibling))],
+      ["account (rotation)", sender1.keyRotate("account", sender1.prove("account", sibling))],
+      ["second (rotation)", sender1.keyRotate("second", sender1.prove("second", sibling))],
+      ["consensus (update)", sender1.validatorUpdate("consensus", sender1.prove("consensus", sibling))],
+      ["node (update)", sender1.validatorUpdate("node", sender1.prove("node", sibling))],
+    ];
+    proofs.forEach(function (entry) {
+      var proof = sender1.prove(entry[0].split(" ")[0], sibling);
+      equal("a proof (" + entry[0] + ") is a signature of the key's size", [proof.publicKey.length, proof.proof.length > 0], [3904, true]);
+      var tx = entry[1].sign(made);
+      equal("a proof (" + entry[0] + ") reads back", id.IdTransaction.decode(tx.bytes).id, entry[1].id);
+      signed.push({ label: "proof of the role " + entry[0], hex: tx.hex, account: null, ceremony: null });
+      count("proofs");
+    });
+
+    // Both proofs of a validator's registration, in the genesis block under the ceremony.
+    var ceremonyNonce = "09".repeat(32);
+    var ceremony = id.IdCeremony.forChain(chain, ceremonyNonce);
+    var genesis = id.IdBuilder.forCeremony(ceremony, made.address("tice"), 1n);
+    var registration = genesis.validatorRegister("alpha", genesis.prove("consensus", sibling), genesis.prove("node", third));
+    signed.push({ label: "validator registration in the genesis block", hex: registration.sign(made).hex, account: null, ceremony: ceremony.id });
+    count("proofs", 2);
+
+    // The ceremony of a chain is the ceremony its fields derive.
+    var derived = id.IdCeremony.derive({
+      chainId: chain.summary.chainId,
+      hrp: "tice",
+      networkName: chain.summary.name,
+      epochSeconds: chain.summary.epochSeconds,
+      nonce: ceremonyNonce,
+    });
+    equal("IdCeremony.forChain equals IdCeremony.derive", ceremony.id, derived.id);
+    equal("IdCeremony.fromId reads the id back", id.IdCeremony.fromId(chain, ceremony.id).id, ceremony.id);
+
+    // An authorization holds while the holder's nonce is unchanged and the height is below the expiry.
+    var lapse = id.NameAuthorization.create(chain, {
+      name: "alice",
+      holder: keys[0].address("tice"),
+      claimant: keys[1].address("tice"),
+      holderNonce: 5n,
+      expiry: 100,
+    });
+    lapse.checkCurrent(5n, 99n);
+    count("authorization checks");
+    [
+      ["a holder's nonce that moved on", 6n, 99n, "stale-authorization"],
+      ["a height at the expiry", 5n, 100n, "authorization-expired"],
+    ].forEach(function (entry) {
+      var error = refusal(entry[0], function () {
+        lapse.checkCurrent(entry[1], entry[2]);
+      });
+      if (error !== undefined) {
+        equal(entry[0] + " (code)", error.code, "BuildRefused");
+        equal(entry[0] + " (problem)", error.details.problem, entry[3]);
+      }
+      count("authorization checks");
+    });
+
+    // The chain's identity: its own values hold, another stored chain's genesis hash is refused.
+    chain.checkIdentity("27668", native.network.genesisHash);
+    var otherChain = refusal("the genesis hash of another chain", function () {
+      chain.checkIdentity("27668", "745c690eeb2919b8eb82643a220ac49d880e8765d9bc134aa88ca69e0c7d30eb");
+    });
+    if (otherChain !== undefined) {
+      equal("the genesis hash of another chain (code)", otherChain.code, "ChainMismatch");
+    }
+    var otherId = refusal("the id of another chain", function () {
+      chain.checkIdentity("27669", native.network.genesisHash);
+    });
+    if (otherId !== undefined) {
+      equal("the id of another chain (code)", otherId.code, "ChainMismatch");
+    }
+    equal("chain.parseAddress reads an account's address", bytesToHex(chain.parseAddress(native.accounts[0].address)), native.accounts[0].addressBytes);
+    equal("chain.addressText writes it back", chain.addressText(native.accounts[0].addressBytes), native.accounts[0].address);
+    var foreign = refusal("an address of another prefix", function () {
+      chain.parseAddress(id.IdAddress.text("ice", native.accounts[0].addressBytes));
+    });
+    if (foreign !== undefined) {
+      equal("an address of another prefix (code)", foreign.code, "InvalidAddress");
+    }
+
+    // A schedule serialized with JSON.stringify makes the same schedule again.
+    var first = id.FeeSchedule.firstMilestone();
+    var again = id.FeeSchedule.fromValues(JSON.stringify(first));
+    equal("a fee schedule round trip", again.toJSON(), first.toJSON());
+    equal("a fee schedule round trip (floor)", again.floor("transfer", 5426, 1), first.floor("transfer", 5426, 1));
+    count("fee schedule round trips");
+
+    made.release();
+    sibling.release();
+    third.release();
 
     // ---- ordinary refusals of well-formed requests -------------------------------------------
 
@@ -653,7 +779,7 @@
       held.release();
     });
 
-    return { ok: failures.length === 0, failures: failures.slice(0, 20), failureCount: failures.length, tally: tally };
+    return { ok: failures.length === 0, failures: failures.slice(0, 20), failureCount: failures.length, tally: tally, signed: signed };
   }
 
   globalThis.IceRootIdChecks = { run: run };

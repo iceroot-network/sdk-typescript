@@ -63,6 +63,11 @@ required-features = ["fixed-aux"]
 [[example]]
 name = "id_vectors"
 
+# The native side of the signature check (scripts/check-id-signatures.mjs): Heartwood's verifier
+# applied to the transactions that the module signed.
+[[example]]
+name = "id_verify"
+
 # The native side of the vote library's differential test (scripts/check-differential.mjs).
 [[example]]
 name = "vote_differential"

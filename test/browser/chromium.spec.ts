@@ -80,6 +80,11 @@ test("every vector of the IceRoot chain's formats and the three transactions run
     "I10 records": 15,
     "I14 records": 68,
     "transactions signed and decoded": 3,
+    "generated keys signed": 1,
+    "proofs": 7,
+    "authorization checks": 3,
+    "chain.parseAddress": 12,
+    "fee schedule round trips": 1,
   });
 });
 

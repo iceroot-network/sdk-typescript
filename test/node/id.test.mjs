@@ -17,7 +17,7 @@ import * as webSdk from "../../dist/web/index.js";
 import { dist, root } from "./helpers.mjs";
 
 const VECTORS = join(root, "test", "vectors");
-const FIXTURES = join(root, "..", "sdk-rust", "crates", "iceroot-sdk-api", "tests", "fixtures", "v2");
+const FIXTURES = join(root, "test", "fixtures", "v2");
 const GENESIS = "745c690eeb2919b8eb82643a220ac49d880e8765d9bc134aa88ca69e0c7d30eb";
 
 const text = (file) => readFileSync(join(VECTORS, "id", file), "utf8");
@@ -47,6 +47,17 @@ test("the copied vector files are byte for byte the stored ones", () => {
   }
 });
 
+test("the copied recorded answers are byte for byte the stored ones", () => {
+  const manifest = JSON.parse(readFileSync(join(FIXTURES, "manifest.json"), "utf8"));
+  const names = Object.keys(manifest.files);
+  assert.ok(names.length > 30);
+  for (const name of names) {
+    const bytes = readFileSync(join(FIXTURES, name));
+    assert.equal(bytes.length, manifest.files[name].bytes, name);
+    assert.equal(createHash("sha256").update(bytes).digest("hex"), manifest.files[name].sha256, name);
+  }
+});
+
 test("the vectors, the three transactions and their decodes in the Node build", async () => {
   const report = await globalThis.IceRootIdChecks.run({ sdk, id, files: files() });
   assert.deepEqual(report.failures, []);
@@ -54,6 +65,14 @@ test("the vectors, the three transactions and their decodes in the Node build", 
   assert.equal(report.tally["I02 transactions"], 26);
   assert.equal(report.tally["I03 signing payloads"], 22);
   assert.equal(report.tally["transactions signed and decoded"], 3);
+  // The rest of the surface: the generated key, the proofs, the checks of plain values.
+  assert.equal(report.tally["generated keys signed"], 1);
+  assert.equal(report.tally["proofs"], 7);
+  assert.equal(report.tally["authorization checks"], 3);
+  assert.equal(report.tally["chain.parseAddress"], 12);
+  assert.equal(report.tally["fee schedule round trips"], 1);
+  // Every transaction listed here is verified in native Rust by scripts/check-id-signatures.mjs.
+  assert.equal(report.signed.length, 10);
 });
 
 test("the same checks in the browser build run as a second module instance", async () => {
@@ -212,6 +231,25 @@ function relayTransport(routes) {
 }
 
 const RELAY = "http://127.0.0.1:4003/api";
+
+test("the fee schedule is read from the configuration and from the next block's fees, and serializes", () => {
+  const expected = 40562500000000000n;
+  const fromConfiguration = id.FeeSchedule.fromConfiguration(json("network-configuration.full-milestone.answer.json"));
+  const fromFees = id.FeeSchedule.fromNextBlockFees(json("network-fees.answer.json"));
+  assert.equal(fromConfiguration.floor("transfer", 5426, 1), expected);
+  assert.equal(fromFees.floor("transfer", 5426, 1), expected);
+  assert.equal(fromFees.floor("burn", 1000, 1), 0n);
+  // The same schedule from the answer as text, and from the session that checked the relay.
+  assert.deepEqual(id.FeeSchedule.fromConfiguration(fixture("network-configuration.full-milestone.answer.json").toString("utf8")).toJSON(), fromConfiguration.toJSON());
+  assert.deepEqual(checkedSession("network-configuration.full-milestone.answer.json").feeSchedule().toJSON(), fromConfiguration.toJSON());
+  // JSON.stringify gives the values, with the base rate as a decimal string, and they read back.
+  const values = JSON.parse(JSON.stringify(fromFees));
+  assert.equal(typeof values.minFee, "string");
+  assert.deepEqual(id.FeeSchedule.fromValues(values).toJSON(), fromFees.toJSON());
+  assert.equal(id.FeeSchedule.fromValues(JSON.stringify(fromFees)).floor("transfer", 5426, 1), expected);
+  // A configuration without the fee values gives no schedule.
+  assert.throws(() => id.FeeSchedule.fromConfiguration(json("network-configuration.answer.json")), (error) => error.code === "FeeUnavailable");
+});
 
 test("a relay is asked its network and its configuration, then serves the routes", async () => {
   const { transport, sent } = relayTransport({

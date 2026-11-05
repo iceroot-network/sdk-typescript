@@ -1,0 +1,168 @@
+{
+ "files": {
+  "account-balance.answer.json": {
+   "bytes": 402,
+   "sha256": "9ab71b75f52786bf13158e5ad850037d4c62f5193f5eb173a10118968432ff66"
+  },
+  "account-balance.request.json": {
+   "bytes": 191,
+   "sha256": "1b8cdb0fad33ab48f756afc7029ae28cc49f1cb74d233f365006103ac8bd259f"
+  },
+  "account-details.answer.json": {
+   "bytes": 353,
+   "sha256": "dbc9d62a572c04f4fd8ea69d99f13a7c0948ee21ea1ea57aca9d427f7e8ddc86"
+  },
+  "account-details.new.answer.json": {
+   "bytes": 354,
+   "sha256": "1aa3d82d7242603d8ba1e182aa35d0c6b000a4a568f19308133ec70e27f87c81"
+  },
+  "account-details.request.json": {
+   "bytes": 191,
+   "sha256": "1b8cdb0fad33ab48f756afc7029ae28cc49f1cb74d233f365006103ac8bd259f"
+  },
+  "asset-list.answer.json": {
+   "bytes": 774,
+   "sha256": "9a4320171ca2c85c04208e9ddb568bbb85dcac8b93861e398570c8517af059c8"
+  },
+  "asset-list.request.json": {
+   "bytes": 126,
+   "sha256": "ba4453a4c2fe998bc85f8610f5021600e7ec9f538ce3c81400dd84dde6b834ed"
+  },
+  "asset.answer.json": {
+   "bytes": 607,
+   "sha256": "daeb4d0335abd2bcdb31115742e0f64a91305571648b8038a296cfdc4ef8381f"
+  },
+  "asset.request.json": {
+   "bytes": 177,
+   "sha256": "c02262f9f305cac7948e37d645c156c28cd4e7351f02678e4d5672797a395b0d"
+  },
+  "block-two.answer.json": {
+   "bytes": 2062,
+   "sha256": "29791ebc8c852cfa118b32ffcbdfc5e04c460475e4d818fb7942f585c146490c"
+  },
+  "block.request.json": {
+   "bytes": 111,
+   "sha256": "b94ecb21d1f24d365bd7f1ebdf1a43cc434f0f659efe53ff72dc48ffc0516173"
+  },
+  "error-block-not-found.answer.json": {
+   "bytes": 72,
+   "sha256": "95a4cc59131955fbf09ca9e75e4fd76b94e410960c5aa06664abc23e23efe949"
+  },
+  "error-rate-limited-no-wait.answer.json": {
+   "bytes": 69,
+   "sha256": "13a06a60eec4c197a395eb84602240465045f18b789c9e412c00136851ffee37"
+  },
+  "mempool-transaction.answer.json": {
+   "bytes": 1995,
+   "sha256": "30f279386616bc83cd3182ec10ec97cd19e37c2ab5be3466ba28b7ad417bd84d"
+  },
+  "mempool-transaction.nonce-five.answer.json": {
+   "bytes": 1995,
+   "sha256": "ca197ad2d3ebde0982d7c750ee9e259cd166c71e53e480940daad40c1664ad3a"
+  },
+  "mempool-transaction.request.json": {
+   "bytes": 193,
+   "sha256": "a8f503c9b91ac33e7cc279a3bbc7b24bbfa815223761929a2271be93946e9dca"
+  },
+  "mempool.answer.json": {
+   "bytes": 132,
+   "sha256": "a708d233940b5047d68688be704a52748e355aaf6a5965a2d7fdb3d22b1835ab"
+  },
+  "mempool.request.json": {
+   "bytes": 116,
+   "sha256": "c1a27adf7055a367d5327cdfbbb9840a2081d9ea7d745149429b2c412d1378a3"
+  },
+  "name.answer.json": {
+   "bytes": 350,
+   "sha256": "c09945e8d12941d2de9612d414497b02029e72a94c1908b85a6ebad7a0c52cdc"
+  },
+  "name.request.json": {
+   "bytes": 119,
+   "sha256": "82cef038f79a68bbe33705d5a42c7644d06f74df8d75260a1da3f4e644afe712"
+  },
+  "network-configuration.answer.json": {
+   "bytes": 1051,
+   "sha256": "5714ba850e97071a0f4ae4f70e6d0d4b0e903bf32525c23d12685db8df74bd6b"
+  },
+  "network-configuration.full-milestone.answer.json": {
+   "bytes": 1194,
+   "sha256": "b1dfa988549815ed017af638944c346d6214066b371b36e2c2ad71616014efe8"
+  },
+  "network-configuration.other-chain-id.answer.json": {
+   "bytes": 1051,
+   "sha256": "1ccc7686cd5d5937ce20fa71e79516aef5112947803e984457e9dc58dd830fde"
+  },
+  "network-configuration.other-genesis.answer.json": {
+   "bytes": 1051,
+   "sha256": "c0f82972433b3e350b446c35ebfd1d8aefeec5eb40e52e53ff95dbb50476562d"
+  },
+  "network-configuration.other-network.answer.json": {
+   "bytes": 1050,
+   "sha256": "a11eb39a3f832dbcae9f9466087ee9f02a7d10bb0591bf837edea5ee0be60baa"
+  },
+  "network-fees.answer.json": {
+   "bytes": 767,
+   "sha256": "aba8915dccba54db2f6ded8caf68b298320c451d09087f0a2f7c2061178fbe27"
+  },
+  "network-fees.request.json": {
+   "bytes": 164,
+   "sha256": "8c8bdb37baac7f80225dd0acf82291468d513cd9cbd65e693f692fffc63c29dd"
+  },
+  "network-list.answer.json": {
+   "bytes": 88,
+   "sha256": "103778b5656cf82208456a66582a80e49b28600218b162f078208b2937b86e9f"
+  },
+  "network-status.answer.json": {
+   "bytes": 497,
+   "sha256": "54e5f72581d8a709d7e6b1d2e41a4f370bb3dd188245a353760b0d71da552b77"
+  },
+  "network-status.other-genesis.answer.json": {
+   "bytes": 497,
+   "sha256": "eb1e81237a396c45e4a8f5bb8b012b2873c15842de7e6c047073f380870454b2"
+  },
+  "rate-limited.answer.json": {
+   "bytes": 225,
+   "sha256": "ddac15bb2717f9dd9ece000f979b706a67f9d2bf309d1c369347179c7ce100bf"
+  },
+  "request-common.json": {
+   "bytes": 83,
+   "sha256": "6758e20e3cfd213202ee0d4fae88e84e553819ee58fa2e07613aa2636bda055f"
+  },
+  "round-validators.answer.json": {
+   "bytes": 376,
+   "sha256": "794e03b00cd80262fed7ecb8bd0da87ab433b2aaf333d58097657dd3fc24879c"
+  },
+  "round-validators.request.json": {
+   "bytes": 95,
+   "sha256": "9413b43f1b090fa880d3031572b5f18ecab0e816929415e41f47273d0e0c03b2"
+  },
+  "transaction-submit.answer.json": {
+   "bytes": 493,
+   "sha256": "b40a345d76bf0b105c8ca13f9af490da6d2d9311b955cf62a683a309f774e592"
+  },
+  "transaction-submit.none-accepted.answer.json": {
+   "bytes": 590,
+   "sha256": "02c2863fec148cdfd7a607082900ffce871925a13521fe53e8ca65f228dd06fe"
+  },
+  "transaction-submit.request.json": {
+   "bytes": 225,
+   "sha256": "5fb1d5deca82d929cf83dfd07ab6cd8b66bc574229dbb985c86defd1e14c6855"
+  },
+  "validator-list.answer.json": {
+   "bytes": 813,
+   "sha256": "2c8da6e74f886ba774648c108237ae4f3400dae1f44b341d1b72e125f3df2ec4"
+  },
+  "validator-list.request.json": {
+   "bytes": 158,
+   "sha256": "cff7b9ea8b2e92723abbc63529e28f360246b89281cb1d183049a0573a599a4c"
+  },
+  "validator.answer.json": {
+   "bytes": 864,
+   "sha256": "e13b78903ac9285a7ec43dbba8bc724ac22c697639b110a765cd45e9f0537bbf"
+  },
+  "validator.request.json": {
+   "bytes": 162,
+   "sha256": "23d4a4c8059a4a107dff9bec7291d33806bc418079c5402f35c3ef78aa5eee82"
+  }
+ }
+}
