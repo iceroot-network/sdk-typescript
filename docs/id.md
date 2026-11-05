@@ -146,15 +146,79 @@ console.log(facts.nonce, facts.carriesKey, facts.feeFloor);
 
 A node's own error is `NodeError` (code `Node`) with the table's `retriable` flag: a client reads the flag, and the node's wording is advice. The operations are `networkStatus`, `networkOptions`, `networkConfiguration`, `networkFees`, `block`, `blockTransaction`, `mempool`, `mempoolTransaction`, `accountBalance`, `accountAllBalances`, `accountDetails`, `submit`, `validatorList`, `validator`, `validatorVoters`, `roundValidators`, `name` and `assetList` and `asset`.
 
+## The indexer
+
+The indexer answers the searches a relay cannot: transactions by their fields, what an account received, the history of an account's keys, a validator's rounds, terms, sharing, declarations, funding and reliability, and the snapshot the vote library reads. It is a service next to a relay, on a port and URL of its own, with the same base path `/api`. The client is built like the relay's: `IdIndexerSession` prepares each call and decodes each answer, `IdIndexerStream` is the state machine of one connection of the event stream, and `IdIndexer` sends the calls through a transport.
+
+An indexer is held to the profile's chain before any of its facts is used. `IdIndexer.connect` asks for its network, its configuration and its status, and they must agree with the profile and with each other: an indexer of another chain id, genesis hash or ceremony is refused with `WrongChain`, and one that halted, or whose relay serves another chain, with `IndexerUnusable` (`details.problem` `halted`, `relay-of-other-chain` or `behind`, which also names `needed` and `indexed`). Its answers are in the node's own field names, like every other answer of the node API. The values the SDK makes itself are `camelCase`: the stream's events and cursor, the facts about a name and the declaration of a memo. A value of 64 bits that the stream hands over, such as an event id, is a decimal string, so that a cursor can be stored with `JSON.stringify`.
+
+<!-- sample: verified 0.1.0 -->
+```ts
+import { IdIndexer, IdDeclaration, nameFacts, voteSnapshotFromIndexer } from "@iceroot-network/sdk/id";
+import { profiles } from "@iceroot-network/sdk";
+
+const profile = profiles.idDevnet({ relays: ["http://127.0.0.1:4003/api"] });
+const indexer = await IdIndexer.connect(profile, "https://indexer.example/api");
+
+// A search is one request; a paged list is read page after page.
+const found = await indexer.request("searchTransactions", { account: "tice1...", page: { offset: 0, limit: 20 } });
+for await (const page of indexer.pages("validatorDeclarations", { validator: { name: "exampleval" } })) {
+  for (const record of page.declarations) {
+    console.log(record.parsed ? IdDeclaration.parse(record.memo).operator : IdDeclaration.escape(record.memo));
+  }
+}
+
+// Before a request that needs a height, make sure the indexer has indexed it.
+await indexer.ensureIndexed(found.block_identifier.index);
+
+// The vote library reads the snapshot of the indexer's pages: every page of one read, in order.
+const pages = [];
+for await (const page of indexer.pages("validatorSnapshot")) pages.push(page);
+const snapshotText = voteSnapshotFromIndexer(pages);   // VoteSnapshot.deserialize(snapshotText) in @iceroot-network/sdk/vote
+console.log(snapshotText.length, typeof nameFacts);
+```
+
+The event stream is a `GET` that the transport reads as it arrives. `indexer.events(cursor)` returns an async iterable of events, each exactly once and in order; a first connection takes no cursor, and a connection that was cut resumes from the cursor of the one before it, with the header `Last-Event-ID` (a browser's `EventSource` cannot send it with the epoch, so the SDK reads the stream with `fetch`). The client never waits or reconnects by itself: when the connection ends or fails, `reconnect()` says where to resume (`cursor`) and how long the indexer advised to wait (`delayMs`), and the application decides. An HTTP 429 on opening is waited out once, as for any other call. The stream's own errors (an event missing or repeated, an event of another chain, a stream that does not begin with `hello`) are thrown as `EventStreamError` after the events that came before them, and the cursor still names the last event delivered.
+
+<!-- sample: verified 0.1.0 -->
+```ts
+import { IdIndexer, type IdStreamCursor } from "@iceroot-network/sdk/id";
+import { profiles } from "@iceroot-network/sdk";
+
+const profile = profiles.idDevnet({ relays: ["http://127.0.0.1:4003/api"] });
+const indexer = await IdIndexer.connect(profile, "https://indexer.example/api");
+let cursor: IdStreamCursor | undefined;     // keep it between runs: its members are text
+for (;;) {
+  const stream = indexer.events(cursor);
+  try {
+    for await (const output of stream) {
+      if (output.kind === "event" && output.id !== null) {
+        console.log(output.id, output.name, output.data);
+      }
+    }
+  } catch (error) {
+    console.error(error);                     // EventStreamError, NodeUnavailable, ...
+  }
+  const advice = stream.reconnect();          // the position to resume at, and the indexer's advice
+  cursor = advice.cursor;
+  await new Promise((resolve) => setTimeout(resolve, advice.delayMs));
+}
+```
+
+A validator's declaration is a memo of the form `iceroot:decl:v1 operator=... host=... country=...`. `IdDeclaration.parse(memo)` reads it (a memo that breaks the grammar is `InvalidDeclaration`, and exists in history without applying), `IdDeclaration.build({ operator, host, country })` writes one with every value escaped, and `IdDeclaration.escape(text)` makes any text a validator chose safe to show. `nameFacts(answer, blockTimeSeconds)` turns a `name` answer of a relay into the facts a display shows beside a name, counted in blocks (and in seconds when the block time is given). `nextPage(answer, asked)` is the page after a paged answer, or `null`.
+
 ## Errors
 
 | Code | Class | Raised for |
 |---|---|---|
 | `InvalidSeed`, `DerivationFailed` | `InvalidSeed`, `DerivationFailed` | a seed that is not 32 bytes; a key that cannot be derived |
 | `InvalidAsset`, `InvalidNetwork` | the same | an asset id; a network description |
-| `ChainMismatch`, `WrongChain` | the same | a network or profile that is not the chain; a relay of another chain |
+| `ChainMismatch`, `WrongChain` | the same | a network or profile that is not the chain; a relay or an indexer of another chain or ceremony |
 | `FeeBelowFloor`, `BuildRefused`, `NameListUnavailable` | the same | a fee below the floor; a transaction that cannot be put together (`details.problem`); a name list this release lacks |
 | `DecodeRefused`, `InvalidPublicKey`, `InvalidSignature` | the same | bytes Heartwood's decoder refuses (`details.reason`); a key or signature of the wrong size |
 | `Node`, `RelayNotChecked` | `NodeError`, `RelayNotChecked` | an error of the node's table; a call on a relay not checked yet |
+| `Indexer` | `IndexerUnusable` | an indexer that halted, whose relay serves another chain, or that has not indexed the height asked for (`details.problem`) |
+| `InvalidDeclaration`, `SnapshotPages` | the same | a memo that breaks the declaration grammar; pages of the snapshot route that are not one read |
+| `EventStream` | `EventStreamError` | the event stream cannot be used any further (`details.problem`): a gap, a duplicate, an event of another chain, ... |
 
 The classic-script build carries these functions in a script of their own with a global of its own, `IceRootSdkId`: `IceRootSdkId.IdKey.fromPhrase(...)`, loaded by `await IceRootSdkId.initId()` or, where fetching is not possible, `IceRootSdkId.initIdSync(IceRootSdkIdWasmBytes)` with `iceroot-sdk-id-bytes.js`. Its error classes are its own: tell its errors apart by their `code`, not by `instanceof` against the classes of the other script.
