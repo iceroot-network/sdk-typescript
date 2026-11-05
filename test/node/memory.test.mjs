@@ -23,10 +23,10 @@ const encode = (text) => new TextEncoder().encode(text);
 
 /**
  * How many times `needle` occurs in a module's memory: the core module's, or the ID module's when
- * `owner` is the test build of the ID entry (the two modules have a memory each).
+ * `entry` is the test build of the ID entry (the two modules have a memory each).
  */
-function occurrences(needle, owner = testSdk) {
-  const memory = new Uint8Array(owner.testing.wasmMemory().buffer);
+function occurrences(needle, entry = testSdk) {
+  const memory = new Uint8Array(entry.testing.wasmMemory().buffer);
   let count = 0;
   let from = memory.indexOf(needle[0]);
   while (from !== -1 && from + needle.length <= memory.length) {
