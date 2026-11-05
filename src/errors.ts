@@ -95,7 +95,11 @@ export type ErrorCode =
   | "InvalidSignature"
   | "Node"
   | "WrongChain"
-  | "RelayNotChecked";
+  | "RelayNotChecked"
+  | "Indexer"
+  | "InvalidDeclaration"
+  | "SnapshotPages"
+  | "EventStream";
 
 /** Structured details of an error. */
 export type ErrorDetails = Readonly<Record<string, unknown>>;

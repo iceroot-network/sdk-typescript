@@ -23,21 +23,21 @@ import { InvalidArgument, KeyReleased } from "./errors.js";
 import type { ConnectOptions, Transport } from "./client.js";
 import { parse } from "./internal/bindings.js";
 import { idCall } from "./internal/id-bindings.js";
+import { IdCall, bodyBytes, pairsJson, type IdAnswer, type IdRequest, type IdResponse } from "./id-call.js";
 import type {
   CeremonyHandle,
   IdAuthorizationHandle,
   IdBuilderHandle,
-  IdCallHandle,
   IdChainHandle,
   IdDraftHandle,
   IdFeeScheduleHandle,
   IdKeyHandle,
-  IdProfileHandle,
   IdSessionHandle,
   IdSignedHandle,
 } from "./internal/id-bindings.js";
 import { fromHex, messageBytes, toHex } from "./internal/hex.js";
 import { connectSettings, Relays, type Answer, type RequestJson } from "./internal/http.js";
+import { defaultTransport, decimal, idProfileHandle, uint, U16, U32, U8, wire } from "./internal/id-wire.js";
 import { pathNumber } from "./internal/key-args.js";
 import { expectedWire, fieldsFromWire, requestWire, signingWire } from "./internal/signin-args.js";
 import { profileFromText, profileOf, type NetworkProfile, type ProfileSource } from "./profiles.js";
@@ -46,6 +46,8 @@ import type { SignInExpectations, SignInFields, SignInRequest, SignInSigning } f
 import type { Hex } from "./types.js";
 
 export * from "./id-errors.js";
+export * from "./id-indexer.js";
+export { IdCall, type IdAnswer, type IdRequest, type IdResponse } from "./id-call.js";
 export { initId, initIdSync, isIdInitialized } from "./id-init.js";
 // The profile builders compute nothing in WebAssembly: an application that uses only this entry
 // makes its profile here and never imports the root entry (which, in Node, loads the first module).
@@ -54,58 +56,6 @@ export type { WasmModuleBytes, WasmSource } from "./id-init.js";
 
 /** The prefix of Bech32m addresses: `tice` on test networks, `ice` on the main network. */
 export type Hrp = "tice" | "ice";
-
-// ---- profiles in the ID module's memory ----------------------------------------------------
-
-// The ID module's profile of each frozen profile object, as profiles.ts keeps the first module's: a
-// handle never crosses between the two modules, so the profile object is the thing they share.
-const profileHandles = new WeakMap<NetworkProfile, IdProfileHandle>();
-
-function idProfileHandle(source: ProfileSource): IdProfileHandle {
-  const profile = profileOf(source);
-  const cached = profileHandles.get(profile);
-  if (cached !== undefined) {
-    return cached;
-  }
-  const handle = idCall((module) => module.ProfileHandle.fromJson(JSON.stringify(profile)));
-  if (Object.isFrozen(profile) && Object.isFrozen(profile.chain) && Object.isFrozen(profile.api)) {
-    profileHandles.set(profile, handle);
-  }
-  return handle;
-}
-
-// ---- wire forms -----------------------------------------------------------------------------
-
-/** JSON text of `value` with `bigint`s as decimal strings, as the module reads it. */
-function wire(value: unknown): string {
-  return JSON.stringify(value, (_key, item: unknown) => (typeof item === "bigint" ? item.toString() : item));
-}
-
-/** A whole number as the decimal string of the wire, refusing a negative or fractional one. */
-function decimal(value: bigint | number | string, what: string): string {
-  if (typeof value === "bigint" && value >= 0n) {
-    return value.toString();
-  }
-  if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) {
-    return String(value);
-  }
-  if (typeof value === "string" && /^(0|[1-9][0-9]*)$/.test(value)) {
-    return value;
-  }
-  throw new InvalidArgument(`${what} is a whole number, as a bigint or a decimal string`);
-}
-
-/** A whole number from 0 to `max`, for an argument the module reads as a fixed-size integer. */
-function uint(value: number, max: number, what: string): number {
-  if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > max) {
-    throw new InvalidArgument(`${what} is a whole number from 0 to ${max}`, { value: String(value) });
-  }
-  return value;
-}
-
-const U8 = 0xff;
-const U16 = 0xffff;
-const U32 = 0xffff_ffff;
 
 /** Bytes given as hex text or as an array, as lowercase hex text. */
 function hexOf(value: Uint8Array | string, what: string): Hex {
@@ -1070,26 +1020,6 @@ export class IdBuilder {
 
 // ---- the node API (version 2) ---------------------------------------------------------------
 
-/** A request as the client writes it: a `POST` of a JSON body to `target` under the relay's base path. */
-export interface IdRequest {
-  readonly method: "GET" | "POST";
-  readonly path: string;
-  readonly query: readonly (readonly [string, string])[];
-  readonly body?: string;
-  /** The path with its encoded query string, to append to the relay URL. */
-  readonly target: string;
-  readonly headers: readonly (readonly [string, string])[];
-}
-
-/** What a transport got back. */
-export interface IdResponse {
-  readonly status: number;
-  /** The headers the client reads (`retry-after`, `x-block-height`); others are ignored. */
-  readonly headers?: readonly (readonly [string, string])[];
-  /** The body, as bytes or text. */
-  readonly body: Uint8Array | string;
-}
-
 /** The pin a checked relay was found to serve. */
 export interface IdPin {
   readonly chainId: string | null;
@@ -1109,9 +1039,6 @@ export interface IdBlockQuery {
   readonly index?: number | bigint;
   readonly hash?: Hex;
 }
-
-/** A node's answer in its own field names. The routes' answers are described by the specification's tables. */
-export type IdAnswer = Readonly<Record<string, unknown>>;
 
 /** A block identifier as the node writes it. */
 export interface BlockIdentifier {
@@ -1227,44 +1154,6 @@ export interface IdSubmitAnswer {
       readonly details?: Readonly<Record<string, unknown>>;
     };
   }[];
-}
-
-function pairsJson(headers: IdResponse["headers"]): string {
-  return JSON.stringify(headers ?? []);
-}
-
-function bodyBytes(body: Uint8Array | string): Uint8Array {
-  return typeof body === "string" ? new TextEncoder().encode(body) : body;
-}
-
-/** One prepared call: the request to send and the decoder of its answer. */
-export class IdCall<T = IdAnswer> {
-  readonly #handle: IdCallHandle;
-  /** The request to send. */
-  readonly request: IdRequest;
-
-  /** @internal */
-  constructor(handle: IdCallHandle) {
-    this.#handle = handle;
-    this.request = Object.freeze(parse<IdRequest>(idCall(() => handle.request())));
-  }
-
-  /** `/network/list`: the name of the network a relay serves, the one thing to ask before a session exists. */
-  static networkList(): IdCall<{ readonly network_identifiers: readonly { readonly blockchain: string; readonly network: string }[] }> {
-    return new IdCall(idCall((module) => module.IdCall.networkList()));
-  }
-
-  /**
-   * Decodes the answer a host got. A refusal is an error with its code: `RateLimited` (HTTP 429;
-   * `details.retryAfterSeconds` when the node named a wait: send again once, never more),
-   * `Node` (an error of the node's table, with its `retriable` flag), `WrongChain`,
-   * `RelayNotChecked` or `BadResponse`.
-   */
-  decode(response: IdResponse): T {
-    const body = bodyBytes(response.body);
-    const status = uint(response.status, U16, "the status");
-    return parse<T>(idCall(() => this.#handle.decode(status, pairsJson(response.headers), body)));
-  }
 }
 
 /**
@@ -1389,7 +1278,7 @@ export class IdRelay {
    */
   static async connect(source: ProfileSource, url: string, options: IdRelayOptions = {}): Promise<IdRelay> {
     const settings = connectSettings(options);
-    const transport = options.transport ?? defaultTransport();
+    const transport = options.transport ?? defaultTransport("IdRelay.connect");
     const relays = new Relays([url], transport, settings.headers, settings.rateLimit, settings.timeoutMs, 1, idCall);
     const relay = relays.relays[0] ?? url;
     const send = <T>(prepared: IdCall<T>): Promise<T> =>
@@ -1432,12 +1321,4 @@ export class IdRelay {
   request<K extends keyof IdOperations>(operation: K, args?: IdOperations[K]["args"]): Promise<IdOperations[K]["answer"]> {
     return this.send(this.#session.prepare(operation, args));
   }
-}
-
-function defaultTransport(): Transport {
-  const fetch = globalThis.fetch as Transport | undefined;
-  if (typeof fetch !== "function") {
-    throw new InvalidArgument("this environment has no fetch: pass a transport to IdRelay.connect");
-  }
-  return (input, init) => fetch(input, init);
 }

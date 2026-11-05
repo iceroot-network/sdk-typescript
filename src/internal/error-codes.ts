@@ -57,8 +57,11 @@ import {
   ChainMismatch,
   DecodeRefused,
   DerivationFailed,
+  EventStreamError,
   FeeBelowFloor,
+  IndexerUnusable,
   InvalidAsset,
+  InvalidDeclaration,
   InvalidNetwork,
   InvalidPublicKey,
   InvalidSeed,
@@ -66,6 +69,7 @@ import {
   NameListUnavailable,
   NodeError,
   RelayNotChecked,
+  SnapshotPages,
   WrongChain,
 } from "../id-errors.js";
 import { InvalidProof } from "../ownership-errors.js";
@@ -165,6 +169,11 @@ const PLAIN: Readonly<Record<string, Plain>> = {
   Node: NodeError,
   WrongChain,
   RelayNotChecked,
+  // The indexer.
+  Indexer: IndexerUnusable,
+  InvalidDeclaration,
+  SnapshotPages,
+  EventStream: EventStreamError,
 };
 
 /** The longest text of a node's own that an error's details keep. */

@@ -106,7 +106,10 @@ export class NodeError extends IceRootError {
   }
 }
 
-/** A relay of another chain id, genesis hash or network. `details.problem` names which, with `expected` and `actual`. */
+/**
+ * A relay or an indexer of another chain id, genesis hash, network or ceremony. `details.problem`
+ * names which (`chain-id`, `genesis-hash`, `network`, `ceremony-id`), with `expected` and `actual`.
+ */
 export class WrongChain extends IceRootError {
   constructor(message: string, details: ErrorDetails = {}) {
     super("WrongChain", message, details);
@@ -117,5 +120,52 @@ export class WrongChain extends IceRootError {
 export class RelayNotChecked extends IceRootError {
   constructor(message: string, details: ErrorDetails = {}) {
     super("RelayNotChecked", message, details);
+  }
+}
+
+/**
+ * An indexer that cannot be used (code `Indexer`). `details.problem` is `relay-of-other-chain` (the
+ * relay behind the indexer serves another chain), `halted` (the indexer stopped following), or
+ * `behind` (it has not indexed the height asked for, with `details.needed` and `details.indexed` as
+ * decimal strings; read its status again and ask later).
+ */
+export class IndexerUnusable extends IceRootError {
+  constructor(message: string, details: ErrorDetails = {}) {
+    super("Indexer", message, details);
+  }
+}
+
+/**
+ * A memo that breaks the grammar of a validator's declaration, or a declaration that cannot be
+ * written. `details.problem` names the rule, with `details.field` and `details.reason` for a value.
+ */
+export class InvalidDeclaration extends IceRootError {
+  constructor(message: string, details: ErrorDetails = {}) {
+    super("InvalidDeclaration", message, details);
+  }
+}
+
+/**
+ * Pages of the indexer's snapshot route that do not make one read. `details.problem` is `no-pages`,
+ * `mixed-pages` (pages of different reads), `out-of-order` or `incomplete` (with `details.held` and
+ * `details.total`).
+ */
+export class SnapshotPages extends IceRootError {
+  constructor(message: string, details: ErrorDetails = {}) {
+    super("SnapshotPages", message, details);
+  }
+}
+
+/**
+ * The event stream cannot be used any further (code `EventStream`). It is handed over as a value by
+ * the stream (`push` and `error`), not thrown by them: the host closes the connection and starts
+ * another from the stream's cursor. `details.problem` is `framing`, `bad-id`, `missing-id`,
+ * `unexpected-id`, `bad-event`, `other-network`, `chain`, `gap`, `duplicate`, `hello-missing`,
+ * `hello-late`, `reset-missing`, `reset-unexpected`, `bad-range` or `not-opened`, with the numbers
+ * of the problem. {@link IdEventStream} throws it after the events that came before it.
+ */
+export class EventStreamError extends IceRootError {
+  constructor(message: string, details: ErrorDetails = {}) {
+    super("EventStream", message, details);
   }
 }

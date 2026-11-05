@@ -33,6 +33,11 @@ export type IdCallHandle = Glue.IdCall;
 /** The state of one relay of the node API (version 2). */
 export type IdSessionHandle = Glue.IdSession;
 
+/** The state of one indexer of the node API (version 2). */
+export type IdIndexerSessionHandle = Glue.IdIndexerSession;
+/** One connection of the indexer's event stream. */
+export type IdIndexerStreamHandle = Glue.IdIndexerStream;
+
 let current: IdBindings | undefined;
 
 /** Records the instantiated ID module. */
