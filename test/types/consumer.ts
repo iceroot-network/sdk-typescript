@@ -270,6 +270,10 @@ export function proofs(passphrase: string, typedAccount: string, pasted: string,
 }
 
 export async function idFormatsExample(phrase: string, network: string, transport: Transport): Promise<string> {
+  await idFormats.initId();
+  await idFormats.initId(new URL("https://example.com/iceroot_sdk_id_bg.wasm"));
+  const loaded: boolean = idFormats.isIdInitialized();
+  void loaded;
   const profile: NetworkProfile = profiles.idDevnet({ relays: ["http://127.0.0.1:4003/api"] });
   const key: idFormats.IdKey = idFormats.IdKey.fromPhrase(phrase, profile, { account: 0, index: 1 });
   const chain: idFormats.IdChain = idFormats.IdChain.load(profile, network);

@@ -15,14 +15,18 @@ import { mnemonicToEntropy, mnemonicToSeedSync } from "@scure/bip39";
 import { wordlist } from "@scure/bip39/wordlists/english.js";
 
 import * as testSdk from "../../build/test/dist/node/index.js";
+import * as testId from "../../build/test/dist/node/id.js";
 
 const PHRASE = "legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth useful legal will";
 const LOW = { memoryKib: 19_456, iterations: 2, parallelism: 1 };
 const encode = (text) => new TextEncoder().encode(text);
 
-/** How many times `needle` occurs in the module's memory. */
-function occurrences(needle) {
-  const memory = new Uint8Array(testSdk.testing.wasmMemory().buffer);
+/**
+ * How many times `needle` occurs in a module's memory: the core module's, or the ID module's when
+ * `owner` is the test build of the ID entry (the two modules have a memory each).
+ */
+function occurrences(needle, owner = testSdk) {
+  const memory = new Uint8Array(owner.testing.wasmMemory().buffer);
   let count = 0;
   let from = memory.indexOf(needle[0]);
   while (from !== -1 && from + needle.length <= memory.length) {
@@ -130,11 +134,12 @@ function entropyOf(phrase) {
 }
 
 test("an ID key leaves no copy of its phrase or seed once it is made or released", () => {
-  const id = testSdk.id;
+  const id = testId;
+  const idOccurrences = (needle) => occurrences(needle, testId);
   const idProfile = testSdk.profiles.idDevnet({ relays: ["http://127.0.0.1:1/api"] });
   const phrase = "clean nice own erosion game hello beach side marble rescue civil airport song hand embody clay neutral leisure romance improve income genre work crouch";
   const fromPhrase = id.IdKey.fromPhrase(phrase, idProfile, { account: 0, index: 1 });
-  assert.equal(occurrences(encode(phrase)), 0, "phrase");
+  assert.equal(idOccurrences(encode(phrase)), 0, "phrase");
   assert.equal(fromPhrase.address("tice").startsWith("tice1"), true);
   fromPhrase.release();
 
@@ -160,5 +165,5 @@ test("an ID key leaves no copy of its phrase or seed once it is made or released
     .sign(fromSeed);
   assert.ok(transaction.bytes.length > 0);
   fromSeed.release();
-  assert.equal(occurrences(secret), 0, "seed after the key is released");
+  assert.equal(idOccurrences(secret), 0, "seed after the key is released");
 });

@@ -20,9 +20,19 @@ test.afterAll(async () => {
   await server.close();
 });
 
-async function report(page: Page, path: string): Promise<Record<string, unknown>> {
+/**
+ * Opens `path` and returns the page's report. The `.wasm` and ID-module files the page asked the
+ * server for are noted in `requested`, to check which of the package's two modules a page loads.
+ */
+async function report(page: Page, path: string, requested: string[] = []): Promise<Record<string, unknown>> {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(String(error)));
+  page.on("request", (request) => {
+    const name = new URL(request.url()).pathname.split("/").pop() ?? "";
+    if (name.endsWith(".wasm") || name.includes("iceroot_sdk_id")) {
+      requested.push(name);
+    }
+  });
   await page.goto(`${server.url}${path}`);
   const output = page.locator("#report[data-done]");
   await expect(output).toBeAttached();
@@ -33,8 +43,15 @@ async function report(page: Page, path: string): Promise<Record<string, unknown>
 
 const selections = vectors.vote.selections.length;
 
+const CORE_MODULE = "iceroot_sdk_bg.wasm";
+const ID_MODULE = "iceroot_sdk_id_bg.wasm";
+
 test("the published browser build matches native Rust", async ({ page }) => {
-  const result = await report(page, "/test/contexts/chromium/index.html");
+  const requested: string[] = [];
+  const result = await report(page, "/test/contexts/chromium/index.html", requested);
+  // A page that does not use the IceRoot chain's formats asks for the core module only: neither
+  // the ID module nor its glue is requested.
+  expect(requested).toEqual([CORE_MODULE]);
   expect(result["failures"]).toEqual([]);
   expect(result["ok"]).toBe(true);
   expect(result["voteSelections"]).toBe(selections);
@@ -60,7 +77,9 @@ test("every ownership proof vector runs in the browser", async ({ page }) => {
   // sdk-rust's vectors, from the checkout next to this repository.
   const vectors = readFileSync(new URL("../../../sdk-rust/vectors/sdk/S08-ownership-proofs.jsonl", import.meta.url), "utf8");
   await page.route("**/vectors/S08-ownership-proofs.jsonl", (route) => route.fulfill({ body: vectors, contentType: "text/plain" }));
-  const result = await report(page, "/test/contexts/chromium/ownership.html");
+  const requested: string[] = [];
+  const result = await report(page, "/test/contexts/chromium/ownership.html", requested);
+  expect(requested).toEqual([CORE_MODULE]);
   expect(result["failures"]).toEqual([]);
   expect(result["records"]).toBe(119);
   // 112 records match; 7 are the documented cases where the SDK is stricter than the Legacy Signer.
@@ -68,9 +87,13 @@ test("every ownership proof vector runs in the browser", async ({ page }) => {
 });
 
 test("every vector of the IceRoot chain's formats and the three transactions run in the browser", async ({ page }) => {
-  const result = await report(page, "/test/contexts/chromium/id.html");
+  const requested: string[] = [];
+  const result = await report(page, "/test/contexts/chromium/id.html", requested);
   expect(result["failures"]).toEqual([]);
   expect(result["ok"]).toBe(true);
+  // This page calls init() and initId(): both modules, each fetched once, and no other.
+  expect([...requested].sort()).toEqual([CORE_MODULE, ID_MODULE]);
+  expect(result["wasm"]).toEqual([CORE_MODULE, ID_MODULE]);
   expect(result["tally"]).toMatchObject({
     "I02 transactions": 26,
     "I03 signing payloads": 22,
@@ -86,6 +109,15 @@ test("every vector of the IceRoot chain's formats and the three transactions run
     "chain.parseAddress": 12,
     "fee schedule round trips": 1,
   });
+});
+
+test("a page that imports only the id entry loads the ID module and not the core module", async ({ page }) => {
+  const requested: string[] = [];
+  const result = await report(page, "/test/contexts/chromium/id-only.html", requested);
+  expect(result["ok"]).toBe(true);
+  expect(result["before"]).toBe(false);
+  expect(requested).toEqual([ID_MODULE]);
+  expect(result["wasm"]).toEqual([ID_MODULE]);
 });
 
 test("without 'wasm-unsafe-eval' init() fails with WasmLoadFailed", async ({ page }) => {

@@ -77,6 +77,7 @@ test("the vectors, the three transactions and their decodes in the Node build", 
 
 test("the same checks in the browser build run as a second module instance", async () => {
   await webSdk.init(readFileSync(join(dist, "web", "iceroot_sdk_bg.wasm")));
+  await webId.initId(readFileSync(join(dist, "web", "iceroot_sdk_id_bg.wasm")));
   const report = await globalThis.IceRootIdChecks.run({ sdk: webSdk, id: webId, files: files() });
   assert.deepEqual(report.failures, []);
   assert.equal(report.ok, true);
