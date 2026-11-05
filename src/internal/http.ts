@@ -18,6 +18,19 @@ import type { ConnectOptions, RateLimit, Transport } from "../client.js";
 import { BadResponse, IceRootError, InvalidArgument, NodeUnavailable, Timeout } from "../errors.js";
 import { call, type RequestBudgetHandle } from "./bindings.js";
 
+/**
+ * The few functions of a WebAssembly module that the transport needs: both modules of the package
+ * export them, and each runs them in its own memory.
+ */
+export interface RelayModule {
+  checkRelay(relay: string): string;
+  backoffDelay(attempt: number, retryAfterMs?: number | null): unknown;
+  RequestBudgetHandle: new (requests: number, windowMs: number) => RequestBudgetHandle;
+}
+
+/** Runs `f` with a module, as `call` does for the first module and `idCall` for the ID module. */
+export type RelayHost = <T>(f: (module: RelayModule) => T) => T;
+
 /** A request as the Rust client writes it. */
 export interface RequestJson {
   readonly method: "GET" | "POST";
@@ -245,6 +258,8 @@ export class Relays {
   #answered: string | undefined;
   /** The highest block height a node reported in an answer's `X-Block-Height`. */
   latestHeight: bigint | undefined;
+  /** The module that checks relay URLs, keeps the request allowance and gives the backoff. */
+  readonly #host: RelayHost;
 
   constructor(
     relays: readonly string[],
@@ -253,11 +268,13 @@ export class Relays {
     rateLimit: RateLimit | false,
     timeoutMs: number,
     retries: number = MAX_RETRIES,
+    host: RelayHost = call,
   ) {
     if (relays.length === 0) {
       throw new InvalidArgument("a network needs at least one relay URL");
     }
-    this.#relays = relays.map((relay) => call((module) => module.checkRelay(relay)));
+    this.#host = host;
+    this.#relays = relays.map((relay) => host((module) => module.checkRelay(relay)));
     this.#transport = transport;
     this.#headers = { ...headers };
     this.#timeoutMs = timeoutMs;
@@ -265,7 +282,7 @@ export class Relays {
     this.#budget =
       rateLimit === false
         ? undefined
-        : call((module) => new module.RequestBudgetHandle(rateLimit.requests, rateLimit.windowMs));
+        : host((module) => new module.RequestBudgetHandle(rateLimit.requests, rateLimit.windowMs));
   }
 
   /** The relay URLs, in the order they are tried. */
@@ -379,7 +396,7 @@ export class Relays {
       } catch (error) {
         if (error instanceof IceRootError && error.code === "RateLimited") {
           // The wait is the header's, else the one the node's error names in its body.
-          const delay = retryDelay(attempt, answer.retryAfterMs ?? bodyWait(error), this.#retries);
+          const delay = retryDelay(attempt, answer.retryAfterMs ?? bodyWait(error), this.#retries, this.#host);
           if (delay === undefined) {
             return { ok: false, error };
           }
@@ -503,11 +520,16 @@ function bodyWait(error: IceRootError): number | undefined {
  * next relay is asked, once the retries are spent, when the node asks for more than a minute, and
  * for a wait the module gives that is not a number of milliseconds up to a minute.
  */
-function retryDelay(attempt: number, asked: number | undefined, retries: number): number | undefined {
+function retryDelay(
+  attempt: number,
+  asked: number | undefined,
+  retries: number,
+  host: RelayHost,
+): number | undefined {
   if (attempt >= retries || (asked !== undefined && asked > MAX_RETRY_WAIT_MS)) {
     return undefined;
   }
-  const delay: unknown = call((module) => module.backoffDelay(attempt, asked));
+  const delay: unknown = host((module) => module.backoffDelay(attempt, asked));
   return typeof delay === "number" && delay >= 0 && delay <= MAX_RETRY_WAIT_MS ? delay : undefined;
 }
 

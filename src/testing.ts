@@ -20,7 +20,6 @@ export * from "./index.js";
 export * as vote from "./vote.js";
 export * as keystore from "./keystore.js";
 export * as ownership from "./ownership.js";
-export * as id from "./id.js";
 
 /** The test seams of the vote library and the keystore in the test module. */
 interface TestSeams {

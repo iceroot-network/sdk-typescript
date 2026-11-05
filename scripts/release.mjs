@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Publishes a GitHub release of the package: the tarball that `npm pack` makes, the WebAssembly
-// module and its embedded-bytes file on their own, and SHA256SUMS, with release notes.
+// modules and their embedded-bytes files on their own, and SHA256SUMS, with release notes.
 //
 //   node scripts/release.mjs [--tag vX.Y.Z] [--no-build] [--require-on BRANCH] [--dry-run]
 //
@@ -93,7 +93,14 @@ function main() {
 // The assets in build/pack/, each checked against SHA256SUMS.
 function checkAssets(pkg) {
   const tarball = `${pkg.name.replace(/^@/, "").replace("/", "-")}-${pkg.version}.tgz`;
-  const expected = [tarball, "iceroot_sdk_bg.wasm", "iceroot-sdk-bytes.js", "SHA256SUMS"];
+  const expected = [
+    tarball,
+    "iceroot_sdk_bg.wasm",
+    "iceroot-sdk-bytes.js",
+    "iceroot_sdk_id_bg.wasm",
+    "iceroot-sdk-id-bytes.js",
+    "SHA256SUMS",
+  ];
   if (!existsSync(packDir)) {
     fail("build/pack/ is missing: run npm run pack, or leave out --no-build");
   }
@@ -117,13 +124,16 @@ function checkAssets(pkg) {
       fail(`${file} does not match SHA256SUMS`);
     }
   }
-  // The module in the tarball's builds is the one attached on its own.
-  const listing = execFileSync("tar", ["-xOzf", join(packDir, tarball), "package/dist/web/iceroot_sdk_bg.wasm"]);
-  const module = readFileSync(join(packDir, "iceroot_sdk_bg.wasm"));
-  if (!listing.equals(module)) {
-    fail("the module attached on its own differs from the one in the tarball");
-  }
-  return { files: expected, tarball, sums, module };
+  // Each module in the tarball's builds is the one attached on its own.
+  const [module, idModule] = ["iceroot_sdk_bg.wasm", "iceroot_sdk_id_bg.wasm"].map((file) => {
+    const listing = execFileSync("tar", ["-xOzf", join(packDir, tarball), `package/dist/web/${file}`]);
+    const attached = readFileSync(join(packDir, file));
+    if (!listing.equals(attached)) {
+      fail(`${file} attached on its own differs from the one in the tarball`);
+    }
+    return attached;
+  });
+  return { files: expected, tarball, sums, module, idModule };
 }
 
 function releaseNotes(pkg, tag, head, assets) {
@@ -153,7 +163,8 @@ Imports use the package name, \`${pkg.name}\`, so moving to a registry later cha
 - sdk-rust: ${sdkRustTag ? `${sdkRustTag} (${sdkRustCommit})` : sdkRustCommit}
 - heartwood-crypto: ${heartwood}
 - Profiles: ${profiles}
-- WebAssembly module: ${assets.module.length} bytes, ${gzipSync(assets.module, { level: 9 }).length} bytes gzipped; the web, Node and classic-script builds share it
+- WebAssembly core module: ${assets.module.length} bytes, ${gzipSync(assets.module, { level: 9 }).length} bytes gzipped; the web, Node and classic-script builds share it
+- WebAssembly ID module (\`@iceroot-network/sdk/id\`): ${assets.idModule.length} bytes, ${gzipSync(assets.idModule, { level: 9 }).length} bytes gzipped; loaded only by applications that import that entry
 - Built with Rust ${rustVersion()} and wasm-bindgen ${bindgen}
 ${written ? `\n## Notes\n\n${written}\n` : ""}
 ## Assets
@@ -161,8 +172,10 @@ ${written ? `\n## Notes\n\n${written}\n` : ""}
 | Asset | What it is |
 |---|---|
 | \`${assets.tarball}\` | The npm package, with the WebAssembly module built |
-| \`iceroot_sdk_bg.wasm\` | The WebAssembly module on its own, for hosts that serve it separately |
+| \`iceroot_sdk_bg.wasm\` | The core WebAssembly module on its own, for hosts that serve it separately |
 | \`iceroot-sdk-bytes.js\` | The same module as an embedded byte array (global \`IceRootSdkWasmBytes\`) |
+| \`iceroot_sdk_id_bg.wasm\` | The ID WebAssembly module on its own, for hosts that serve it separately |
+| \`iceroot-sdk-id-bytes.js\` | The same module as an embedded byte array (global \`IceRootSdkIdWasmBytes\`) |
 | \`SHA256SUMS\` | SHA-256 of each asset above |
 
 \`\`\`text

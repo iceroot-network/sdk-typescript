@@ -60,7 +60,10 @@
     },
     "./iife": "./dist/iife/iceroot-sdk.js",
     "./iife/bytes": "./dist/iife/iceroot-sdk-bytes.js",
+    "./iife/id": "./dist/iife/iceroot-sdk-id.js",
+    "./iife/id-bytes": "./dist/iife/iceroot-sdk-id-bytes.js",
     "./wasm": "./dist/web/iceroot_sdk_bg.wasm",
+    "./wasm/id": "./dist/web/iceroot_sdk_id_bg.wasm",
     "./package.json": "./package.json"
   },
   "types": "./dist/web/index.d.ts",

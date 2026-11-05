@@ -27,27 +27,6 @@ export type SubmitPlanHandle = Glue.SubmitPlanHandle;
 /** The node's request allowance. */
 export type RequestBudgetHandle = Glue.RequestBudgetHandle;
 
-/** An ML-DSA-65 key of the IceRoot chain's formats, held in WebAssembly memory. */
-export type IdKeyHandle = Glue.IdKeyHandle;
-/** The IceRoot chain an ID profile is bound to. */
-export type IdChainHandle = Glue.IdChain;
-/** The ceremony of a genesis block. */
-export type CeremonyHandle = Glue.CeremonyHandle;
-/** The fee floor's values of the IceRoot chain. */
-export type IdFeeScheduleHandle = Glue.IdFeeSchedule;
-/** The builder of the IceRoot chain's transactions of one account at one nonce. */
-export type IdBuilderHandle = Glue.IdBuilder;
-/** A transaction of the IceRoot chain, built and ready to sign. */
-export type IdDraftHandle = Glue.IdDraft;
-/** A signed transaction of the IceRoot chain. */
-export type IdSignedHandle = Glue.IdSigned;
-/** The holder's signed permission for a name claim. */
-export type IdAuthorizationHandle = Glue.IdAuthorization;
-/** One prepared call of the node API (version 2). */
-export type IdCallHandle = Glue.IdCall;
-/** The state of one relay of the node API (version 2). */
-export type IdSessionHandle = Glue.IdSession;
-
 let current: Bindings | undefined;
 
 /** Records the instantiated module. */

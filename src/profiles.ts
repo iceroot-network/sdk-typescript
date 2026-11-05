@@ -217,6 +217,16 @@ export function profileFromHandle(handle: ProfileHandle): NetworkProfile {
   return profile;
 }
 
+/**
+ * The frozen profile object of a profile's JSON text, such as a chain's pinned profile as the
+ * ID module writes it.
+ *
+ * @internal
+ */
+export function profileFromText(text: string): NetworkProfile {
+  return freeze(JSON.parse(text) as NetworkProfile);
+}
+
 /** The capabilities of the network of `source`. */
 export function capabilitiesOf(source: ProfileSource): Capabilities {
   const list = Object.freeze(call(() => profileHandleOf(source).capabilities()) as Capability[]);

@@ -2,7 +2,7 @@ name: SDK release
 
 # A pushed tag vX.Y.Z (on prod, equal to the version in package.json) builds the package from this
 # repository and from sdk-rust at the same tag, runs the checks and tests, and publishes a GitHub
-# release with the package tarball, the WebAssembly module, the embedded-bytes file and SHA256SUMS.
+# release with the package tarball, the two WebAssembly modules, their embedded-bytes files and SHA256SUMS.
 on:
   push:
     tags: ['v*']

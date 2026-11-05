@@ -21,7 +21,8 @@
 
 import { InvalidArgument, KeyReleased } from "./errors.js";
 import type { ConnectOptions, Transport } from "./client.js";
-import { call, parse } from "./internal/bindings.js";
+import { parse } from "./internal/bindings.js";
+import { idCall } from "./internal/id-bindings.js";
 import type {
   CeremonyHandle,
   IdAuthorizationHandle,
@@ -31,27 +32,47 @@ import type {
   IdDraftHandle,
   IdFeeScheduleHandle,
   IdKeyHandle,
+  IdProfileHandle,
   IdSessionHandle,
   IdSignedHandle,
-} from "./internal/bindings.js";
+} from "./internal/id-bindings.js";
 import { fromHex, messageBytes, toHex } from "./internal/hex.js";
 import { connectSettings, Relays, type Answer, type RequestJson } from "./internal/http.js";
 import { pathNumber } from "./internal/key-args.js";
 import { expectedWire, fieldsFromWire, requestWire, signingWire } from "./internal/signin-args.js";
-import {
-  profileFromHandle,
-  profileHandleOf,
-  type NetworkProfile,
-  type ProfileSource,
-} from "./profiles.js";
+import { profileFromText, profileOf, type NetworkProfile, type ProfileSource } from "./profiles.js";
 import type { MessageSignature } from "./messages.js";
 import type { SignInExpectations, SignInFields, SignInRequest, SignInSigning } from "./signin.js";
 import type { Hex } from "./types.js";
 
 export * from "./id-errors.js";
+export { initId, initIdSync, isIdInitialized } from "./id-init.js";
+// The profile builders compute nothing in WebAssembly: an application that uses only this entry
+// makes its profile here and never imports the root entry (which, in Node, loads the first module).
+export { profiles, type IdDevnetOptions } from "./profiles.js";
+export type { WasmModuleBytes, WasmSource } from "./id-init.js";
 
 /** The prefix of Bech32m addresses: `tice` on test networks, `ice` on the main network. */
 export type Hrp = "tice" | "ice";
+
+// ---- profiles in the ID module's memory ----------------------------------------------------
+
+// The ID module's profile of each frozen profile object, as profiles.ts keeps the first module's: a
+// handle never crosses between the two modules, so the profile object is the thing they share.
+const profileHandles = new WeakMap<NetworkProfile, IdProfileHandle>();
+
+function idProfileHandle(source: ProfileSource): IdProfileHandle {
+  const profile = profileOf(source);
+  const cached = profileHandles.get(profile);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const handle = idCall((module) => module.ProfileHandle.fromJson(JSON.stringify(profile)));
+  if (Object.isFrozen(profile) && Object.isFrozen(profile.chain) && Object.isFrozen(profile.api)) {
+    profileHandles.set(profile, handle);
+  }
+  return handle;
+}
 
 // ---- wire forms -----------------------------------------------------------------------------
 
@@ -163,7 +184,7 @@ export class IdKey {
 
   private constructor(handle: IdKeyHandle) {
     keyHandles.set(this, handle);
-    const identity = parse<IdKeyIdentity>(call(() => handle.identity()));
+    const identity = parse<IdKeyIdentity>(idCall(() => handle.identity()));
     this.publicKey = identity.publicKey;
     this.keyId = identity.keyId;
     this.nodeId = identity.nodeId;
@@ -175,7 +196,7 @@ export class IdKey {
     try {
       return new IdKey(handle);
     } catch (error) {
-      call(() => {
+      idCall(() => {
         handle.release();
         handle.free();
       });
@@ -197,9 +218,9 @@ export class IdKey {
       const account = pathNumber(options.account, "account");
       const index = pathNumber(options.index, "index");
       const passphrase = options.passphrase ?? "";
-      const profile = profileHandleOf(source);
+      const profile = idProfileHandle(source);
       return IdKey.of(
-        call((module) =>
+        idCall((module) =>
           typeof phrase === "string"
             ? module.IdKeyHandle.fromPhrase(profile, phrase, account, index, passphrase)
             : module.IdKeyHandle.fromPhraseBytes(profile, phrase, account, index, passphrase),
@@ -221,7 +242,7 @@ export class IdKey {
       if (!(seed instanceof Uint8Array)) {
         throw new InvalidArgument("a seed is a Uint8Array of 32 bytes");
       }
-      return IdKey.of(call((module) => module.IdKeyHandle.fromSeed(seed)));
+      return IdKey.of(idCall((module) => module.IdKeyHandle.fromSeed(seed)));
     } finally {
       if (seed instanceof Uint8Array) {
         seed.fill(0);
@@ -231,7 +252,7 @@ export class IdKey {
 
   /** A new key from `crypto.getRandomValues`. */
   static generate(): IdKey {
-    return IdKey.of(call((module) => module.IdKeyHandle.generate()));
+    return IdKey.of(idCall((module) => module.IdKeyHandle.generate()));
   }
 
   /** The public key (1,952 bytes) as a new array. */
@@ -241,7 +262,7 @@ export class IdKey {
 
   /** The address as Bech32m text with the prefix `hrp`. */
   address(hrp: Hrp): string {
-    return call((module) => module.idAddressText(hrp, this.addressBytes));
+    return idCall((module) => module.idAddressText(hrp, this.addressBytes));
   }
 
   /** Whether the key was released. */
@@ -259,7 +280,7 @@ export class IdKey {
       return;
     }
     keyHandles.delete(this);
-    call(() => {
+    idCall(() => {
       handle.release();
       handle.free();
     });
@@ -281,7 +302,7 @@ export const IdAddress = {
   /** The text of the address with the 32 bytes `address`, with the prefix `hrp`. */
   text(hrp: Hrp, address: Uint8Array | string): string {
     const hex = hexOf(address, "an address");
-    return call((module) => module.idAddressText(hrp, hex));
+    return idCall((module) => module.idAddressText(hrp, hex));
   },
 
   /**
@@ -291,13 +312,13 @@ export const IdAddress = {
    * the problem it falls under: `format`, `checksum`, `wrong-network` or `length`).
    */
   bytes(hrp: Hrp, text: string): Uint8Array {
-    return fromHex(call((module) => module.idAddressBytes(hrp, text))) ?? new Uint8Array(0);
+    return fromHex(idCall((module) => module.idAddressBytes(hrp, text))) ?? new Uint8Array(0);
   },
 
   /** The address text of an ML-DSA-65 public key. */
   ofPublicKey(hrp: Hrp, publicKey: Uint8Array | string): string {
     const hex = hexOf(publicKey, "a public key");
-    return call((module) => module.idAddressOfPublicKey(hrp, hex));
+    return idCall((module) => module.idAddressOfPublicKey(hrp, hex));
   },
 } as const;
 
@@ -316,7 +337,7 @@ export const Root = {
 
   /** The base units of the display text `text` (`"1.5"`): digits with at most one point and at most 18 digits after it. */
   parse(text: string): bigint {
-    return BigInt(call((module) => module.idParseRoot(text)));
+    return BigInt(idCall((module) => module.idParseRoot(text)));
   },
 
   /** The display text of `baseUnits` of ROOT. */
@@ -326,17 +347,17 @@ export const Root = {
     if (fraction !== undefined && (!Number.isInteger(fraction) || fraction < 0 || fraction > 255)) {
       throw new InvalidArgument("maxFraction is a whole number from 0 to 255");
     }
-    return call((module) => module.idFormatRoot(units, fraction, options.grouping ?? false));
+    return idCall((module) => module.idFormatRoot(units, fraction, options.grouping ?? false));
   },
 
   /** The number of the base-unit text `text` of the wire: digits only, no sign, no leading zero, at most 2^128 − 1. */
   checkBaseUnits(text: string): bigint {
-    return BigInt(call((module) => module.idCheckBaseUnits(text)));
+    return BigInt(idCall((module) => module.idCheckBaseUnits(text)));
   },
 
   /** The asset id in `text` (64 lowercase hex digits): `"ROOT"` for the ROOT asset, else the same text. */
   checkAssetId(text: string): string {
-    return call((module) => module.idCheckAssetId(text));
+    return idCall((module) => module.idCheckAssetId(text));
   },
 } as const;
 
@@ -347,7 +368,7 @@ export const Root = {
  */
 export function checkName(version: number, name: string, inGenesis = false): void {
   const list = uint(version, U32, "the name list version");
-  call((module) => module.idCheckName(list, name, inGenesis));
+  idCall((module) => module.idCheckName(list, name, inGenesis));
 }
 
 // ---- chain, ceremony and fees ---------------------------------------------------------------
@@ -379,7 +400,7 @@ export class IdChain {
       hrp: Hrp;
       epoch: string;
       epochSeconds: number;
-    }>(call(() => handle.summary()));
+    }>(idCall(() => handle.summary()));
     this.summary = Object.freeze({
       name: summary.name,
       chainId: BigInt(summary.chainId),
@@ -388,7 +409,7 @@ export class IdChain {
       epoch: summary.epoch,
       epochSeconds: summary.epochSeconds,
     });
-    this.profile = call((module) => profileFromHandle(module.ProfileHandle.fromJson(handle.profileJson())));
+    this.profile = profileFromText(idCall(() => handle.profileJson()));
   }
 
   /**
@@ -398,9 +419,9 @@ export class IdChain {
    * (`ChainMismatch`); a malformed description is `InvalidNetwork`.
    */
   static load(source: ProfileSource, network: string | object): IdChain {
-    const profile = profileHandleOf(source);
+    const profile = idProfileHandle(source);
     const text = object(network, "the network description");
-    return new IdChain(call((module) => module.IdChain.load(profile, text)));
+    return new IdChain(idCall((module) => module.IdChain.load(profile, text)));
   }
 
   /** The address prefix. */
@@ -411,18 +432,18 @@ export class IdChain {
   /** Whether a node that reports `chainId` and `genesisHash` serves this chain; otherwise `ChainMismatch`. */
   checkIdentity(chainId: bigint | string, genesisHash: string): void {
     const id = decimal(chainId, "a chain id");
-    call(() => this.#handle.checkIdentity(id, genesisHash));
+    idCall(() => this.#handle.checkIdentity(id, genesisHash));
   }
 
   /** The 32 bytes of the address in `text`, which must carry this chain's prefix. */
   parseAddress(text: string): Uint8Array {
-    return fromHex(call(() => this.#handle.parseAddress(text))) ?? new Uint8Array(0);
+    return fromHex(idCall(() => this.#handle.parseAddress(text))) ?? new Uint8Array(0);
   }
 
   /** The text of the address with the 32 bytes `address`, with this chain's prefix. */
   addressText(address: Uint8Array | string): string {
     const hex = hexOf(address, "an address");
-    return call(() => this.#handle.addressText(hex));
+    return idCall(() => this.#handle.addressText(hex));
   }
 
   /** @internal */
@@ -449,7 +470,7 @@ export const IdMessages = {
   sign(key: IdKey, chain: IdChain, message: string | Uint8Array): MessageSignature {
     const handle = keyOf(key);
     const bytes = messageBytes(message);
-    return Object.freeze(parse<MessageSignature>(call(() => handle.signMessage(chain.handle, bytes))));
+    return Object.freeze(parse<MessageSignature>(idCall(() => handle.signMessage(chain.handle, bytes))));
   },
 } as const;
 
@@ -467,7 +488,7 @@ export const IdSignIn = {
   /** The thirteen-line sign-in message of `request` on `chain`, for a server. */
   build(chain: IdChain, request: SignInRequest): string {
     const json = requestWire(request);
-    return call((module) => module.idBuildSignIn(chain.handle, json));
+    return idCall((module) => module.idBuildSignIn(chain.handle, json));
   },
 
   /**
@@ -478,7 +499,7 @@ export const IdSignIn = {
    */
   parse(chain: IdChain, message: string, expected: SignInExpectations): SignInFields {
     const { json, now } = expectedWire(expected);
-    return fieldsFromWire(call((module) => module.idParseSignIn(chain.handle, message, json, now)));
+    return fieldsFromWire(idCall((module) => module.idParseSignIn(chain.handle, message, json, now)));
   },
 
   /**
@@ -492,7 +513,7 @@ export const IdSignIn = {
     const args = signingWire(message, signing);
     return Object.freeze(
       parse<MessageSignature>(
-        call(() => handle.signSignIn(chain.handle, args.message, args.origin, args.now)),
+        idCall(() => handle.signSignIn(chain.handle, args.message, args.origin, args.now)),
       ),
     );
   },
@@ -508,14 +529,14 @@ export class IdCeremony {
 
   private constructor(handle: CeremonyHandle, hrp: Hrp) {
     this.#handle = handle;
-    this.id = call(() => handle.id());
+    this.id = idCall(() => handle.id());
     this.hrp = hrp;
   }
 
   /** The ceremony of `chain`'s network with the 32-byte `nonce`. */
   static forChain(chain: IdChain, nonce: Uint8Array | string): IdCeremony {
     const hex = hexOf(nonce, "the ceremony nonce");
-    return new IdCeremony(call((module) => new module.CeremonyHandle(chain.handle, hex)), chain.hrp);
+    return new IdCeremony(idCall((module) => new module.CeremonyHandle(chain.handle, hex)), chain.hrp);
   }
 
   /** The ceremony of a network described by its chain id, prefix, name, epoch and the 32-byte nonce. */
@@ -530,7 +551,7 @@ export class IdCeremony {
     const nonce = hexOf(fields.nonce, "the ceremony nonce");
     const epoch = uint(fields.epochSeconds, U32, "the epoch");
     return new IdCeremony(
-      call((module) => module.CeremonyHandle.derive(chainId, fields.hrp, fields.networkName, epoch, nonce)),
+      idCall((module) => module.CeremonyHandle.derive(chainId, fields.hrp, fields.networkName, epoch, nonce)),
       fields.hrp,
     );
   }
@@ -538,7 +559,7 @@ export class IdCeremony {
   /** The ceremony with the id `id`, as the coordinator publishes it. */
   static fromId(chain: IdChain, id: Uint8Array | string): IdCeremony {
     const hex = hexOf(id, "the ceremony id");
-    return new IdCeremony(call((module) => module.CeremonyHandle.fromId(chain.handle, hex)), chain.hrp);
+    return new IdCeremony(idCall((module) => module.CeremonyHandle.fromId(chain.handle, hex)), chain.hrp);
   }
 
   /** @internal */
@@ -583,31 +604,31 @@ export class FeeSchedule {
 
   /** The schedule of the specification's first milestone entry. */
   static firstMilestone(): FeeSchedule {
-    return new FeeSchedule(call((module) => module.IdFeeSchedule.firstMilestone()));
+    return new FeeSchedule(idCall((module) => module.IdFeeSchedule.firstMilestone()));
   }
 
   /** The schedule of `values`, as an object or as the JSON text {@link FeeSchedule.toJSON} gives. */
   static fromValues(values: FeeScheduleValues | string): FeeSchedule {
     const text = typeof values === "string" ? values : wire(values);
-    return new FeeSchedule(call((module) => module.IdFeeSchedule.fromJson(text)));
+    return new FeeSchedule(idCall((module) => module.IdFeeSchedule.fromJson(text)));
   }
 
   /** The schedule a `networkConfiguration` answer states: the milestone in force at the tip. */
   static fromConfiguration(configuration: object | string): FeeSchedule {
     const text = object(configuration, "the configuration");
-    return new FeeSchedule(call((module) => module.IdFeeSchedule.fromConfiguration(text)));
+    return new FeeSchedule(idCall((module) => module.IdFeeSchedule.fromConfiguration(text)));
   }
 
   /** The schedule that judges the next block, from a `networkFees` answer. */
   static fromNextBlockFees(fees: object | string): FeeSchedule {
     const text = object(fees, "the fees");
-    return new FeeSchedule(call((module) => module.IdFeeSchedule.fromNextBlockFees(text)));
+    return new FeeSchedule(idCall((module) => module.IdFeeSchedule.fromNextBlockFees(text)));
   }
 
   /** The values, safe for `JSON.stringify` (the base rate is a decimal string); {@link FeeSchedule.fromValues} reads them back. */
   toJSON(): FeeScheduleValues & { readonly minFee: string } {
     return parse<{ minFee: string; witnessAllowance: number; addonBytes: Record<string, number> }>(
-      call(() => this.#handle.toJson()),
+      idCall(() => this.#handle.toJson()),
     );
   }
 
@@ -615,7 +636,7 @@ export class FeeSchedule {
   floor(kind: IdOperationKind, length: number, signatures: number): bigint {
     const bytes = uint(length, U32, "the length");
     const count = uint(signatures, U32, "the number of signatures");
-    return BigInt(call(() => this.#handle.floor(kind, bytes, count)));
+    return BigInt(idCall(() => this.#handle.floor(kind, bytes, count)));
   }
 
   /** @internal */
@@ -769,7 +790,7 @@ export class IdDraft {
   constructor(handle: IdDraftHandle) {
     this.#handle = handle;
     const summary = parse<Omit<IdDraftSummary, "fee" | "feeFloor"> & { fee: string; feeFloor: string }>(
-      call(() => handle.summary()),
+      idCall(() => handle.summary()),
     );
     this.summary = Object.freeze({ ...summary, fee: BigInt(summary.fee), feeFloor: BigInt(summary.feeFloor) });
   }
@@ -781,24 +802,24 @@ export class IdDraft {
 
   /** The message every member signs, as a new array. */
   get signingPayload(): Uint8Array {
-    return call(() => this.#handle.signingPayload());
+    return idCall(() => this.#handle.signingPayload());
   }
 
   /** The unsigned transaction's bytes, whose hash is the transaction id. */
   get unsignedBytes(): Uint8Array {
-    return call(() => this.#handle.unsignedBytes());
+    return idCall(() => this.#handle.unsignedBytes());
   }
 
   /** The witness entry of `member`, made with `key`: each signer can make its own, offline and in any order. */
   witness(member: number, key: IdKey): IdWitness {
     const number = uint(member, U8, "a member");
     const handle = keyOf(key);
-    return parse<IdWitness>(call(() => this.#handle.witness(number, handle)));
+    return parse<IdWitness>(idCall(() => this.#handle.witness(number, handle)));
   }
 
   /** Puts the witness entries together with the draft; their members must be exactly the ones the fee was worked out for. */
   attach(witnesses: readonly IdWitness[]): IdTransaction {
-    return new IdTransaction(call(() => this.#handle.attach(wire(witnesses))));
+    return new IdTransaction(idCall(() => this.#handle.attach(wire(witnesses))));
   }
 
   /** Signs with `signers`, (member, key) pairs, or with one key as member 0, and returns the transaction. */
@@ -817,30 +838,30 @@ export class IdTransaction {
   /** @internal */
   constructor(handle: IdSignedHandle) {
     this.#handle = handle;
-    this.id = call(() => handle.id());
+    this.id = idCall(() => handle.id());
   }
 
   /** Reads transaction bytes (or their hex text) with Heartwood's decoder; a refusal is `DecodeRefused` with the decoder's reason. */
   static decode(bytes: Uint8Array | string): IdTransaction {
     const raw = bytesOf(bytes, "a transaction");
-    return new IdTransaction(call((module) => module.IdSigned.decode(raw)));
+    return new IdTransaction(idCall((module) => module.IdSigned.decode(raw)));
   }
 
   /** The wire bytes, as a new array. */
   get bytes(): Uint8Array {
-    return call(() => this.#handle.bytes());
+    return idCall(() => this.#handle.bytes());
   }
 
   /** The wire bytes as lowercase hex. */
   get hex(): Hex {
-    return call(() => this.#handle.toHex());
+    return idCall(() => this.#handle.toHex());
   }
 
   /** What the transaction is, with addresses written with the prefix `hrp`. */
   summary(hrp: Hrp): IdTransactionSummary {
     const summary = parse<
       Omit<IdTransactionSummary, "nonce" | "fee" | "operation"> & { nonce: string; fee: string; operation: unknown }
-    >(call(() => this.#handle.summary(hrp)));
+    >(idCall(() => this.#handle.summary(hrp)));
     return Object.freeze({
       ...summary,
       nonce: BigInt(summary.nonce),
@@ -876,25 +897,25 @@ export class NameAuthorization {
     const nonce = decimal(fields.holderNonce, "the holder's nonce");
     const expiry = uint(fields.expiry, U32, "the expiry height");
     return new NameAuthorization(
-      call((module) => new module.IdAuthorization(chain.handle, fields.name, fields.holder, fields.claimant, nonce, expiry)),
+      idCall((module) => new module.IdAuthorization(chain.handle, fields.name, fields.holder, fields.claimant, nonce, expiry)),
     );
   }
 
   /** The message each signing member signs, as a new array. */
   get message(): Uint8Array {
-    return call(() => this.#handle.message());
+    return idCall(() => this.#handle.message());
   }
 
   /** The entry of `member`, made with `key`. */
   entry(member: number, key: IdKey): IdAuthorizationEntry {
     const number = uint(member, U8, "a member");
     const handle = keyOf(key);
-    return parse<IdAuthorizationEntry>(call(() => this.#handle.entry(number, handle)));
+    return parse<IdAuthorizationEntry>(idCall(() => this.#handle.entry(number, handle)));
   }
 
   /** The authorization with the entries collected from the members in any order. */
   withEntries(entries: readonly IdAuthorizationEntry[]): NameAuthorization {
-    return new NameAuthorization(call(() => this.#handle.withEntries(wire(entries))));
+    return new NameAuthorization(idCall(() => this.#handle.withEntries(wire(entries))));
   }
 
   /** The authorization signed by `signers`, (member, key) pairs, or by one key as member 0. */
@@ -905,14 +926,14 @@ export class NameAuthorization {
 
   /** The entries made so far. */
   get entries(): readonly IdAuthorizationEntry[] {
-    return parse<IdAuthorizationEntry[]>(call(() => this.#handle.entries()));
+    return parse<IdAuthorizationEntry[]>(idCall(() => this.#handle.entries()));
   }
 
   /** Throws `BuildRefused` (`stale-authorization`, `authorization-expired`) unless the authorization still holds against the holder's nonce now and the next block's height. */
   checkCurrent(holderNonceNow: bigint | string, nextHeight: bigint | string): void {
     const nonce = decimal(holderNonceNow, "the holder's nonce");
     const height = decimal(nextHeight, "the next height");
-    call(() => this.#handle.checkCurrent(nonce, height));
+    idCall(() => this.#handle.checkCurrent(nonce, height));
   }
 
   /** @internal */
@@ -942,7 +963,7 @@ export class IdBuilder {
   ): IdBuilder {
     const text = decimal(nonce, "the nonce");
     const settings = wire(options);
-    return new IdBuilder(call((module) => new module.IdBuilder(chain.handle, fees.handle, sender, text, settings)));
+    return new IdBuilder(idCall((module) => new module.IdBuilder(chain.handle, fees.handle, sender, text, settings)));
   }
 
   /**
@@ -958,17 +979,17 @@ export class IdBuilder {
   ): IdBuilder {
     const text = decimal(nonce, "the nonce");
     const settings = wire(options);
-    return new IdBuilder(call((module) => module.IdBuilder.forCeremony(ceremony.handle, sender, text, settings)));
+    return new IdBuilder(idCall((module) => module.IdBuilder.forCeremony(ceremony.handle, sender, text, settings)));
   }
 
   /** The proof of possession of `key` for the slot `role`, bound to this builder's sender, nonce and chain. */
   prove(role: KeyRole, key: IdKey): ProvenKey {
     const handle = keyOf(key);
-    return parse<ProvenKey>(call(() => this.#handle.prove(role, handle)));
+    return parse<ProvenKey>(idCall(() => this.#handle.prove(role, handle)));
   }
 
   private draft(make: (builder: IdBuilderHandle) => IdDraftHandle): IdDraft {
-    return new IdDraft(call(() => make(this.#handle)));
+    return new IdDraft(idCall(() => make(this.#handle)));
   }
 
   /** `TRANSFER` of ROOT to 1 to 256 recipients, in the order given. */
@@ -1225,12 +1246,12 @@ export class IdCall<T = IdAnswer> {
   /** @internal */
   constructor(handle: IdCallHandle) {
     this.#handle = handle;
-    this.request = Object.freeze(parse<IdRequest>(call(() => handle.request())));
+    this.request = Object.freeze(parse<IdRequest>(idCall(() => handle.request())));
   }
 
   /** `/network/list`: the name of the network a relay serves, the one thing to ask before a session exists. */
   static networkList(): IdCall<{ readonly network_identifiers: readonly { readonly blockchain: string; readonly network: string }[] }> {
-    return new IdCall(call((module) => module.IdCall.networkList()));
+    return new IdCall(idCall((module) => module.IdCall.networkList()));
   }
 
   /**
@@ -1242,7 +1263,7 @@ export class IdCall<T = IdAnswer> {
   decode(response: IdResponse): T {
     const body = bodyBytes(response.body);
     const status = uint(response.status, U16, "the status");
-    return parse<T>(call(() => this.#handle.decode(status, pairsJson(response.headers), body)));
+    return parse<T>(idCall(() => this.#handle.decode(status, pairsJson(response.headers), body)));
   }
 }
 
@@ -1260,8 +1281,8 @@ export class IdSession {
    * neither pins by the first relay it checks.
    */
   constructor(source: ProfileSource, network: string) {
-    const profile = profileHandleOf(source);
-    this.#handle = call((module) => new module.IdSession(profile, network));
+    const profile = idProfileHandle(source);
+    this.#handle = idCall((module) => new module.IdSession(profile, network));
   }
 
   /** Whether the relay's configuration was read and checked. */
@@ -1271,32 +1292,32 @@ export class IdSession {
 
   /** The configuration request. */
   configuration(): IdCall<IdConfiguration> {
-    return new IdCall(call(() => this.#handle.configuration()));
+    return new IdCall(idCall(() => this.#handle.configuration()));
   }
 
   /** Reads the answer to {@link IdSession.configuration}; a relay of another chain is refused with `WrongChain`. */
   acceptConfiguration(response: IdResponse): IdConfiguration {
     const body = bodyBytes(response.body);
     const status = uint(response.status, U16, "the status");
-    return parse<IdConfiguration>(call(() => this.#handle.acceptConfiguration(status, pairsJson(response.headers), body)));
+    return parse<IdConfiguration>(idCall(() => this.#handle.acceptConfiguration(status, pairsJson(response.headers), body)));
   }
 
   /** The chain the relay was found to serve, once it is checked. */
   get pin(): IdPin | undefined {
-    const text = call(() => this.#handle.pin());
+    const text = idCall(() => this.#handle.pin());
     return text === undefined ? undefined : parse<IdPin>(text);
   }
 
   /** The fee floor the checked configuration states (the tip's; the next block's comes from `networkFees`). */
   feeSchedule(): FeeSchedule {
-    const handle = call(() => this.#handle.feeSchedule());
-    return FeeSchedule.fromValues(call(() => handle.toJson()));
+    const handle = idCall(() => this.#handle.feeSchedule());
+    return FeeSchedule.fromValues(idCall(() => handle.toJson()));
   }
 
   /** Prepares `operation` with its arguments; refused with `RelayNotChecked` until the configuration was accepted. */
   prepare<K extends keyof IdOperations>(operation: K, args?: IdOperations[K]["args"]): IdCall<IdOperations[K]["answer"]> {
     const text = wire(args ?? {});
-    return new IdCall(call(() => this.#handle.prepare(operation, text)));
+    return new IdCall(idCall(() => this.#handle.prepare(operation, text)));
   }
 }
 
@@ -1327,7 +1348,7 @@ export function signingFacts(
   const bytes = uint(length, U32, "the length");
   const count = uint(signatures, U32, "the number of signatures");
   const facts = parse<{ nonce: string; carriesKey: boolean; feeFloor: string }>(
-    call((module) =>
+    idCall((module) =>
       module.idSigningFacts(object(details, "the details"), typeof pending === "string" ? pending : wire(pending), fees.handle, kind, bytes, count),
     ),
   );
@@ -1369,7 +1390,7 @@ export class IdRelay {
   static async connect(source: ProfileSource, url: string, options: IdRelayOptions = {}): Promise<IdRelay> {
     const settings = connectSettings(options);
     const transport = options.transport ?? defaultTransport();
-    const relays = new Relays([url], transport, settings.headers, settings.rateLimit, settings.timeoutMs, 1);
+    const relays = new Relays([url], transport, settings.headers, settings.rateLimit, settings.timeoutMs, 1, idCall);
     const relay = relays.relays[0] ?? url;
     const send = <T>(prepared: IdCall<T>): Promise<T> =>
       relays.sendTo(relay, prepared.request as RequestJson, (answer: Answer) =>

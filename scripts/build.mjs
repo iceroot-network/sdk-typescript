@@ -3,10 +3,17 @@
 //
 //   node scripts/build.mjs [--variant release|test] [--pack]
 //
-// Steps: compile the bindings for wasm32-unknown-unknown; run wasm-bindgen for the web, Node and
-// classic-script targets; optimize the module once with wasm-opt -Oz (the three targets share one
-// .wasm); bundle the wrapper for each target with esbuild; emit the type declarations; write the
-// embedded-bytes file for contexts that cannot fetch the module; write SHA256SUMS.
+// The package ships two WebAssembly modules, both built from the crate in wasm/: the core module
+// (wallets, keys and transactions of the legacy formats, the node API, the keystore, ownership
+// proofs, the vote library) behind the root entries, and the ID module (the IceRoot chain's own
+// formats) behind the `id` entry. They share no state, and the build checks that neither entry
+// reaches the other's files.
+//
+// Steps, for each module: compile the bindings for wasm32-unknown-unknown with that module's
+// features; run wasm-bindgen for the web, Node and classic-script targets; optimize the module once
+// with wasm-opt -Oz (the three targets share one .wasm). Then bundle the wrapper for each target
+// with esbuild; check the isolation of the two modules; emit the type declarations; write the
+// embedded-bytes file of each module for contexts that cannot fetch it; write SHA256SUMS.
 //
 // The compile uses its own compiler flags (rustFlags below) and ignores RUSTFLAGS, so that every
 // builder compiles the module the same way.
@@ -64,13 +71,34 @@ const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 const outDir = join(root, variant === "release" ? "dist" : "build/test/dist");
 const wasmDir = join(root, "build", variant, "wasm");
 const crateDir = join(root, "wasm");
-const targetDir = join(crateDir, "target", variant === "release" ? "release-build" : "test-build");
-const OUT_NAME = "iceroot_sdk";
-const IIFE_NAME = "iceroot-sdk";
-const IIFE_GLOBAL = "IceRootSdk";
-const BYTES_GLOBAL = "IceRootSdkWasmBytes";
-// Exports of the test seams, which the test module must have and the release module must not.
-const TEST_SEAMS = ["signMessageWithAux", "keystoreEncryptWithSaltAndNonce", "signProofWithAux", "wasmMemory"];
+
+// The two modules. `features` are the crate's features per variant (default features are always
+// off); `seams` are the exports of the test seams, which the test module must have and the release
+// module must not; `iifeEntry` is the classic-script entry per variant.
+const MODULES = [
+  {
+    key: "core",
+    outName: "iceroot_sdk",
+    iifeName: "iceroot-sdk",
+    iifeGlobal: "IceRootSdk",
+    iifeInner: "__icerootSdk",
+    bytesGlobal: "IceRootSdkWasmBytes",
+    features: { release: "core", test: "core,fixed-aux,keystore-testing" },
+    seams: ["signMessageWithAux", "keystoreEncryptWithSaltAndNonce", "signProofWithAux", "wasmMemory"],
+    iifeEntry: { release: "iife.ts", test: "testing.ts" },
+  },
+  {
+    key: "id",
+    outName: "iceroot_sdk_id",
+    iifeName: "iceroot-sdk-id",
+    iifeGlobal: "IceRootSdkId",
+    iifeInner: "__icerootSdkId",
+    bytesGlobal: "IceRootSdkIdWasmBytes",
+    features: { release: "id", test: "id,fixed-aux" },
+    seams: ["wasmMemory"],
+    iifeEntry: { release: "iife-id.ts", test: "testing-id.ts" },
+  },
+];
 
 // The features rustc enables by default for wasm32-unknown-unknown. wasm-bindgen drops the
 // target_features section, so wasm-opt is told the same set explicitly and never adds others.
@@ -88,17 +116,24 @@ async function main() {
   const tools = findTools();
   step(`building the ${variant} variant`);
 
-  const wasm = compileBindings(tools);
-  runWasmBindgen(tools, wasm);
-  const optimized = optimize(tools);
-  checkTestSeam();
+  rmSync(wasmDir, { recursive: true, force: true });
+  const optimized = new Map();
+  for (const module of MODULES) {
+    const wasm = compileBindings(tools, module);
+    runWasmBindgen(tools, module, wasm);
+    optimized.set(module.key, optimize(tools, module));
+    checkTestSeam(module);
+  }
 
   rmSync(outDir, { recursive: true, force: true });
   await bundle("web", optimized);
   await bundle("node", optimized);
-  await bundleClassicScript(optimized);
+  for (const module of MODULES) {
+    await bundleClassicScript(module, optimized.get(module.key));
+    writeEmbeddedBytes(module, optimized.get(module.key));
+  }
   await bundleTauri();
-  writeEmbeddedBytes(optimized);
+  checkClassicScriptIsolation();
   if (variant === "release") {
     emitDeclarations();
   }
@@ -174,8 +209,9 @@ function rustFlags() {
   ];
 }
 
-function compileBindings(tools) {
-  step("compiling the bindings for wasm32-unknown-unknown");
+function compileBindings(tools, module) {
+  step(`compiling the ${module.key} module for wasm32-unknown-unknown`);
+  const targetDir = join(crateDir, "target", `${variant === "release" ? "release-build" : "test-build"}-${module.key}`);
   const args = [
     "build",
     "--release",
@@ -186,9 +222,7 @@ function compileBindings(tools) {
     "--target-dir",
     targetDir,
   ];
-  if (variant === "test") {
-    args.push("--features", "fixed-aux,keystore-testing");
-  }
+  args.push("--no-default-features", "--features", module.features[variant]);
   const env = { ...process.env, ...tools.compilerEnv, CARGO_ENCODED_RUSTFLAGS: rustFlags().join("\x1f") };
   delete env.RUSTFLAGS;
   run("cargo", args, { cwd: crateDir, env });
@@ -201,38 +235,37 @@ const GLUE_TARGETS = [
   { name: "iife", target: "no-modules" },
 ];
 
-function runWasmBindgen(tools, wasm) {
-  step("generating the JavaScript glue");
-  rmSync(wasmDir, { recursive: true, force: true });
+function runWasmBindgen(tools, module, wasm) {
+  step(`generating the JavaScript glue of the ${module.key} module`);
   for (const { name, target } of GLUE_TARGETS) {
-    run(tools.bindgen, ["--target", target, "--out-dir", join(wasmDir, name), "--out-name", OUT_NAME, wasm]);
+    run(tools.bindgen, ["--target", target, "--out-dir", join(wasmDir, name), "--out-name", module.outName, wasm]);
   }
-  const first = readFileSync(join(wasmDir, "web", `${OUT_NAME}_bg.wasm`));
+  const first = readFileSync(join(wasmDir, "web", `${module.outName}_bg.wasm`));
   for (const { name } of GLUE_TARGETS) {
-    if (!first.equals(readFileSync(join(wasmDir, name, `${OUT_NAME}_bg.wasm`)))) {
-      fail(`wasm-bindgen produced a different module for the ${name} target`);
+    if (!first.equals(readFileSync(join(wasmDir, name, `${module.outName}_bg.wasm`)))) {
+      fail(`wasm-bindgen produced a different ${module.key} module for the ${name} target`);
     }
   }
 }
 
-function optimize(tools) {
-  step("optimizing the module with wasm-opt -Oz");
-  const input = join(wasmDir, "web", `${OUT_NAME}_bg.wasm`);
-  const optimized = join(wasmDir, `${OUT_NAME}_bg.opt.wasm`);
+function optimize(tools, module) {
+  step(`optimizing the ${module.key} module with wasm-opt -Oz`);
+  const input = join(wasmDir, "web", `${module.outName}_bg.wasm`);
+  const optimized = join(wasmDir, `${module.outName}_bg.opt.wasm`);
   // --converge repeats the passes while the module still shrinks.
   run(tools.wasmOpt, ["-Oz", "--converge", ...WASM_FEATURES, input, "-o", optimized]);
   return optimized;
 }
 
-function checkTestSeam() {
-  const glue = readFileSync(join(wasmDir, "web", `${OUT_NAME}.js`), "utf8");
-  for (const seam of TEST_SEAMS) {
+function checkTestSeam(module) {
+  const glue = readFileSync(join(wasmDir, "web", `${module.outName}.js`), "utf8");
+  for (const seam of module.seams) {
     const present = glue.includes(seam);
     if (variant === "release" && present) {
-      fail(`the release module exports the test seam ${seam}`);
+      fail(`the release ${module.key} module exports the test seam ${seam}`);
     }
     if (variant === "test" && !present) {
-      fail(`the test module lacks the test seam ${seam}`);
+      fail(`the test ${module.key} module lacks the test seam ${seam}`);
     }
   }
 }
@@ -245,14 +278,14 @@ function entryPoints() {
     vote: join(root, "src", "vote.ts"),
     keystore: join(root, "src", "keystore.ts"),
     ownership: join(root, "src", "ownership.ts"),
-    id: join(root, "src", "id.ts"),
+    id: join(root, "src", variant === "release" ? "id.ts" : "testing-id.ts"),
   };
 }
 
-// The classic-script build has one entry: the root with the vote library, the keystore, the
-// ownership proofs and the IceRoot chain's own formats as namespaces (the test entry carries them too).
-function classicScriptEntry() {
-  return join(root, "src", variant === "release" ? "iife.ts" : "testing.ts");
+// The classic-script build has one script per module: the root with the vote library, the keystore
+// and the ownership proofs as namespaces (the test entry carries them too), and the ID entry.
+function classicScriptEntry(module) {
+  return join(root, "src", module.iifeEntry[variant]);
 }
 
 // Resolves the loader and the glue of one target. The glue stays a separate file next to the
@@ -262,14 +295,18 @@ function targetPlugin(target) {
     name: `iceroot-${target}`,
     setup(build) {
       build.onResolve({ filter: /^#glue\/(web|node)$/ }, () => ({
-        path: `./${OUT_NAME}.js`,
+        path: `./${MODULES[0].outName}.js`,
         external: true,
       }));
-      build.onResolve({ filter: /\/internal\/loader\.js$/ }, (args) => ({
+      build.onResolve({ filter: /^#glue-id\/(web|node)$/ }, () => ({
+        path: `./${MODULES[1].outName}.js`,
+        external: true,
+      }));
+      build.onResolve({ filter: /\/internal\/(id-)?loader\.js$/ }, (args) => ({
         path: join(
           dirname(args.importer),
           "internal",
-          target === "web" ? "loader.ts" : `loader-${target}.ts`,
+          `${args.path.includes("id-loader") ? "id-loader" : "loader"}${target === "web" ? "" : `-${target}`}.ts`,
         ),
       }));
     },
@@ -290,30 +327,92 @@ function common() {
 async function bundle(target, optimized) {
   step(`bundling the ${target} build`);
   const dir = join(outDir, target);
-  await esbuild.build({
+  const result = await esbuild.build({
     ...common(),
+    absWorkingDir: root,
     entryPoints: entryPoints(),
     outdir: dir,
     format: "esm",
     platform: target === "node" ? "node" : "neutral",
     splitting: true,
     chunkNames: "chunks/[name]-[hash]",
+    metafile: true,
     plugins: [targetPlugin(target)],
   });
-  cpSync(join(wasmDir, target, `${OUT_NAME}.js`), join(dir, `${OUT_NAME}.js`));
-  cpSync(optimized, join(dir, `${OUT_NAME}_bg.wasm`));
+  for (const module of MODULES) {
+    cpSync(join(wasmDir, target, `${module.outName}.js`), join(dir, `${module.outName}.js`));
+    cpSync(optimized.get(module.key), join(dir, `${module.outName}_bg.wasm`));
+  }
+  checkIsolation(target, result.metafile);
 }
 
-async function bundleClassicScript(optimized) {
-  step("bundling the classic-script build");
+// The two modules share nothing, and an application that does not import the ID entry must not
+// even name the ID module's files (a bundler would emit the file it finds named). Reachability is
+// read from the bundler's metafile: the files a root-side entry can import, statically, through
+// its chunks, against the files of the ID entry.
+function checkIsolation(target, metafile) {
+  const outputs = metafile.outputs;
+  const reachable = (entry) => {
+    const seen = new Set();
+    const stack = [entry];
+    const names = [];
+    while (stack.length > 0) {
+      const file = stack.pop();
+      if (seen.has(file)) {
+        continue;
+      }
+      seen.add(file);
+      const output = outputs[file];
+      if (output === undefined) {
+        continue;
+      }
+      for (const edge of output.imports) {
+        if (edge.external) {
+          names.push(edge.path);
+        } else {
+          stack.push(edge.path);
+        }
+      }
+    }
+    return { files: [...seen].filter((file) => outputs[file] !== undefined), imports: names };
+  };
+  const entries = Object.entries(outputs).filter(([, output]) => output.entryPoint !== undefined);
+  for (const [file, output] of entries) {
+    const isId = output.entryPoint.endsWith("/id.ts") || output.entryPoint.endsWith("/testing-id.ts");
+    const { files, imports } = reachable(file);
+    const forbidden = isId ? [MODULES[0].outName] : [MODULES[1].outName];
+    const allowedHere = isId ? MODULES[1].outName : MODULES[0].outName;
+    for (const name of imports) {
+      if (!name.includes(allowedHere) && /iceroot_sdk/.test(name)) {
+        fail(`the ${target} entry ${file} imports ${name}`);
+      }
+      if (forbidden.some((other) => name === `./${other}.js`)) {
+        fail(`the ${target} entry ${file} imports the other module's glue ${name}`);
+      }
+    }
+    for (const reached of files) {
+      const text = readFileSync(join(root, reached), "utf8");
+      if (isId) {
+        if (text.includes("iceroot_sdk.js") || text.includes("iceroot_sdk_bg.wasm")) {
+          fail(`the ID entry's ${reached} names the core module's files`);
+        }
+      } else if (text.includes(MODULES[1].outName)) {
+        fail(`the root-side entry ${file} reaches ${reached}, which names the ID module's files`);
+      }
+    }
+  }
+}
+
+async function bundleClassicScript(module, optimized) {
+  step(`bundling the classic-script build of the ${module.key} module`);
   const dir = join(outDir, "iife");
   const result = await esbuild.build({
     ...common(),
     banner: {},
-    entryPoints: [classicScriptEntry()],
+    entryPoints: [classicScriptEntry(module)],
     write: false,
     format: "iife",
-    globalName: "__icerootSdk",
+    globalName: module.iifeInner,
     platform: "browser",
     plugins: [targetPlugin("iife")],
   });
@@ -322,21 +421,37 @@ async function bundleClassicScript(optimized) {
     fail("esbuild wrote no classic-script bundle");
   }
   // wasm-bindgen's classic-script glue defines `wasm_bindgen` in the same function scope as the
-  // wrapper, so the build adds exactly one global, IceRootSdk.
-  const glue = readFileSync(join(wasmDir, "iife", `${OUT_NAME}.js`), "utf8");
+  // wrapper, so each script adds exactly one global: IceRootSdk and IceRootSdkId.
+  const glue = readFileSync(join(wasmDir, "iife", `${module.outName}.js`), "utf8");
   const script = [
-    `/*! ${pkg.name} ${pkg.version} | ${pkg.license} | classic-script build */`,
-    `var ${IIFE_GLOBAL} = (function () {`,
+    `/*! ${pkg.name} ${pkg.version} | ${pkg.license} | classic-script build (${module.key} module) */`,
+    `var ${module.iifeGlobal} = (function () {`,
     glue,
     wrapper,
-    "return __icerootSdk;",
+    `return ${module.iifeInner};`,
     "})();",
     "",
   ].join("\n");
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, `${IIFE_NAME}.js`), script);
+  writeFileSync(join(dir, `${module.iifeName}.js`), script);
   // The glue fetches the module named after the script when init() gets no source.
-  cpSync(optimized, join(dir, `${IIFE_NAME}_bg.wasm`));
+  cpSync(optimized, join(dir, `${module.iifeName}_bg.wasm`));
+}
+
+// Each classic script holds one module's wrapper and glue: the first names no ID global and the
+// second no global of the first.
+function checkClassicScriptIsolation() {
+  const core = readFileSync(join(outDir, "iife", `${MODULES[0].iifeName}.js`), "utf8");
+  const id = readFileSync(join(outDir, "iife", `${MODULES[1].iifeName}.js`), "utf8");
+  if (core.includes(MODULES[1].iifeGlobal) || core.includes(MODULES[1].outName) || core.includes(MODULES[1].iifeName)) {
+    fail("the core classic script names the ID module");
+  }
+  if (new RegExp(`\\b${MODULES[0].iifeGlobal}\\b`).test(id.replace(/^\/\*![^\n]*\n/, ""))) {
+    fail("the ID classic script names the core script's global");
+  }
+  if (id.includes(`${MODULES[0].iifeName}_bg.wasm`) || id.includes(`${MODULES[0].outName}_bg.wasm`)) {
+    fail("the ID classic script names the core module's file");
+  }
 }
 
 // The Tauri entry: the same interface, backed by the native plugin (tauri-plugin-iceroot). It loads
@@ -370,7 +485,7 @@ async function bundleTauri() {
   });
   for (const file of listFiles(dir)) {
     const text = readFileSync(join(dir, file), "utf8");
-    if (text.includes(OUT_NAME) || text.includes("wasm-bindgen") || text.includes("WebAssembly.")) {
+    if (text.includes("iceroot_sdk") || text.includes("wasm-bindgen") || text.includes("WebAssembly.")) {
       fail(`the Tauri entry's ${file} refers to the WebAssembly module`);
     }
   }
@@ -378,13 +493,13 @@ async function bundleTauri() {
 
 // The module as a classic script that defines one global, for the Manifest V3 sandbox page (whose
 // connect-src 'none' blocks fetching it) and service worker: initSync(IceRootSdkWasmBytes).
-function writeEmbeddedBytes(optimized) {
-  step("writing the embedded-bytes file");
+function writeEmbeddedBytes(module, optimized) {
+  step(`writing the embedded-bytes file of the ${module.key} module`);
   const bytes = readFileSync(optimized);
   const digest = sha256(bytes);
   const script = [
     `/*! ${pkg.name} ${pkg.version} | ${pkg.license} | WebAssembly module ${bytes.length} bytes, SHA-256 ${digest} */`,
-    `var ${BYTES_GLOBAL} = (function (text) {`,
+    `var ${module.bytesGlobal} = (function (text) {`,
     "  var binary = atob(text);",
     "  var bytes = new Uint8Array(binary.length);",
     "  for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);",
@@ -392,15 +507,15 @@ function writeEmbeddedBytes(optimized) {
     `})("${bytes.toString("base64")}");`,
     "",
   ].join("\n");
-  const file = join(outDir, "iife", `${IIFE_NAME}-bytes.js`);
+  const file = join(outDir, "iife", `${module.iifeName}-bytes.js`);
   writeFileSync(file, script);
 
   // The file must decode to exactly the module.
   const context = vm.createContext({ atob, Uint8Array });
   vm.runInContext(script, context);
-  const decoded = Buffer.from(vm.runInContext(BYTES_GLOBAL, context));
+  const decoded = Buffer.from(vm.runInContext(module.bytesGlobal, context));
   if (!decoded.equals(bytes)) {
-    fail("the embedded-bytes file does not decode to the module");
+    fail(`the embedded-bytes file of the ${module.key} module does not decode to the module`);
   }
 }
 
@@ -484,10 +599,12 @@ function pack() {
   if (tarball === undefined) {
     fail("npm pack wrote no tarball");
   }
-  // The release assets: the tarball, and the module and embedded-bytes file on their own for hosts
-  // that serve them separately. Their checksums go next to them.
-  cpSync(join(outDir, "web", `${OUT_NAME}_bg.wasm`), join(packDir, `${OUT_NAME}_bg.wasm`));
-  cpSync(join(outDir, "iife", `${IIFE_NAME}-bytes.js`), join(packDir, `${IIFE_NAME}-bytes.js`));
+  // The release assets: the tarball, and the two modules and their embedded-bytes files on their
+  // own for hosts that serve them separately. Their checksums go next to them.
+  for (const module of MODULES) {
+    cpSync(join(outDir, "web", `${module.outName}_bg.wasm`), join(packDir, `${module.outName}_bg.wasm`));
+    cpSync(join(outDir, "iife", `${module.iifeName}-bytes.js`), join(packDir, `${module.iifeName}-bytes.js`));
+  }
   writeChecksums(packDir, listFiles(packDir), join(packDir, "SHA256SUMS"));
   step(`packed ${tarball}`);
   process.stdout.write(readFileSync(join(packDir, "SHA256SUMS"), "utf8"));
@@ -496,8 +613,8 @@ function pack() {
 // Output -------------------------------------------------------------------------------------
 
 function report(optimized) {
-  const raw = statSync(optimized).size;
-  step(`done: ${relative(root, outDir)} (module ${raw} bytes)`);
+  const sizes = MODULES.map((module) => `${module.key} ${statSync(optimized.get(module.key)).size} bytes`);
+  step(`done: ${relative(root, outDir)} (modules: ${sizes.join(", ")})`);
 }
 
 function step(message) {
