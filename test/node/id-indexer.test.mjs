@@ -550,11 +550,75 @@ test("closing the stream while a chunk of events is delivered stops the rest of 
   }
   assert.equal(seen.length, 2, "the other events of the chunk were not delivered");
   assert.equal(stream.partialDropped, false);
+  // The cursor names the last output that was handed over (the hello and event 1), not the whole chunk.
+  assert.deepEqual(stream.cursor, { lastId: "1", epoch: EPOCH });
+  assert.deepEqual(stream.cursor, seen[1].cursor);
+  assert.deepEqual(stream.reconnect().cursor, { lastId: "1", epoch: EPOCH });
+  assert.equal(stream.reconnect().request.target, `/events?after=1&epoch=${EPOCH}`);
   // A transport whose body gives text is no stream: the chunk is refused, not read as bytes.
   const text = withEvents(async () => new Response(body([all]), { status: 200, headers: { "content-type": "text/event-stream" } }));
   const odd = await id.IdIndexer.connect(pinned(), BASE, { transport: text.transport });
   const failing = odd.events();
   await assert.rejects(collect(failing), (error) => error.code === "BadResponse");
+});
+
+/** Hello and events 1 to 10 in one chunk, read until `stop` says to stop; returns what was handled and the stream. */
+async function stopped(how) {
+  const all = hello(EPOCH, 0, 0) + recorded();
+  const caller = new AbortController();
+  const { transport, sent } = indexerTransport({
+    ...BASIC,
+    "/events": [{ stream: cut(all, 0) }, { stream: cut(hello(EPOCH, 1, 10) + fromEvent(4), 0) }],
+  });
+  const indexer = await id.IdIndexer.connect(pinned(), BASE, { transport });
+  const stream = indexer.events(undefined, { signal: caller.signal });
+  const handled = [];
+  for await (const output of stream) {
+    handled.push(output);
+    if (output.kind === "event" && output.id === "3") {
+      if (how === "break") break;
+      if (how === "close") stream.close();
+      if (how === "abort") caller.abort();
+    }
+  }
+  return { handled, stream, indexer, sent };
+}
+
+test("a stream stopped partway through a chunk resumes at the first event it did not hand over, with no gap and no duplicate", async () => {
+  for (const how of ["break", "close", "abort"]) {
+    const { handled, stream, indexer, sent } = await stopped(how);
+    assert.deepEqual(eventIds(handled), numbers(1, 3), how);
+    assert.deepEqual(stream.cursor, { lastId: "3", epoch: EPOCH }, how);
+    const advice = stream.reconnect();
+    assert.deepEqual(advice.cursor, { lastId: "3", epoch: EPOCH }, how);
+    assert.equal(advice.request.target, `/events?after=3&epoch=${EPOCH}`, how);
+    assert.equal(advice.delayMs, 5000, how);
+    // The second connection from that cursor delivers events 4 to 10 exactly once.
+    const rest = indexer.events(advice.cursor);
+    assert.deepEqual(rest.request, advice.request, how);
+    const more = await collect(rest);
+    assert.deepEqual(eventIds([...handled, ...more]), numbers(1, 10), how);
+    assert.equal(sent.at(-1).search, `?after=3&epoch=${EPOCH}`, how);
+    assert.equal(headerOf(sent.at(-1), "last-event-id"), "3", how);
+    assert.deepEqual(rest.cursor, { lastId: "10", epoch: EPOCH }, how);
+  }
+});
+
+test("every output carries the cursor right after it, in any cutting of the bytes", async () => {
+  const all = hello(EPOCH, 0, 0) + recorded();
+  let reference;
+  for (const size of [0, 1, 7, 64]) {
+    const { transport } = indexerTransport({ ...BASIC, "/events": { stream: cut(all, size) } });
+    const indexer = await id.IdIndexer.connect(pinned(), BASE, { transport });
+    const outputs = await collect(indexer.events());
+    const cursors = outputs.map((output) => output.cursor);
+    reference ??= cursors;
+    assert.deepEqual(cursors, reference, `${size}`);
+    assert.deepEqual(cursors.at(-1), { lastId: "10", epoch: EPOCH }, `${size}`);
+    for (const output of outputs) {
+      if (output.kind === "event" && output.id !== null && output.name !== "hello") assert.equal(output.cursor.lastId, output.id);
+    }
+  }
 });
 
 // ---- the vote snapshot of the indexer, read by the vote library ------------------------------

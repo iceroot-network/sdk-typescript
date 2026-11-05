@@ -587,14 +587,18 @@ export interface IdStreamCursor {
 /** The request that opens a connection: a `GET` with `Accept: text/event-stream`. */
 export type IdStreamRequest = IdRequest;
 
-/** What one piece of the stream is. */
+/**
+ * What one piece of the stream is. Every piece carries the `cursor` as it stood right after it: a
+ * host that stops reading partway through a chunk of events resumes from the `cursor` of the last
+ * piece it handled (the cursor of {@link IdIndexerStream} has already counted the whole chunk).
+ */
 export type IdStreamOutput =
   /** An event: its id (`null` for an event outside the log, such as `hello`), its name, and its data in the node's JSON. */
-  | { readonly kind: "event"; readonly id: string | null; readonly name: string; readonly data: unknown }
+  | { readonly kind: "event"; readonly id: string | null; readonly name: string; readonly data: unknown; readonly cursor: IdStreamCursor }
   /** A keep-alive comment. */
-  | { readonly kind: "keepalive" }
+  | { readonly kind: "keepalive"; readonly cursor: IdStreamCursor }
   /** Any other comment. */
-  | { readonly kind: "comment"; readonly text: string };
+  | { readonly kind: "comment"; readonly text: string; readonly cursor: IdStreamCursor };
 
 /** The advice for the next connection. The delay is a value for the host to decide on; nothing waits for it. */
 export interface IdStreamReconnect {
@@ -666,7 +670,11 @@ export class IdIndexerStream {
     return parse<IdStreamReconnect>(idCall(() => this.#handle.reconnect()));
   }
 
-  /** Where a new connection resumes: after the last event this connection delivered. */
+  /**
+   * Where a new connection resumes: after the last event this connection read. It has counted every
+   * output of the chunks pushed; a host that handled fewer outputs resumes from the `cursor` of the
+   * last one it handled.
+   */
   get cursor(): IdStreamCursor {
     return parse<IdStreamCursor>(idCall(() => this.#handle.cursor()));
   }
@@ -874,6 +882,12 @@ export class IdIndexer {
    * status, and checks them against the profile of `source` and against each other: an indexer of
    * another chain is refused with `WrongChain`, one that cannot be used with `IndexerUnusable`,
    * before anything else of it is returned.
+   *
+   * Without the `network` option the first thing asked is `/network/list`, so an indexer that is
+   * not yet judged is asked three things before it is accepted (its network list, its
+   * configuration and its status). Only the name of the network is taken from the list, and the
+   * configuration that follows must name that network under the pin, so no fact of another chain
+   * is used. Name the network in `options.network` to ask two things only.
    */
   static async connect(source: ProfileSource, url: string, options: IdIndexerOptions = {}): Promise<IdIndexer> {
     const settings = connectSettings(options);
@@ -989,9 +1003,13 @@ export class IdIndexer {
    * waits or reconnects by itself, the host decides.
    */
   events(cursor?: IdStreamCursor, options: IdEventStreamOptions = {}): IdEventStream {
-    const make = (): IdIndexerStream => this.#session.eventStream(cursor);
+    const make = (at?: IdStreamCursor): IdIndexerStream => this.#session.eventStream(at ?? cursor);
     return new IdEventStream(this.#relays, this.#url, make, options.signal);
   }
+}
+
+function sameCursor(left: IdStreamCursor, right: IdStreamCursor): boolean {
+  return left.lastId === right.lastId && left.epoch === right.epoch;
 }
 
 function isBehind(error: unknown): boolean {
@@ -1010,21 +1028,24 @@ function isBehind(error: unknown): boolean {
 export class IdEventStream implements AsyncIterable<IdStreamOutput> {
   readonly #relays: Relays;
   readonly #url: string;
-  readonly #make: () => IdIndexerStream;
+  readonly #make: (at?: IdStreamCursor) => IdIndexerStream;
   readonly #signal: AbortSignal | undefined;
   /** Ends the opening, the wait on a rate limit and the reading: aborted by `close()` and by the caller's signal. */
   readonly #abort = new AbortController();
   /** The state machine of the connection: a new one for each attempt to open it, since a refused opening ends it. */
   #stream: IdIndexerStream;
+  /** The cursor right after the last output handed to the caller: what a resumption starts from. */
+  #delivered: IdStreamCursor;
   #started = false;
   #partialDropped: boolean | undefined;
 
   /** @internal */
-  constructor(relays: Relays, url: string, make: () => IdIndexerStream, signal: AbortSignal | undefined) {
+  constructor(relays: Relays, url: string, make: (at?: IdStreamCursor) => IdIndexerStream, signal: AbortSignal | undefined) {
     this.#relays = relays;
     this.#url = url;
     this.#make = make;
     this.#stream = make();
+    this.#delivered = this.#stream.cursor;
     this.#signal = signal;
   }
 
@@ -1033,9 +1054,13 @@ export class IdEventStream implements AsyncIterable<IdStreamOutput> {
     return this.#stream.request;
   }
 
-  /** Where a new connection resumes: after the last event this connection delivered. */
+  /**
+   * Where a new connection resumes: after the last output this iteration handed over, so an
+   * iteration that was stopped partway through a chunk (a `break`, `close()`, an aborted signal)
+   * resumes at the first event it did not hand over, with no gap and no duplicate.
+   */
   get cursor(): IdStreamCursor {
-    return this.#stream.cursor;
+    return this.#delivered;
   }
 
   /** The error that stopped the stream, if one did. */
@@ -1043,9 +1068,16 @@ export class IdEventStream implements AsyncIterable<IdStreamOutput> {
     return this.#stream.error;
   }
 
-  /** The advice for the next connection: valid at any time, final once the iteration has ended. */
+  /**
+   * The advice for the next connection: valid at any time, final once the iteration has ended. Its
+   * cursor and request are those of the last output handed over; the delay is the state machine's.
+   */
   reconnect(): IdStreamReconnect {
-    return this.#stream.reconnect();
+    const advice = this.#stream.reconnect();
+    if (sameCursor(advice.cursor, this.#delivered)) {
+      return advice;
+    }
+    return { delayMs: advice.delayMs, cursor: this.#delivered, request: this.#make(this.#delivered).request };
   }
 
   /** Whether the end of the connection dropped a partial event; `undefined` while it is open or when none was opened. */
@@ -1056,7 +1088,9 @@ export class IdEventStream implements AsyncIterable<IdStreamOutput> {
   /**
    * Stops the stream, whenever it is: before the first read nothing is sent, while it opens the request
    * and the wait on a rate limit are cancelled, and while it is read the connection is closed and the
-   * events already read are not delivered. The iteration ends without an error.
+   * events already read are not delivered. The iteration ends without an error, and
+   * {@link IdEventStream.cursor} names the last event that was delivered, so a resumption from it
+   * misses none of the events that were not.
    */
   close(): void {
     this.#abort.abort();
@@ -1092,7 +1126,7 @@ export class IdEventStream implements AsyncIterable<IdStreamOutput> {
           asRequest(this.#stream.request),
           (answer: Answer) => {
             if (attempts > 0) {
-              this.#stream = this.#make();
+              this.#stream = this.#make(this.#delivered);
             }
             attempts += 1;
             this.#stream.open(responseOf(answer));
@@ -1137,6 +1171,8 @@ export class IdEventStream implements AsyncIterable<IdStreamOutput> {
             if (signal.aborted) {
               return;
             }
+            // Counted before the hand-over: a caller that stops here has handled this output.
+            this.#delivered = output.cursor;
             yield output;
           }
           if (pushed.error !== null) {

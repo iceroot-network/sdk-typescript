@@ -108,7 +108,8 @@ export class NodeError extends IceRootError {
 
 /**
  * A relay or an indexer of another chain id, genesis hash, network or ceremony. `details.problem`
- * names which (`chain-id`, `genesis-hash`, `network`, `ceremony-id`), with `expected` and `actual`.
+ * names which (`chain-id`, `genesis-hash`, `network`, `address-prefix`, `ceremony-id`), with `expected`
+ * and (except for the prefix) `actual`; `other` stands for a mismatch a later release adds.
  */
 export class WrongChain extends IceRootError {
   constructor(message: string, details: ErrorDetails = {}) {
@@ -127,7 +128,8 @@ export class RelayNotChecked extends IceRootError {
  * An indexer that cannot be used (code `Indexer`). `details.problem` is `relay-of-other-chain` (the
  * relay behind the indexer serves another chain), `halted` (the indexer stopped following), or
  * `behind` (it has not indexed the height asked for, with `details.needed` and `details.indexed` as
- * decimal strings; read its status again and ask later).
+ * decimal strings; read its status again and ask later), or `other` for a problem a later release
+ * adds that this one cannot name.
  */
 export class IndexerUnusable extends IceRootError {
   constructor(message: string, details: ErrorDetails = {}) {
@@ -148,7 +150,7 @@ export class InvalidDeclaration extends IceRootError {
 /**
  * Pages of the indexer's snapshot route that do not make one read. `details.problem` is `no-pages`,
  * `mixed-pages` (pages of different reads), `out-of-order` or `incomplete` (with `details.held` and
- * `details.total`).
+ * `details.total`), or `other` for a problem a later release adds that this one cannot name.
  */
 export class SnapshotPages extends IceRootError {
   constructor(message: string, details: ErrorDetails = {}) {

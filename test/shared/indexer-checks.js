@@ -701,6 +701,9 @@
         1,
       );
       equal("cursor", whole.cursor, { lastId: "10", epoch: EPOCH });
+      equal("cursor of the last output", result.outputs[result.outputs.length - 1].cursor, whole.cursor);
+      equal("cursor of the hello", result.outputs[0].cursor.epoch, EPOCH);
+      equal("cursor of event 3", all[3].cursor.lastId, all[3].id);
       var advice = whole.reconnect();
       equal("advice delay", advice.delayMs, 5000);
       equal("advice cursor", advice.cursor, whole.cursor);
