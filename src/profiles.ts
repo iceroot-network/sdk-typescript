@@ -64,6 +64,16 @@ export interface DevnetOptions {
   readonly networkByte?: number;
 }
 
+/** Options of {@link profiles.idDevnet}. */
+export interface IdDevnetOptions {
+  /** Relay URLs including the API base path, for example `http://127.0.0.1:4003/api`. */
+  readonly relays: readonly string[];
+  /** The chain id to pin now, a decimal string; otherwise the first relay checked pins it. */
+  readonly chainId?: string;
+  /** The genesis hash to pin now, 64 lowercase hex digits; otherwise the first relay checked pins it. */
+  readonly genesisHash?: string;
+}
+
 /** The capabilities of a profile. */
 export interface Capabilities {
   /** Whether the network offers `capability`. */
@@ -139,7 +149,35 @@ export const profiles = {
       coinType: 1,
     });
   },
+
+  /**
+   * A local or private devnet in the IceRoot chain's own formats: ML-DSA-65 keys derived by
+   * SLIP-0010, Bech32m addresses with the `tice` prefix, and the node API of version 2 (see
+   * `@iceroot-network/sdk/id`). Its chain id and genesis hash are pinned on first contact unless
+   * given here.
+   */
+  idDevnet(options: IdDevnetOptions): NetworkProfile {
+    const chain: ChainIdentity = {
+      ...(options.chainId === undefined ? {} : { chainId: checkChainId(options.chainId) }),
+      ...(options.genesisHash === undefined ? {} : { genesisHash: checkNethash(options.genesisHash) }),
+    };
+    return freeze({
+      id: "id-devnet",
+      backend: "iceroot",
+      api: { relays: checkRelays(options.relays) },
+      chain,
+      keyScheme: "slip10-mldsa65",
+      coinType: 1,
+    });
+  },
 } as const;
+
+function checkChainId(chainId: string): string {
+  if (!/^(0|[1-9][0-9]{0,19})$/.test(chainId)) {
+    throw new InvalidProfile("a chain id is a decimal string without a sign or a leading zero", { chainId });
+  }
+  return chainId;
+}
 
 /** The profile of `source`. */
 export function profileOf(source: ProfileSource): NetworkProfile {

@@ -164,7 +164,8 @@ interface Connection {
  * a redirect is skipped like one that cannot be reached.
  */
 export async function connect(profile: NetworkProfile, options: ConnectOptions = {}): Promise<Network> {
-  if (!(await capabilitiesOf(profile)).has("connect")) {
+  // `connect` speaks the Solar-compatible API; the IceRoot chain's own profile cannot use it.
+  if (profile.backend !== "solar-compat" || !(await capabilitiesOf(profile)).has("connect")) {
     throw new UnsupportedOnNetwork("connect", `the SDK cannot connect to the ${profile.id} network yet`, {
       profile: profile.id,
     });

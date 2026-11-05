@@ -1,0 +1,105 @@
+# The IceRoot chain's formats
+
+`@iceroot-network/sdk/id` is the SDK's interface to the IceRoot chain's own formats: ML-DSA-65 keys, Bech32m addresses, ROOT amounts with 18 decimals, the transactions the chain accepts, and the client of the node API (version 2). It shares the module with the root entry and is computed by the SDK's Rust core in WebAssembly, so its results are those of native Rust. The Rust crate is `iceroot-sdk-id`; the TypeScript names are parallel to it.
+
+- **Keys stay in the module.** An `IdKey` holds a secret key in WebAssembly memory. JavaScript receives the public key, the key id, the node id and the address; it signs through the key and has no way to read a seed back. `release()` wipes the key.
+- **Amounts, nonces, heights and chain ids are `bigint`** (or a decimal string where noted). Bytes are `Uint8Array` or lowercase hex text.
+- **Answers of the node are in the node's own field names** (the specification's `snake_case`). Nothing renames them.
+- **Every refusal is an `IceRootError`** with a stable code. The classes of this page's codes are exported by `@iceroot-network/sdk/id`; the codes the other pages share keep their classes from the root.
+
+## Keys, addresses and amounts
+
+A profile for a devnet in these formats comes from `profiles.idDevnet`. Account keys come from a recovery phrase at `m/44'/1'/account'/0'/index'`; validator, second and multisig member keys come from a 32-byte seed and are never made from a phrase.
+
+<!-- sample: verified 0.1.0 -->
+```ts
+import { profiles } from "@iceroot-network/sdk";
+import { IdAddress, IdKey, Root } from "@iceroot-network/sdk/id";
+
+const profile = profiles.idDevnet({ relays: ["http://127.0.0.1:4003/api"] });
+const phrase: string = process.env["RECOVERY_PHRASE"] ?? "";
+const key = IdKey.fromPhrase(phrase, profile, { account: 0, index: 1 });
+const address = key.address("tice");                     // tice1... (the main network's prefix is ice)
+const bytes = IdAddress.bytes("tice", address);           // the 32 bytes; a refusal is InvalidAddress
+const amount = Root.parse("1.5");                         // 1500000000000000000n
+const shown = Root.format(amount, { maxFraction: 2 });    // "1.5"
+key.release();
+```
+
+`InvalidAddress` keeps the specification's reason in `details.reason` (`mixed_case`, `bad_format`, `bad_checksum`, `wrong_network`, `bad_length`, `bad_padding`, in the order the specification checks them) and the problem it falls under in `reason`.
+
+## The chain
+
+An `IdChain` is the network description (`network.json`) read strictly and checked against the profile: the address prefix always, the coin type when the description states one, the chain id and genesis hash when the profile pins them (`ChainMismatch`). `chain.profile` is the profile with the identity pinned.
+
+## Building and signing
+
+An `IdBuilder` holds what the transactions of one account at one nonce share. Each method makes an `IdDraft` whose id, signing payload and fee are fixed before anyone signs. Each signer makes a witness entry (offline, in any order), and `attach` puts the entries together into the `IdTransaction` that Heartwood's decoder accepts. `sign` does both for keys held here.
+
+<!-- sample: verified 0.1.0 -->
+```ts
+import { profiles } from "@iceroot-network/sdk";
+import { FeeSchedule, IdBuilder, IdChain, IdKey, IdTransaction, Root } from "@iceroot-network/sdk/id";
+
+declare const networkJson: string;                        // the network description of the chain
+const profile = profiles.idDevnet({ relays: ["http://127.0.0.1:4003/api"] });
+const chain = IdChain.load(profile, networkJson);
+const key = IdKey.fromPhrase(process.env["RECOVERY_PHRASE"] ?? "", chain.profile, { index: 1 });
+
+const builder = IdBuilder.create(chain, FeeSchedule.firstMilestone(), key.address(chain.hrp), 1n, { memo: "hello" });
+const draft = builder.transfer([{ address: key.address(chain.hrp), amount: Root.parse("1.5") }]);
+console.log(draft.id, draft.summary.fee, draft.summary.feeFloor);   // the id is known before signing
+
+const signed = draft.sign(key);                           // or draft.witness(member, key) on each signer's device
+const read = IdTransaction.decode(signed.bytes).summary(chain.hrp);
+console.log(read.kind, read.carriedKey, signed.hex.length);
+key.release();
+```
+
+| Builder method | Transaction |
+|---|---|
+| `transfer(outputs)` | 1 to 256 recipients of ROOT |
+| `burn(amount)` | a burn of ROOT |
+| `vote(entries)` | 20 to 53 validators with 1 to 500 basis points each, summing to 10,000; no entries withdraws the vote |
+| `secondKeyRegister(key)`, `keyRotate(target, key)` | a second key, or a new account or second key; the key is `builder.prove(role, key)`, its proof of possession |
+| `multisigRegister(threshold, members)` | the account becomes `threshold` of the members' public keys; each member signs with `draft.witness(member, key)` |
+| `nameRegister(name)`, `nameClaim(authorization, nonce, height)` | a name for the account; or a claim of a name its holder authorized with `NameAuthorization` |
+| `shareDeclare(basisPoints, days, payout)` | a validator's reward-sharing terms |
+| `validatorRegister(name, consensus, node)`, `validatorUpdate(slot, key)` | a validator and its keys |
+
+`IdBuilder.forCeremony` builds the transactions of a genesis block under an `IdCeremony`: every signature and proof is bound to the ceremony id, and the fee is 0.
+
+`FeeSchedule` holds the fee floor's values: from the first milestone, from a `/network/configuration` answer (the tip's), or from a `/network/fees` answer (the next block's, the one that judges the transaction). A fee below the floor is `FeeBelowFloor` with `details.floor` and `details.fee`.
+
+## The node API (version 2)
+
+The client is sans-IO: `IdSession` prepares each call and decodes each answer, and the host sends the request. An unchecked relay can only be asked for its configuration (`RelayNotChecked` otherwise), and a relay of another chain is refused with `WrongChain` before anything else of it is used. `IdRelay` sends the calls through a transport (`fetch` by default): it keeps to the node's request allowance, follows no redirect, and answers an HTTP 429 once. It waits the node's `Retry-After` (else 2 seconds, never more than a minute) and sends again; a second 429 or a longer wait is the typed `RateLimited` error with `details.retryAfterSeconds`.
+
+<!-- sample: verified 0.1.0 -->
+```ts
+import { profiles } from "@iceroot-network/sdk";
+import { IdRelay, signingFacts, FeeSchedule } from "@iceroot-network/sdk/id";
+
+const profile = profiles.idDevnet({ relays: ["http://127.0.0.1:4003/api"] });
+const relay = await IdRelay.connect(profile, "http://127.0.0.1:4003/api");
+declare const address: string;
+const details = await relay.request("accountDetails", { address });
+const fees = FeeSchedule.fromNextBlockFees(await relay.request("networkFees", {}));
+const facts = signingFacts(details, [], fees, "transfer", 5426, 1);   // the next nonce, whether the key is carried, the floor
+console.log(facts.nonce, facts.carriesKey, facts.feeFloor);
+```
+
+A node's own error is `NodeError` (code `Node`) with the table's `retriable` flag: a client reads the flag, and the node's wording is advice. The operations are `networkStatus`, `networkOptions`, `networkConfiguration`, `networkFees`, `block`, `blockTransaction`, `mempool`, `mempoolTransaction`, `accountBalance`, `accountAllBalances`, `accountDetails`, `submit`, `validatorList`, `validator`, `validatorVoters`, `roundValidators`, `name` and `assetList` and `asset`.
+
+## Errors
+
+| Code | Class | Raised for |
+|---|---|---|
+| `InvalidSeed`, `DerivationFailed` | `InvalidSeed`, `DerivationFailed` | a seed that is not 32 bytes; a key that cannot be derived |
+| `InvalidAsset`, `InvalidNetwork` | the same | an asset id; a network description |
+| `ChainMismatch`, `WrongChain` | the same | a network or profile that is not the chain; a relay of another chain |
+| `FeeBelowFloor`, `BuildRefused`, `NameListUnavailable` | the same | a fee below the floor; a transaction that cannot be put together (`details.problem`); a name list this release lacks |
+| `DecodeRefused`, `InvalidPublicKey`, `InvalidSignature` | the same | bytes Heartwood's decoder refuses (`details.reason`); a key or signature of the wrong size |
+| `Node`, `RelayNotChecked` | `NodeError`, `RelayNotChecked` | an error of the node's table; a call on a relay not checked yet |
+
+The classic-script build carries these functions as the namespace `id` of its global: `IceRootSdk.id.IdKey.fromPhrase(...)`.

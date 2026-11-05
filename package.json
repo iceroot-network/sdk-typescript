@@ -37,6 +37,11 @@
       "node": "./dist/node/ownership.js",
       "default": "./dist/web/ownership.js"
     },
+    "./id": {
+      "types": "./dist/web/id.d.ts",
+      "node": "./dist/node/id.js",
+      "default": "./dist/web/id.js"
+    },
     "./tauri": {
       "types": "./dist/web/tauri/index.d.ts",
       "default": "./dist/tauri/index.js"

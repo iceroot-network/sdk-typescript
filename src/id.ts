@@ -1,0 +1,1324 @@
+/**
+ * The IceRoot chain's own formats, exported as `@iceroot-network/sdk/id`.
+ *
+ * Keys are ML-DSA-65 keys that stay in WebAssembly memory ({@link IdKey}): JavaScript receives
+ * public keys, addresses and signatures, signs through the key, and has no way to read a seed
+ * back. Addresses are Bech32m text with the prefix `tice` or `ice`, amounts of ROOT are `bigint`
+ * base units with 18 decimals, and a chain is the network description a profile is bound to
+ * ({@link IdChain}). Transactions are built by an {@link IdBuilder} into an {@link IdDraft}, whose
+ * id and signing payload are fixed before anyone signs; each signer makes a witness entry, and
+ * {@link IdDraft.attach} puts the entries together into the {@link IdTransaction} that
+ * Heartwood's decoder accepts. The client of the node API (version 2) is sans-IO
+ * ({@link IdSession}, {@link IdCall}); {@link IdRelay} sends its calls through a transport.
+ *
+ * Amounts, nonces, heights and chain ids are `bigint` (or a decimal string where noted), bytes
+ * are `Uint8Array` or lowercase hex text, and the answers of the node are in the node's own field
+ * names (the specification's `snake_case`). Every refusal is an `IceRootError` with a stable code;
+ * the classes of the codes of this module are exported here.
+ *
+ * @module
+ */
+
+import { InvalidArgument, KeyReleased } from "./errors.js";
+import type { ConnectOptions, Transport } from "./client.js";
+import { call, parse } from "./internal/bindings.js";
+import type {
+  CeremonyHandle,
+  IdAuthorizationHandle,
+  IdBuilderHandle,
+  IdCallHandle,
+  IdChainHandle,
+  IdDraftHandle,
+  IdFeeScheduleHandle,
+  IdKeyHandle,
+  IdSessionHandle,
+  IdSignedHandle,
+} from "./internal/bindings.js";
+import { fromHex, toHex } from "./internal/hex.js";
+import { connectSettings, Relays, type Answer, type RequestJson } from "./internal/http.js";
+import { pathNumber } from "./internal/key-args.js";
+import {
+  profileFromHandle,
+  profileHandleOf,
+  type NetworkProfile,
+  type ProfileSource,
+} from "./profiles.js";
+import type { Hex } from "./types.js";
+
+export * from "./id-errors.js";
+
+/** The prefix of Bech32m addresses: `tice` on test networks, `ice` on the main network. */
+export type Hrp = "tice" | "ice";
+
+// ---- wire forms -----------------------------------------------------------------------------
+
+/** JSON text of `value` with `bigint`s as decimal strings, as the module reads it. */
+function wire(value: unknown): string {
+  return JSON.stringify(value, (_key, item: unknown) => (typeof item === "bigint" ? item.toString() : item));
+}
+
+/** A whole number as the decimal string of the wire, refusing a negative or fractional one. */
+function decimal(value: bigint | number | string, what: string): string {
+  if (typeof value === "bigint" && value >= 0n) {
+    return value.toString();
+  }
+  if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) {
+    return String(value);
+  }
+  if (typeof value === "string" && /^(0|[1-9][0-9]*)$/.test(value)) {
+    return value;
+  }
+  throw new InvalidArgument(`${what} is a whole number, as a bigint or a decimal string`);
+}
+
+/** Bytes given as hex text or as an array, as lowercase hex text. */
+function hexOf(value: Uint8Array | string, what: string): Hex {
+  if (typeof value === "string") {
+    return value;
+  }
+  if (!(value instanceof Uint8Array)) {
+    throw new InvalidArgument(`${what} is hex text or a Uint8Array`);
+  }
+  return toHex(value);
+}
+
+function bytesOf(value: Uint8Array | string, what: string): Uint8Array {
+  if (value instanceof Uint8Array) {
+    return value;
+  }
+  const bytes = typeof value === "string" ? fromHex(value) : undefined;
+  if (bytes === undefined) {
+    throw new InvalidArgument(`${what} is hex text or a Uint8Array`);
+  }
+  return bytes;
+}
+
+/** JSON text, given as text or as an object. */
+function object(value: unknown, what: string): string {
+  if (typeof value === "string") {
+    return value;
+  }
+  if (typeof value === "object" && value !== null) {
+    return wire(value);
+  }
+  throw new InvalidArgument(`${what} is JSON text or an object`);
+}
+
+// ---- keys -----------------------------------------------------------------------------------
+
+const keyHandles = new WeakMap<IdKey, IdKeyHandle>();
+
+/** What a key's public part gives, as hex. */
+export interface IdKeyIdentity {
+  /** The ML-DSA-65 public key (1,952 bytes). */
+  readonly publicKey: Hex;
+  /** The key id: the hash that names the key on the chain. */
+  readonly keyId: Hex;
+  /** The node id the key gives. */
+  readonly nodeId: Hex;
+  /** The 32 bytes of the key's address. */
+  readonly address: Hex;
+}
+
+/** Where an account sits in a recovery phrase. */
+export interface IdAccountOptions {
+  /** The account number, from 0 to 2^31 − 1; 0 by default. */
+  readonly account?: number;
+  /** The address index within the account, from 0 to 2^31 − 1; 0 by default. */
+  readonly index?: number;
+  /** The optional BIP39 passphrase. */
+  readonly passphrase?: string;
+}
+
+/**
+ * An ML-DSA-65 key whose secret the SDK holds: the account at a path of a recovery phrase, or the
+ * key of a 32-byte seed (a validator's consensus or node key, a second key or a multisig member).
+ */
+export class IdKey {
+  /** The ML-DSA-65 public key (1,952 bytes) as hex. */
+  readonly publicKey: Hex;
+  /** The key id, as hex. */
+  readonly keyId: Hex;
+  /** The node id the key gives, as hex. */
+  readonly nodeId: Hex;
+  /** The 32 bytes of the key's address, as hex; {@link IdKey.address} writes them as text. */
+  readonly addressBytes: Hex;
+  /** The derivation path of a key from a recovery phrase, such as `m/44'/1'/0'/0'/0'`. */
+  readonly path: string | undefined;
+
+  private constructor(handle: IdKeyHandle) {
+    keyHandles.set(this, handle);
+    const identity = parse<IdKeyIdentity>(call(() => handle.identity()));
+    this.publicKey = identity.publicKey;
+    this.keyId = identity.keyId;
+    this.nodeId = identity.nodeId;
+    this.addressBytes = identity.address;
+    this.path = handle.path;
+  }
+
+  private static of(handle: IdKeyHandle): IdKey {
+    try {
+      return new IdKey(handle);
+    } catch (error) {
+      call(() => {
+        handle.release();
+        handle.free();
+      });
+      throw error;
+    }
+  }
+
+  /**
+   * The account at `options.account` and `options.index` of a recovery phrase of 18, 21 or 24
+   * words, derived with the key scheme of the profile of `source` (an IceRoot profile such as
+   * {@link profiles.idDevnet}'s). When the phrase is given as UTF-8 bytes, the array is
+   * overwritten with zeros once the key is derived, whatever the outcome.
+   */
+  static fromPhrase(phrase: string | Uint8Array, source: ProfileSource, options: IdAccountOptions = {}): IdKey {
+    try {
+      const account = pathNumber(options.account, "account");
+      const index = pathNumber(options.index, "index");
+      const passphrase = options.passphrase ?? "";
+      const profile = profileHandleOf(source);
+      return IdKey.of(
+        call((module) =>
+          typeof phrase === "string"
+            ? module.IdKeyHandle.fromPhrase(profile, phrase, account, index, passphrase)
+            : module.IdKeyHandle.fromPhraseBytes(profile, phrase, account, index, passphrase),
+        ),
+      );
+    } finally {
+      if (typeof phrase !== "string") {
+        phrase.fill(0);
+      }
+    }
+  }
+
+  /**
+   * The key of a 32-byte seed. The array is overwritten with zeros once the key is made, whatever
+   * the outcome. A validator's keys are made this way and never from a phrase.
+   */
+  static fromSeed(seed: Uint8Array): IdKey {
+    try {
+      if (!(seed instanceof Uint8Array)) {
+        throw new InvalidArgument("a seed is a Uint8Array of 32 bytes");
+      }
+      return IdKey.of(call((module) => module.IdKeyHandle.fromSeed(seed)));
+    } finally {
+      if (seed instanceof Uint8Array) {
+        seed.fill(0);
+      }
+    }
+  }
+
+  /** A new key from `crypto.getRandomValues`. */
+  static generate(): IdKey {
+    return IdKey.of(call((module) => module.IdKeyHandle.generate()));
+  }
+
+  /** The public key (1,952 bytes) as a new array. */
+  get publicKeyBytes(): Uint8Array {
+    return fromHex(this.publicKey) ?? new Uint8Array(0);
+  }
+
+  /** The address as Bech32m text with the prefix `hrp`. */
+  address(hrp: Hrp): string {
+    return call((module) => module.idAddressText(hrp, this.addressBytes));
+  }
+
+  /** Whether the key was released. */
+  get released(): boolean {
+    return !keyHandles.has(this);
+  }
+
+  /**
+   * Wipes the secret key from WebAssembly memory. The public key and the address stay readable;
+   * signing afterwards throws `KeyReleased`. Calling it again does nothing.
+   */
+  release(): void {
+    const handle = keyHandles.get(this);
+    if (handle === undefined) {
+      return;
+    }
+    keyHandles.delete(this);
+    call(() => {
+      handle.release();
+      handle.free();
+    });
+  }
+}
+
+function keyOf(key: IdKey): IdKeyHandle {
+  const handle = keyHandles.get(key);
+  if (handle === undefined) {
+    throw new KeyReleased();
+  }
+  return handle;
+}
+
+// ---- addresses, amounts and names -----------------------------------------------------------
+
+/** Bech32m addresses. */
+export const IdAddress = {
+  /** The text of the address with the 32 bytes `address`, with the prefix `hrp`. */
+  text(hrp: Hrp, address: Uint8Array | string): string {
+    const hex = hexOf(address, "an address");
+    return call((module) => module.idAddressText(hrp, hex));
+  },
+
+  /**
+   * The 32 bytes of the address in `text`, which must carry the prefix `hrp`. The first failing
+   * check is the refusal (`InvalidAddress`; `details.reason` is `mixed_case`, `bad_format`,
+   * `bad_checksum`, `wrong_network`, `bad_length` or `bad_padding`, and the error's `reason`
+   * the problem it falls under: `format`, `checksum`, `wrong-network` or `length`).
+   */
+  bytes(hrp: Hrp, text: string): Uint8Array {
+    return fromHex(call((module) => module.idAddressBytes(hrp, text))) ?? new Uint8Array(0);
+  },
+
+  /** The address text of an ML-DSA-65 public key. */
+  ofPublicKey(hrp: Hrp, publicKey: Uint8Array | string): string {
+    const hex = hexOf(publicKey, "a public key");
+    return call((module) => module.idAddressOfPublicKey(hrp, hex));
+  },
+} as const;
+
+/** How {@link Root.format} writes an amount. */
+export interface RootFormatOptions {
+  /** The most digits after the point; further digits are cut off, never rounded. */
+  readonly maxFraction?: number;
+  /** Group the whole part in threes with commas. */
+  readonly grouping?: boolean;
+}
+
+/** ROOT amounts: `bigint` base units with 18 decimals, and their display text. */
+export const Root = {
+  /** The decimals of ROOT. */
+  DECIMALS: 18,
+
+  /** The base units of the display text `text` (`"1.5"`): digits with at most one point and at most 18 digits after it. */
+  parse(text: string): bigint {
+    return BigInt(call((module) => module.idParseRoot(text)));
+  },
+
+  /** The display text of `baseUnits` of ROOT. */
+  format(baseUnits: bigint, options: RootFormatOptions = {}): string {
+    const units = decimal(baseUnits, "an amount");
+    const fraction = options.maxFraction;
+    if (fraction !== undefined && (!Number.isInteger(fraction) || fraction < 0 || fraction > 255)) {
+      throw new InvalidArgument("maxFraction is a whole number from 0 to 255");
+    }
+    return call((module) => module.idFormatRoot(units, fraction, options.grouping ?? false));
+  },
+
+  /** The number of the base-unit text `text` of the wire: digits only, no sign, no leading zero, at most 2^128 − 1. */
+  checkBaseUnits(text: string): bigint {
+    return BigInt(call((module) => module.idCheckBaseUnits(text)));
+  },
+
+  /** The asset id in `text` (64 lowercase hex digits): `"ROOT"` for the ROOT asset, else the same text. */
+  checkAssetId(text: string): string {
+    return call((module) => module.idCheckAssetId(text));
+  },
+} as const;
+
+/**
+ * Whether `name` meets the syntax and the lists of the name list `version` (1 is the fresh
+ * genesis's): 1 to 20 letters `a-z`, and not reserved, banned or holding a protected word. With
+ * `inGenesis` the protected words are allowed. Throws `InvalidName` (`details.reason`).
+ */
+export function checkName(version: number, name: string, inGenesis = false): void {
+  call((module) => module.idCheckName(version, name, inGenesis));
+}
+
+// ---- chain, ceremony and fees ---------------------------------------------------------------
+
+/** The chain, as the network description states it. */
+export interface IdChainSummary {
+  readonly name: string;
+  readonly chainId: bigint;
+  readonly genesisHash: Hex | undefined;
+  readonly hrp: Hrp;
+  readonly epoch: string;
+  readonly epochSeconds: number;
+}
+
+/** The network an ID profile is bound to, read from the network description and checked against the profile. */
+export class IdChain {
+  readonly #handle: IdChainHandle;
+  /** The chain's name, chain id, genesis hash, address prefix and epoch. */
+  readonly summary: IdChainSummary;
+  /** The profile with the chain id and genesis hash pinned. */
+  readonly profile: NetworkProfile;
+
+  private constructor(handle: IdChainHandle) {
+    this.#handle = handle;
+    const summary = parse<{
+      name: string;
+      chainId: string;
+      genesisHash?: string;
+      hrp: Hrp;
+      epoch: string;
+      epochSeconds: number;
+    }>(call(() => handle.summary()));
+    this.summary = Object.freeze({
+      name: summary.name,
+      chainId: BigInt(summary.chainId),
+      genesisHash: summary.genesisHash,
+      hrp: summary.hrp,
+      epoch: summary.epoch,
+      epochSeconds: summary.epochSeconds,
+    });
+    this.profile = call((module) => profileFromHandle(module.ProfileHandle.fromJson(handle.profileJson())));
+  }
+
+  /**
+   * Loads the network description `network` (the `network.json` text or its parsed object) for
+   * `source`, an IceRoot profile. The address prefix is checked always, the coin type when the
+   * description states one, the chain id and genesis hash when the profile pins them
+   * (`ChainMismatch`); a malformed description is `InvalidNetwork`.
+   */
+  static load(source: ProfileSource, network: string | object): IdChain {
+    const profile = profileHandleOf(source);
+    const text = object(network, "the network description");
+    return new IdChain(call((module) => module.IdChain.load(profile, text)));
+  }
+
+  /** The address prefix. */
+  get hrp(): Hrp {
+    return this.summary.hrp;
+  }
+
+  /** Whether a node that reports `chainId` and `genesisHash` serves this chain; otherwise `ChainMismatch`. */
+  checkIdentity(chainId: bigint | string, genesisHash: string): void {
+    const id = decimal(chainId, "a chain id");
+    call(() => this.#handle.checkIdentity(id, genesisHash));
+  }
+
+  /** The 32 bytes of the address in `text`, which must carry this chain's prefix. */
+  parseAddress(text: string): Uint8Array {
+    return fromHex(call(() => this.#handle.parseAddress(text))) ?? new Uint8Array(0);
+  }
+
+  /** The text of the address with the 32 bytes `address`, with this chain's prefix. */
+  addressText(address: Uint8Array | string): string {
+    const hex = hexOf(address, "an address");
+    return call(() => this.#handle.addressText(hex));
+  }
+
+  /** @internal */
+  get handle(): IdChainHandle {
+    return this.#handle;
+  }
+}
+
+/** The ceremony of a genesis block: the context the signatures of its transactions are bound to. */
+export class IdCeremony {
+  readonly #handle: CeremonyHandle;
+  /** The ceremony id, as hex. */
+  readonly id: Hex;
+  /** The address prefix of the network the ceremony is for. */
+  readonly hrp: Hrp;
+
+  private constructor(handle: CeremonyHandle, hrp: Hrp) {
+    this.#handle = handle;
+    this.id = call(() => handle.id());
+    this.hrp = hrp;
+  }
+
+  /** The ceremony of `chain`'s network with the 32-byte `nonce`. */
+  static forChain(chain: IdChain, nonce: Uint8Array | string): IdCeremony {
+    const hex = hexOf(nonce, "the ceremony nonce");
+    return new IdCeremony(call((module) => new module.CeremonyHandle(chain.handle, hex)), chain.hrp);
+  }
+
+  /** The ceremony of a network described by its chain id, prefix, name, epoch and the 32-byte nonce. */
+  static derive(fields: {
+    readonly chainId: bigint | string;
+    readonly hrp: Hrp;
+    readonly networkName: string;
+    readonly epochSeconds: number;
+    readonly nonce: Uint8Array | string;
+  }): IdCeremony {
+    const chainId = decimal(fields.chainId, "a chain id");
+    const nonce = hexOf(fields.nonce, "the ceremony nonce");
+    return new IdCeremony(
+      call((module) => module.CeremonyHandle.derive(chainId, fields.hrp, fields.networkName, fields.epochSeconds, nonce)),
+      fields.hrp,
+    );
+  }
+
+  /** The ceremony with the id `id`, as the coordinator publishes it. */
+  static fromId(chain: IdChain, id: Uint8Array | string): IdCeremony {
+    const hex = hexOf(id, "the ceremony id");
+    return new IdCeremony(call((module) => module.CeremonyHandle.fromId(chain.handle, hex)), chain.hrp);
+  }
+
+  /** @internal */
+  get handle(): CeremonyHandle {
+    return this.#handle;
+  }
+}
+
+/** The values of a fee floor, as {@link FeeSchedule.toJSON} writes them. */
+export interface FeeScheduleValues {
+  /** The base rate. */
+  readonly minFee: bigint;
+  /** The signature allowance of the scheme, in units. */
+  readonly witnessAllowance: number;
+  /** The surcharge in bytes of each operation, by the specification's type name (`TRANSFER` ...). */
+  readonly addonBytes: Readonly<Record<string, number>>;
+}
+
+/** The operations the builders make, in the lower-case form with hyphens. */
+export type IdOperationKind =
+  | "transfer"
+  | "burn"
+  | "vote"
+  | "second-key-register"
+  | "key-rotate"
+  | "multisig-register"
+  | "name-register"
+  | "name-claim"
+  | "share-declare"
+  | "validator-register"
+  | "validator-update"
+  | "validator-resign"
+  | "genesis-issue";
+
+/** The values of the fee floor: the base rate, the allowance per signature and the surcharge of each operation. */
+export class FeeSchedule {
+  readonly #handle: IdFeeScheduleHandle;
+
+  private constructor(handle: IdFeeScheduleHandle) {
+    this.#handle = handle;
+  }
+
+  /** The schedule of the specification's first milestone entry. */
+  static firstMilestone(): FeeSchedule {
+    return new FeeSchedule(call((module) => module.IdFeeSchedule.firstMilestone()));
+  }
+
+  /** The schedule {@link FeeSchedule.toJSON} writes (as text or an object). */
+  static fromValues(values: FeeScheduleValues | string): FeeSchedule {
+    const text = typeof values === "string" ? values : wire(values);
+    return new FeeSchedule(call((module) => module.IdFeeSchedule.fromJson(text)));
+  }
+
+  /** The schedule a `networkConfiguration` answer states: the milestone in force at the tip. */
+  static fromConfiguration(configuration: object | string): FeeSchedule {
+    const text = object(configuration, "the configuration");
+    return new FeeSchedule(call((module) => module.IdFeeSchedule.fromConfiguration(text)));
+  }
+
+  /** The schedule that judges the next block, from a `networkFees` answer. */
+  static fromNextBlockFees(fees: object | string): FeeSchedule {
+    const text = object(fees, "the fees");
+    return new FeeSchedule(call((module) => module.IdFeeSchedule.fromNextBlockFees(text)));
+  }
+
+  /** The values. */
+  toJSON(): FeeScheduleValues {
+    const values = parse<{ minFee: string; witnessAllowance: number; addonBytes: Record<string, number> }>(
+      call(() => this.#handle.toJson()),
+    );
+    return { minFee: BigInt(values.minFee), witnessAllowance: values.witnessAllowance, addonBytes: values.addonBytes };
+  }
+
+  /** The least fee of a transaction of `kind` that is `length` bytes long with `signatures` signatures. */
+  floor(kind: IdOperationKind, length: number, signatures: number): bigint {
+    return BigInt(call(() => this.#handle.floor(kind, length, signatures)));
+  }
+
+  /** @internal */
+  get handle(): IdFeeScheduleHandle {
+    return this.#handle;
+  }
+}
+
+// ---- transactions ---------------------------------------------------------------------------
+
+/** The fee a transaction pays. */
+export type IdFeeChoice =
+  /** The floor of the transaction (the default). */
+  | { readonly kind: "floor" }
+  /** An amount of at least the floor. */
+  | { readonly kind: "exact"; readonly amount: bigint }
+  /** Any amount, even one below the floor, to make the refusal of a low fee observable. */
+  | { readonly kind: "unchecked"; readonly amount: bigint };
+
+/** What every transaction of one builder shares. */
+export interface IdBuilderOptions {
+  /** A memo of at most 255 bytes. */
+  readonly memo?: string;
+  /** The fee; the floor by default. */
+  readonly fee?: IdFeeChoice;
+  /** The members that will sign; `[0]` by default. */
+  readonly signers?: readonly number[];
+  /** The version of the name lists in force; 1 by default. */
+  readonly nameListVersion?: number;
+}
+
+/** A key with its proof of possession, made by {@link IdBuilder.prove}. */
+export interface ProvenKey {
+  /** The ML-DSA-65 public key, as hex. */
+  readonly publicKey: Hex;
+  /** The proof of possession (a signature), as hex. */
+  readonly proof: Hex;
+}
+
+/** The slot a key is proved for. */
+export type KeyRole = "account" | "second" | "consensus" | "node";
+
+/** One recipient of a transfer. */
+export interface IdRecipient {
+  /** The address, with the chain's prefix. */
+  readonly address: string;
+  /** The amount in base units, above 0. */
+  readonly amount: bigint;
+}
+
+/** One validator of a vote. */
+export interface IdVoteEntry {
+  /** The validator's name. */
+  readonly validator: string;
+  /** The share, 1 to 500 basis points. */
+  readonly basisPoints: number;
+}
+
+/** A witness entry: one member's signature of the signing payload. */
+export interface IdWitness {
+  /** The member number. */
+  readonly member: number;
+  /** The signer's public key, carried exactly when the entry is member 0 of a transaction with nonce 1. */
+  readonly publicKey?: Hex;
+  /** The signature, as hex. */
+  readonly signature: Hex;
+}
+
+/** One member's signature of a name authorization. */
+export interface IdAuthorizationEntry {
+  /** The member number. */
+  readonly member: number;
+  /** The signature, as hex. */
+  readonly signature: Hex;
+}
+
+/** What a draft is. */
+export interface IdDraftSummary {
+  /** The transaction id, as hex, fixed before anyone signs. */
+  readonly id: Hex;
+  readonly kind: IdOperationKind;
+  /** The fee in base units. */
+  readonly fee: bigint;
+  /** The least fee of this transaction. */
+  readonly feeFloor: bigint;
+  /** The length of the signed transaction in bytes. */
+  readonly length: number;
+  readonly signatureCount: number;
+  /** The members the fee was worked out for. */
+  readonly members: readonly number[];
+  /** The message every member signs, as hex. */
+  readonly signingPayload: Hex;
+}
+
+/** The fields of a transaction the decoder read. `operation` is `null` for the kinds without a summary. */
+export type IdOperationSummary =
+  | { readonly outputs: readonly IdRecipient[] }
+  | { readonly amount: bigint }
+  | { readonly entries: readonly IdVoteEntry[] }
+  | { readonly name: string }
+  | { readonly shareBasisPoints: number; readonly intervalDays: number; readonly payout: string }
+  | null;
+
+/** What a signed transaction is. */
+export interface IdTransactionSummary {
+  readonly id: Hex;
+  readonly kind: IdOperationKind;
+  /** The sender's address with the prefix asked for. */
+  readonly sender: string;
+  readonly nonce: bigint;
+  readonly fee: bigint;
+  readonly memo: string;
+  /** The length in bytes. */
+  readonly length: number;
+  readonly signatureCount: number;
+  readonly members: readonly number[];
+  /** Whether the transaction carries the account's public key. */
+  readonly carriedKey: boolean;
+  readonly operation: IdOperationSummary;
+}
+
+/** A member and the key that signs for it. */
+export type IdSigner = readonly [member: number, key: IdKey];
+
+function fromWireOperation(operation: unknown): IdOperationSummary {
+  if (operation === null || typeof operation !== "object") {
+    return null;
+  }
+  const fields = operation as Record<string, unknown>;
+  if (Array.isArray(fields["outputs"])) {
+    return {
+      outputs: (fields["outputs"] as { address: string; amount: string }[]).map((line) => ({
+        address: line.address,
+        amount: BigInt(line.amount),
+      })),
+    };
+  }
+  if (typeof fields["amount"] === "string") {
+    return { amount: BigInt(fields["amount"]) };
+  }
+  return operation as IdOperationSummary;
+}
+
+/** A transaction built and ready to sign. */
+export class IdDraft {
+  readonly #handle: IdDraftHandle;
+  /** What the draft is. */
+  readonly summary: IdDraftSummary;
+
+  /** @internal */
+  constructor(handle: IdDraftHandle) {
+    this.#handle = handle;
+    const summary = parse<Omit<IdDraftSummary, "fee" | "feeFloor"> & { fee: string; feeFloor: string }>(
+      call(() => handle.summary()),
+    );
+    this.summary = Object.freeze({ ...summary, fee: BigInt(summary.fee), feeFloor: BigInt(summary.feeFloor) });
+  }
+
+  /** The transaction id, as hex, fixed before anyone signs. */
+  get id(): Hex {
+    return this.summary.id;
+  }
+
+  /** The message every member signs, as a new array. */
+  get signingPayload(): Uint8Array {
+    return call(() => this.#handle.signingPayload());
+  }
+
+  /** The unsigned transaction's bytes, whose hash is the transaction id. */
+  get unsignedBytes(): Uint8Array {
+    return call(() => this.#handle.unsignedBytes());
+  }
+
+  /** The witness entry of `member`, made with `key`: each signer can make its own, offline and in any order. */
+  witness(member: number, key: IdKey): IdWitness {
+    const handle = keyOf(key);
+    return parse<IdWitness>(call(() => this.#handle.witness(member, handle)));
+  }
+
+  /** Puts the witness entries together with the draft; their members must be exactly the ones the fee was worked out for. */
+  attach(witnesses: readonly IdWitness[]): IdTransaction {
+    return new IdTransaction(call(() => this.#handle.attach(wire(witnesses))));
+  }
+
+  /** Signs with `signers`, (member, key) pairs, or with one key as member 0, and returns the transaction. */
+  sign(signers: IdKey | readonly IdSigner[]): IdTransaction {
+    const pairs: readonly IdSigner[] = signers instanceof IdKey ? [[0, signers]] : signers;
+    return this.attach(pairs.map(([member, key]) => this.witness(member, key)));
+  }
+}
+
+/** A signed transaction: one that Heartwood's decoder accepts. */
+export class IdTransaction {
+  readonly #handle: IdSignedHandle;
+  /** The transaction id, as hex. */
+  readonly id: Hex;
+
+  /** @internal */
+  constructor(handle: IdSignedHandle) {
+    this.#handle = handle;
+    this.id = call(() => handle.id());
+  }
+
+  /** Reads transaction bytes (or their hex text) with Heartwood's decoder; a refusal is `DecodeRefused` with the decoder's reason. */
+  static decode(bytes: Uint8Array | string): IdTransaction {
+    const raw = bytesOf(bytes, "a transaction");
+    return new IdTransaction(call((module) => module.IdSigned.decode(raw)));
+  }
+
+  /** The wire bytes, as a new array. */
+  get bytes(): Uint8Array {
+    return call(() => this.#handle.bytes());
+  }
+
+  /** The wire bytes as lowercase hex. */
+  get hex(): Hex {
+    return call(() => this.#handle.toHex());
+  }
+
+  /** What the transaction is, with addresses written with the prefix `hrp`. */
+  summary(hrp: Hrp): IdTransactionSummary {
+    const summary = parse<
+      Omit<IdTransactionSummary, "nonce" | "fee" | "operation"> & { nonce: string; fee: string; operation: unknown }
+    >(call(() => this.#handle.summary(hrp)));
+    return Object.freeze({
+      ...summary,
+      nonce: BigInt(summary.nonce),
+      fee: BigInt(summary.fee),
+      operation: fromWireOperation(summary.operation),
+    });
+  }
+}
+
+/** The holder's signed permission for a name claim. */
+export class NameAuthorization {
+  readonly #handle: IdAuthorizationHandle;
+
+  private constructor(handle: IdAuthorizationHandle) {
+    this.#handle = handle;
+  }
+
+  /**
+   * An authorization of `claimant` to claim `name` from `holder` (both address text), valid while
+   * the holder's nonce is `holderNonce` and the height is below `expiry`, with no signature yet.
+   * The chain must have a genesis hash.
+   */
+  static create(
+    chain: IdChain,
+    fields: {
+      readonly name: string;
+      readonly holder: string;
+      readonly claimant: string;
+      readonly holderNonce: bigint | string;
+      readonly expiry: number;
+    },
+  ): NameAuthorization {
+    const nonce = decimal(fields.holderNonce, "the holder's nonce");
+    return new NameAuthorization(
+      call((module) => new module.IdAuthorization(chain.handle, fields.name, fields.holder, fields.claimant, nonce, fields.expiry)),
+    );
+  }
+
+  /** The message each signing member signs, as a new array. */
+  get message(): Uint8Array {
+    return call(() => this.#handle.message());
+  }
+
+  /** The entry of `member`, made with `key`. */
+  entry(member: number, key: IdKey): IdAuthorizationEntry {
+    const handle = keyOf(key);
+    return parse<IdAuthorizationEntry>(call(() => this.#handle.entry(member, handle)));
+  }
+
+  /** The authorization with the entries collected from the members in any order. */
+  withEntries(entries: readonly IdAuthorizationEntry[]): NameAuthorization {
+    return new NameAuthorization(call(() => this.#handle.withEntries(wire(entries))));
+  }
+
+  /** The authorization signed by `signers`, (member, key) pairs, or by one key as member 0. */
+  sign(signers: IdKey | readonly IdSigner[]): NameAuthorization {
+    const pairs: readonly IdSigner[] = signers instanceof IdKey ? [[0, signers]] : signers;
+    return this.withEntries(pairs.map(([member, key]) => this.entry(member, key)));
+  }
+
+  /** The entries made so far. */
+  get entries(): readonly IdAuthorizationEntry[] {
+    return parse<IdAuthorizationEntry[]>(call(() => this.#handle.entries()));
+  }
+
+  /** Throws `BuildRefused` (`stale-authorization`, `authorization-expired`) unless the authorization still holds against the holder's nonce now and the next block's height. */
+  checkCurrent(holderNonceNow: bigint | string, nextHeight: bigint | string): void {
+    const nonce = decimal(holderNonceNow, "the holder's nonce");
+    const height = decimal(nextHeight, "the next height");
+    call(() => this.#handle.checkCurrent(nonce, height));
+  }
+
+  /** @internal */
+  get handle(): IdAuthorizationHandle {
+    return this.#handle;
+  }
+}
+
+/** The builder of the transactions of one account at one nonce. */
+export class IdBuilder {
+  readonly #handle: IdBuilderHandle;
+
+  private constructor(handle: IdBuilderHandle) {
+    this.#handle = handle;
+  }
+
+  /**
+   * A builder for a transaction of `sender` (address text) with `nonce` (the account's next nonce,
+   * from 1) on `chain`, paying fees by `fees`.
+   */
+  static create(
+    chain: IdChain,
+    fees: FeeSchedule,
+    sender: string,
+    nonce: bigint | string,
+    options: IdBuilderOptions = {},
+  ): IdBuilder {
+    const text = decimal(nonce, "the nonce");
+    const settings = wire(options);
+    return new IdBuilder(call((module) => new module.IdBuilder(chain.handle, fees.handle, sender, text, settings)));
+  }
+
+  /**
+   * A builder for a transaction of the genesis block of `ceremony`: `sender` registers a
+   * validator, a name or a multisig account. Every signature and proof is bound to the ceremony,
+   * the fee is 0, and no other operation is admitted.
+   */
+  static forCeremony(
+    ceremony: IdCeremony,
+    sender: string,
+    nonce: bigint | string,
+    options: IdBuilderOptions = {},
+  ): IdBuilder {
+    const text = decimal(nonce, "the nonce");
+    const settings = wire(options);
+    return new IdBuilder(call((module) => module.IdBuilder.forCeremony(ceremony.handle, sender, text, settings)));
+  }
+
+  /** The proof of possession of `key` for the slot `role`, bound to this builder's sender, nonce and chain. */
+  prove(role: KeyRole, key: IdKey): ProvenKey {
+    const handle = keyOf(key);
+    return parse<ProvenKey>(call(() => this.#handle.prove(role, handle)));
+  }
+
+  private draft(make: (builder: IdBuilderHandle) => IdDraftHandle): IdDraft {
+    return new IdDraft(call(() => make(this.#handle)));
+  }
+
+  /** `TRANSFER` of ROOT to 1 to 256 recipients, in the order given. */
+  transfer(outputs: readonly IdRecipient[]): IdDraft {
+    const text = wire(outputs);
+    return this.draft((builder) => builder.transfer(text));
+  }
+
+  /** `BURN` of `amount` base units of ROOT. */
+  burn(amount: bigint): IdDraft {
+    const text = decimal(amount, "an amount");
+    return this.draft((builder) => builder.burn(text));
+  }
+
+  /**
+   * `VOTE`: the entries are put in the name order the wire requires. A vote names 20 to 53
+   * validators with 1 to 500 basis points each, summing to 10,000; no entries withdraws the vote.
+   */
+  vote(entries: readonly IdVoteEntry[]): IdDraft {
+    const text = wire(entries);
+    return this.draft((builder) => builder.vote(text));
+  }
+
+  /** `SECOND_KEY_REGISTER` with a key proved for the role `second`. */
+  secondKeyRegister(key: ProvenKey): IdDraft {
+    const text = wire(key);
+    return this.draft((builder) => builder.secondKeyRegister(text));
+  }
+
+  /** `KEY_ROTATE` of the `account` or the `second` key to a key proved for that role. */
+  keyRotate(target: "account" | "second", key: ProvenKey): IdDraft {
+    const text = wire(key);
+    return this.draft((builder) => builder.keyRotate(target, text));
+  }
+
+  /** `MULTISIG_REGISTER`: the account becomes `threshold` of `members`, public keys whose order is the member numbering. */
+  multisigRegister(threshold: number, members: readonly (Uint8Array | string)[]): IdDraft {
+    const text = wire(members.map((member) => hexOf(member, "a member's public key")));
+    return this.draft((builder) => builder.multisigRegister(threshold, text));
+  }
+
+  /** `NAME_REGISTER` of `name`, judged by the name lists in force. */
+  nameRegister(name: string): IdDraft {
+    return this.draft((builder) => builder.nameRegister(name));
+  }
+
+  /**
+   * `NAME_CLAIM`: the sender, a fresh account at nonce 1 signing with its one key, takes the name
+   * `authorization` gives it. `holderNonceNow` and `nextHeight` come from the node: a stale or
+   * expired authorization is refused.
+   */
+  nameClaim(authorization: NameAuthorization, holderNonceNow: bigint | string, nextHeight: bigint | string): IdDraft {
+    const nonce = decimal(holderNonceNow, "the holder's nonce");
+    const height = decimal(nextHeight, "the next height");
+    return this.draft((builder) => builder.nameClaim(authorization.handle, nonce, height));
+  }
+
+  /** `SHARE_DECLARE`: a validator's reward-sharing terms, paid from the address `payout`. */
+  shareDeclare(shareBasisPoints: number, intervalDays: 1 | 7, payout: string): IdDraft {
+    return this.draft((builder) => builder.shareDeclare(shareBasisPoints, intervalDays, payout));
+  }
+
+  /** `VALIDATOR_REGISTER` with the proved `consensus` and `node` keys; `name` is the name to register with it, or `undefined` for an account that holds one. */
+  validatorRegister(name: string | undefined, consensus: ProvenKey, node: ProvenKey): IdDraft {
+    const keys = [wire(consensus), wire(node)] as const;
+    return this.draft((builder) => builder.validatorRegister(name, keys[0], keys[1]));
+  }
+
+  /** `VALIDATOR_UPDATE`: the key of `slot` becomes `key`, proved for the slot's role. */
+  validatorUpdate(slot: "consensus" | "node", key: ProvenKey): IdDraft {
+    const text = wire(key);
+    return this.draft((builder) => builder.validatorUpdate(slot, text));
+  }
+}
+
+// ---- the node API (version 2) ---------------------------------------------------------------
+
+/** A request as the client writes it: a `POST` of a JSON body to `target` under the relay's base path. */
+export interface IdRequest {
+  readonly method: "GET" | "POST";
+  readonly path: string;
+  readonly query: readonly (readonly [string, string])[];
+  readonly body?: string;
+  /** The path with its encoded query string, to append to the relay URL. */
+  readonly target: string;
+  readonly headers: readonly (readonly [string, string])[];
+}
+
+/** What a transport got back. */
+export interface IdResponse {
+  readonly status: number;
+  /** The headers the client reads (`retry-after`, `x-block-height`); others are ignored. */
+  readonly headers?: readonly (readonly [string, string])[];
+  /** The body, as bytes or text. */
+  readonly body: Uint8Array | string;
+}
+
+/** The pin a checked relay was found to serve. */
+export interface IdPin {
+  readonly chainId: string | null;
+  readonly genesisHash: Hex | null;
+  readonly network: string;
+  readonly hrp: Hrp;
+}
+
+/** The pages of listing calls. */
+export interface IdPage {
+  readonly offset?: number;
+  readonly limit?: number;
+}
+
+/** A block named by its height, its hash or both. */
+export interface IdBlockQuery {
+  readonly index?: number | bigint;
+  readonly hash?: Hex;
+}
+
+/** A node's answer in its own field names. The routes' answers are described by the specification's tables. */
+export type IdAnswer = Readonly<Record<string, unknown>>;
+
+/** A block identifier as the node writes it. */
+export interface BlockIdentifier {
+  readonly index: number;
+  readonly hash: Hex;
+}
+
+/** The arguments and the answer of each operation of {@link IdSession.prepare}. */
+export interface IdOperations {
+  networkStatus: { args: Record<string, never>; answer: IdAnswer };
+  networkOptions: { args: Record<string, never>; answer: IdAnswer };
+  networkConfiguration: { args: Record<string, never>; answer: IdConfiguration };
+  networkFees: {
+    args: { estimates?: readonly { operation: IdOperationKind | string; size: number; signatures: number }[] };
+    answer: IdFeesAnswer;
+  };
+  block: { args: { block?: IdBlockQuery; includeRaw?: boolean }; answer: IdAnswer };
+  blockTransaction: {
+    args: { block: { index: number | bigint; hash: Hex }; transaction: Hex; includeRaw?: boolean };
+    answer: IdAnswer;
+  };
+  mempool: { args: { page?: IdPage }; answer: IdAnswer };
+  mempoolTransaction: { args: { transaction: Hex; includeRaw?: boolean }; answer: IdAnswer };
+  accountBalance: {
+    args: { address: string; block?: IdBlockQuery; currencies?: readonly string[] };
+    answer: IdAnswer;
+  };
+  accountAllBalances: {
+    args: { address: string; block?: IdBlockQuery; currencies?: readonly string[] };
+    answer: IdAnswer;
+  };
+  accountDetails: { args: { address: string; includeKeys?: boolean }; answer: IdAccountDetails };
+  submit: { args: { transactions: readonly Hex[] }; answer: IdSubmitAnswer };
+  validatorList: {
+    args: { statuses?: readonly string[]; page?: IdPage; includeKeys?: boolean };
+    answer: IdAnswer;
+  };
+  validator: { args: { name?: string; address?: string; includeKeys?: boolean }; answer: IdAnswer };
+  validatorVoters: { args: { name?: string; address?: string; page?: IdPage }; answer: IdAnswer };
+  roundValidators: { args: { round?: number | bigint }; answer: IdAnswer };
+  name: { args: { name: string }; answer: IdAnswer };
+  assetList: { args: { page?: IdPage }; answer: IdAnswer };
+  asset: { args: { assetId: string }; answer: IdAnswer };
+}
+
+/** The answer of `/network/configuration`. */
+export interface IdConfiguration {
+  readonly chain_id: number;
+  readonly network: string;
+  readonly hrp: Hrp;
+  readonly epoch: string;
+  readonly epoch_unix: number;
+  readonly genesis_hash: Hex;
+  readonly ceremony_id?: Hex;
+  readonly token: { readonly symbol: string; readonly decimals: number };
+  readonly crypto: Readonly<Record<string, unknown>>;
+  readonly milestones: readonly { readonly height: number; readonly fingerprint: Hex }[];
+  /** The milestone in force at the tip, by the specification's key names. */
+  readonly milestone: Readonly<Record<string, unknown>>;
+}
+
+/** The answer of `/network/fees`: the values that judge the next block. */
+export interface IdFeesAnswer {
+  readonly block_identifier: BlockIdentifier;
+  readonly timestamp: number;
+  readonly fees: {
+    readonly min_fee: string;
+    readonly witness_allowance: Readonly<Record<string, number>>;
+    readonly fee_basis_points: number;
+    readonly burn_minimum: string;
+    readonly add_on_bytes: Readonly<Record<string, number>>;
+  };
+  readonly estimates: readonly {
+    readonly operation: string;
+    readonly size: number;
+    readonly signatures: number;
+    readonly fee_units: number;
+    readonly fee: string;
+  }[];
+}
+
+/** The answer of `/account/details`. */
+export interface IdAccountDetails {
+  readonly block_identifier: BlockIdentifier;
+  readonly timestamp: number;
+  readonly address: string;
+  readonly exists: boolean;
+  readonly nonce: string;
+  readonly mempool_nonce: string;
+  readonly authentication: {
+    readonly state: string;
+    readonly threshold?: number;
+    readonly members?: readonly { readonly member: number; readonly key_id: Hex }[];
+  };
+  readonly name?: string;
+  readonly vote?: readonly { readonly validator: string; readonly basis_points: number }[];
+  readonly validator?: { readonly name: string; readonly status: string };
+  readonly ever_validator: boolean;
+}
+
+/** The answer of `/transaction/submit`. */
+export interface IdSubmitAnswer {
+  readonly accepted: readonly { readonly hash: Hex }[];
+  readonly broadcast: readonly { readonly hash: Hex }[];
+  readonly excess: readonly { readonly transaction_identifier: { readonly hash: Hex }; readonly reason: string }[];
+  readonly invalid: readonly {
+    readonly index: number;
+    readonly transaction_identifier: { readonly hash: Hex };
+    readonly error: {
+      readonly code: number;
+      readonly message: string;
+      readonly retriable: boolean;
+      readonly details?: Readonly<Record<string, unknown>>;
+    };
+  }[];
+}
+
+function pairsJson(headers: IdResponse["headers"]): string {
+  return JSON.stringify(headers ?? []);
+}
+
+function bodyBytes(body: Uint8Array | string): Uint8Array {
+  return typeof body === "string" ? new TextEncoder().encode(body) : body;
+}
+
+/** One prepared call: the request to send and the decoder of its answer. */
+export class IdCall<T = IdAnswer> {
+  readonly #handle: IdCallHandle;
+  /** The request to send. */
+  readonly request: IdRequest;
+
+  /** @internal */
+  constructor(handle: IdCallHandle) {
+    this.#handle = handle;
+    this.request = Object.freeze(parse<IdRequest>(call(() => handle.request())));
+  }
+
+  /** `/network/list`: the name of the network a relay serves, the one thing to ask before a session exists. */
+  static networkList(): IdCall<{ readonly network_identifiers: readonly { readonly blockchain: string; readonly network: string }[] }> {
+    return new IdCall(call((module) => module.IdCall.networkList()));
+  }
+
+  /**
+   * Decodes the answer a host got. A refusal is an error with its code: `RateLimited` (HTTP 429;
+   * `details.retryAfterSeconds` when the node named a wait: send again once, never more),
+   * `Node` (an error of the node's table, with its `retriable` flag), `WrongChain`,
+   * `RelayNotChecked` or `BadResponse`.
+   */
+  decode(response: IdResponse): T {
+    const body = bodyBytes(response.body);
+    return parse<T>(call(() => this.#handle.decode(response.status, pairsJson(response.headers), body)));
+  }
+}
+
+/**
+ * The state of one relay: held to the profile's chain, and checked once its configuration was
+ * read. Until then the one call that can be prepared is the configuration; any other is refused
+ * with `RelayNotChecked`, so an unchecked relay can only be asked for its configuration.
+ */
+export class IdSession {
+  readonly #handle: IdSessionHandle;
+
+  /**
+   * A session for a relay of the network `network` (from {@link IdCall.networkList}), held to the
+   * chain id and genesis hash the profile of `source` pins, whichever it has: a profile with
+   * neither pins by the first relay it checks.
+   */
+  constructor(source: ProfileSource, network: string) {
+    const profile = profileHandleOf(source);
+    this.#handle = call((module) => new module.IdSession(profile, network));
+  }
+
+  /** Whether the relay's configuration was read and checked. */
+  get checked(): boolean {
+    return this.#handle.checked;
+  }
+
+  /** The configuration request. */
+  configuration(): IdCall<IdConfiguration> {
+    return new IdCall(call(() => this.#handle.configuration()));
+  }
+
+  /** Reads the answer to {@link IdSession.configuration}; a relay of another chain is refused with `WrongChain`. */
+  acceptConfiguration(response: IdResponse): IdConfiguration {
+    const body = bodyBytes(response.body);
+    return parse<IdConfiguration>(call(() => this.#handle.acceptConfiguration(response.status, pairsJson(response.headers), body)));
+  }
+
+  /** The chain the relay was found to serve, once it is checked. */
+  get pin(): IdPin | undefined {
+    const text = call(() => this.#handle.pin());
+    return text === undefined ? undefined : parse<IdPin>(text);
+  }
+
+  /** The fee floor the checked configuration states (the tip's; the next block's comes from `networkFees`). */
+  feeSchedule(): FeeSchedule {
+    const handle = call(() => this.#handle.feeSchedule());
+    return FeeSchedule.fromValues(call(() => handle.toJson()));
+  }
+
+  /** Prepares `operation` with its arguments; refused with `RelayNotChecked` until the configuration was accepted. */
+  prepare<K extends keyof IdOperations>(operation: K, args?: IdOperations[K]["args"]): IdCall<IdOperations[K]["answer"]> {
+    const text = wire(args ?? {});
+    return new IdCall(call(() => this.#handle.prepare(operation, text)));
+  }
+}
+
+/** The nonce and fee floor of an account's next transaction. */
+export interface SigningFacts {
+  /** The next nonce: the highest of the node's and the account's pending transactions, plus one. */
+  readonly nonce: bigint;
+  /** Whether the transaction carries the account key (the account's first). */
+  readonly carriesKey: boolean;
+  /** The fee floor of the transaction. */
+  readonly feeFloor: bigint;
+}
+
+/**
+ * The nonce, whether the transaction carries the account key, and the fee floor of an account's
+ * next transaction of `kind` that is `length` bytes long with `signatures` signatures.
+ * `details` is the `accountDetails` answer, `pending` the account's transactions read with
+ * `mempoolTransaction`, and `fees` the schedule to sign against.
+ */
+export function signingFacts(
+  details: IdAccountDetails | string,
+  pending: readonly object[] | string,
+  fees: FeeSchedule,
+  kind: IdOperationKind,
+  length: number,
+  signatures: number,
+): SigningFacts {
+  const facts = parse<{ nonce: string; carriesKey: boolean; feeFloor: string }>(
+    call((module) =>
+      module.idSigningFacts(object(details, "the details"), typeof pending === "string" ? pending : wire(pending), fees.handle, kind, length, signatures),
+    ),
+  );
+  return { nonce: BigInt(facts.nonce), carriesKey: facts.carriesKey, feeFloor: BigInt(facts.feeFloor) };
+}
+
+/** Options of {@link IdRelay.connect}. */
+export interface IdRelayOptions extends Pick<ConnectOptions, "headers" | "rateLimit" | "timeoutMs" | "transport"> {
+  /** The network to ask for when the relay serves several; otherwise the relay's only one. */
+  readonly network?: string;
+}
+
+/**
+ * A relay of the node API (version 2), reached through a transport (`fetch` unless another is
+ * given). It keeps to the node's request allowance, refuses redirects, reads at most 8 MiB of an
+ * answer, and honours a rate limit once: an HTTP 429 is waited out (the node's `Retry-After`, else
+ * 2 seconds, never more than a minute) and the request sent again; a second 429, or a wait over a
+ * minute, is the typed `RateLimited` error.
+ */
+export class IdRelay {
+  readonly #relays: Relays;
+  readonly #url: string;
+  readonly #session: IdSession;
+  /** The relay's configuration, as accepted. */
+  readonly configuration: IdConfiguration;
+
+  private constructor(relays: Relays, url: string, session: IdSession, configuration: IdConfiguration) {
+    this.#relays = relays;
+    this.#url = url;
+    this.#session = session;
+    this.configuration = configuration;
+  }
+
+  /**
+   * Asks the relay at `url` (with its API base path) for its network, then for its configuration,
+   * and checks the chain against the profile of `source`: a relay of another chain is refused with
+   * `WrongChain` before anything else of it is returned.
+   */
+  static async connect(source: ProfileSource, url: string, options: IdRelayOptions = {}): Promise<IdRelay> {
+    const settings = connectSettings(options);
+    const transport = options.transport ?? defaultTransport();
+    const relays = new Relays([url], transport, settings.headers, settings.rateLimit, settings.timeoutMs, 1);
+    const relay = relays.relays[0] ?? url;
+    const send = <T>(prepared: IdCall<T>): Promise<T> =>
+      relays.sendTo(relay, prepared.request as RequestJson, (answer: Answer) =>
+        prepared.decode({ status: answer.status, headers: JSON.parse(answer.headers) as [string, string][], body: answer.body }),
+      );
+    let network = options.network;
+    if (network === undefined) {
+      const listed = (await send(IdCall.networkList())).network_identifiers;
+      if (listed.length !== 1 || listed[0] === undefined) {
+        throw new InvalidArgument("the relay serves several networks: name the one to use with the network option");
+      }
+      network = listed[0].network;
+    }
+    const session = new IdSession(source, network);
+    const prepared = session.configuration();
+    const configuration = await relays.sendTo(relay, prepared.request as RequestJson, (answer: Answer) =>
+      session.acceptConfiguration({
+        status: answer.status,
+        headers: JSON.parse(answer.headers) as [string, string][],
+        body: answer.body,
+      }),
+    );
+    return new IdRelay(relays, relay, session, configuration);
+  }
+
+  /** The session, for its pin and its fee schedule. */
+  get session(): IdSession {
+    return this.#session;
+  }
+
+  /** Sends a prepared call and returns its decoded answer. */
+  send<T>(prepared: IdCall<T>): Promise<T> {
+    return this.#relays.sendTo(this.#url, prepared.request as RequestJson, (answer: Answer) =>
+      prepared.decode({ status: answer.status, headers: JSON.parse(answer.headers) as [string, string][], body: answer.body }),
+    );
+  }
+
+  /** Prepares `operation` on the session and sends it. */
+  request<K extends keyof IdOperations>(operation: K, args?: IdOperations[K]["args"]): Promise<IdOperations[K]["answer"]> {
+    return this.send(this.#session.prepare(operation, args));
+  }
+}
+
+function defaultTransport(): Transport {
+  const fetch = globalThis.fetch as Transport | undefined;
+  if (typeof fetch !== "function") {
+    throw new InvalidArgument("this environment has no fetch: pass a transport to IdRelay.connect");
+  }
+  return (input, init) => fetch(input, init);
+}

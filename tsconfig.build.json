@@ -14,6 +14,7 @@
     "src/vote.ts",
     "src/keystore.ts",
     "src/ownership.ts",
+    "src/id.ts",
     "src/tauri/index.ts",
     "src/tauri/vote.ts",
     "src/tauri/keystore.ts",

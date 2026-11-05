@@ -65,7 +65,8 @@ Replace the version in both places of the URL and run `npm install` again. Read 
 | `@iceroot-network/sdk/vote` | The vote selection library: the four vote modes, `check`, `split` and `validateVote` ([Vote selection](vote.md)) |
 | `@iceroot-network/sdk/keystore` | The keystore: a recovery phrase encrypted under a password ([Keystore](keystore.md)) |
 | `@iceroot-network/sdk/ownership` | Ownership proofs of Solar addresses, for the Legacy Signer and the services that check its proofs ([Ownership proofs](ownership.md)) |
-| `@iceroot-network/sdk/iife` | A classic script for pages without a bundler. It defines the global `IceRootSdk`, with the vote library, the keystore and the ownership proofs as its namespaces `vote`, `keystore` and `ownership` |
+| `@iceroot-network/sdk/id` | The IceRoot chain's own formats: ML-DSA-65 keys, Bech32m addresses, ROOT amounts, its transactions and the node API of version 2 ([The IceRoot chain's formats](id.md)) |
+| `@iceroot-network/sdk/iife` | A classic script for pages without a bundler. It defines the global `IceRootSdk`, with the vote library, the keystore, the ownership proofs and the IceRoot chain's formats as its namespaces `vote`, `keystore`, `ownership` and `id` |
 | `@iceroot-network/sdk/iife/bytes` | The WebAssembly module as an embedded byte array (global `IceRootSdkWasmBytes`), for contexts that cannot fetch a file: a Manifest V3 sandbox page or service worker |
 | `@iceroot-network/sdk/wasm` | The `.wasm` file of the web build, for hosts that serve it from their own location and pass its URL to `init` |
 | `@iceroot-network/sdk/tauri` | The same interface backed by the native Tauri plugin, `tauri-plugin-iceroot` of sdk-rust, for Tauri apps: keys, signing, the keystore and node requests in Rust; the calls that compute return promises. `@iceroot-network/sdk/tauri/vote`, `/tauri/keystore` and `/tauri/ownership` are its vote library, keystore and ownership proofs ([Tauri quickstart](quickstart/tauri.md)) |

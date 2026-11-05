@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Checks the size budget of the built package: the WebAssembly module at most 425 KiB (435,200
+// Checks the size budget of the built package: the WebAssembly module at most 450 KiB (460,800
 // bytes) gzipped.
 //
 //   node scripts/check-size.mjs [dist directory]
@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 
 // Maximum gzip size of the shared WebAssembly module, measured at compression level 9.
-const BUDGET_GZIP_BYTES = 425 * 1024;
+const BUDGET_GZIP_BYTES = 450 * 1024;
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const dist = resolve(root, process.argv[2] ?? "dist");

@@ -231,6 +231,8 @@ export class Relays {
   readonly #headers: Readonly<Record<string, string>>;
   readonly #timeoutMs: number;
   readonly #budget: RequestBudgetHandle | undefined;
+  /** The retries of HTTP 429 on one relay for one request. */
+  readonly #retries: number;
   /** Checks a relay's chain identity, once {@link Relays.requireIdentity} set it. */
   #identify: ((relay: string) => Promise<void>) | undefined;
   /** Relays whose identity was checked. */
@@ -250,6 +252,7 @@ export class Relays {
     headers: Readonly<Record<string, string>>,
     rateLimit: RateLimit | false,
     timeoutMs: number,
+    retries: number = MAX_RETRIES,
   ) {
     if (relays.length === 0) {
       throw new InvalidArgument("a network needs at least one relay URL");
@@ -258,6 +261,7 @@ export class Relays {
     this.#transport = transport;
     this.#headers = { ...headers };
     this.#timeoutMs = timeoutMs;
+    this.#retries = Math.min(retries, MAX_RETRIES);
     this.#budget =
       rateLimit === false
         ? undefined
@@ -374,7 +378,7 @@ export class Relays {
         value = decode(answer);
       } catch (error) {
         if (error instanceof IceRootError && error.code === "RateLimited") {
-          const delay = retryDelay(attempt, answer.retryAfterMs);
+          const delay = retryDelay(attempt, answer.retryAfterMs, this.#retries);
           if (delay === undefined) {
             return { ok: false, error };
           }
@@ -492,8 +496,8 @@ export class Relays {
  * next relay is asked, once the retries are spent, when the node asks for more than a minute, and
  * for a wait the module gives that is not a number of milliseconds up to a minute.
  */
-function retryDelay(attempt: number, asked: number | undefined): number | undefined {
-  if (attempt >= MAX_RETRIES || (asked !== undefined && asked > MAX_RETRY_WAIT_MS)) {
+function retryDelay(attempt: number, asked: number | undefined, retries: number): number | undefined {
+  if (attempt >= retries || (asked !== undefined && asked > MAX_RETRY_WAIT_MS)) {
     return undefined;
   }
   const delay: unknown = call((module) => module.backoffDelay(attempt, asked));

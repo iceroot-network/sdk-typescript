@@ -245,11 +245,12 @@ function entryPoints() {
     vote: join(root, "src", "vote.ts"),
     keystore: join(root, "src", "keystore.ts"),
     ownership: join(root, "src", "ownership.ts"),
+    id: join(root, "src", "id.ts"),
   };
 }
 
-// The classic-script build has one entry: the root with the vote library, the keystore and the
-// ownership proofs as namespaces (the test entry carries them too).
+// The classic-script build has one entry: the root with the vote library, the keystore, the
+// ownership proofs and the IceRoot chain's own formats as namespaces (the test entry carries them too).
 function classicScriptEntry() {
   return join(root, "src", variant === "release" ? "iife.ts" : "testing.ts");
 }
@@ -433,6 +434,7 @@ function emitDeclarations() {
   visit("vote.d.ts");
   visit("keystore.d.ts");
   visit("ownership.d.ts");
+  visit("id.d.ts");
   visit("tauri/index.d.ts");
   visit("tauri/vote.d.ts");
   visit("tauri/keystore.d.ts");

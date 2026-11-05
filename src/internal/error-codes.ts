@@ -52,6 +52,22 @@ import {
   UnsupportedVersion,
   WrongPasswordOrCorrupt,
 } from "../keystore-errors.js";
+import {
+  BuildRefused,
+  ChainMismatch,
+  DecodeRefused,
+  DerivationFailed,
+  FeeBelowFloor,
+  InvalidAsset,
+  InvalidNetwork,
+  InvalidPublicKey,
+  InvalidSeed,
+  InvalidSignature,
+  NameListUnavailable,
+  NodeError,
+  RelayNotChecked,
+  WrongChain,
+} from "../id-errors.js";
 import { InvalidProof } from "../ownership-errors.js";
 import {
   BreaksRules,
@@ -63,6 +79,15 @@ import {
 } from "../vote-errors.js";
 
 const ADDRESS_PROBLEMS: ReadonlySet<string> = new Set(["checksum", "length", "wrong-network", "format"]);
+/** The problem each reason of the IceRoot chain's Bech32m addresses falls under. */
+const ID_ADDRESS_PROBLEMS: Readonly<Record<string, AddressProblem>> = {
+  mixed_case: "format",
+  bad_format: "format",
+  bad_checksum: "checksum",
+  wrong_network: "wrong-network",
+  bad_length: "length",
+  bad_padding: "format",
+};
 const REJECTION_REASONS: ReadonlySet<string> = new Set([
   "low-fee",
   "nonce",
@@ -125,6 +150,21 @@ const PLAIN: Readonly<Record<string, Plain>> = {
   OutOfMemory,
   // Ownership proofs.
   InvalidProof,
+  // The IceRoot chain's own formats.
+  InvalidSeed,
+  DerivationFailed,
+  InvalidAsset,
+  InvalidNetwork,
+  ChainMismatch,
+  FeeBelowFloor,
+  BuildRefused,
+  NameListUnavailable,
+  DecodeRefused,
+  InvalidPublicKey,
+  InvalidSignature,
+  Node: NodeError,
+  WrongChain,
+  RelayNotChecked,
 };
 
 /** The longest text of a node's own that an error's details keep. */
@@ -204,7 +244,9 @@ export function errorFromCode(code: string, rawMessage: string, rawDetails: Erro
       const reason = details["reason"];
       const position = details["position"];
       return new InvalidAddress(
-        typeof reason === "string" && ADDRESS_PROBLEMS.has(reason) ? (reason as AddressProblem) : "format",
+        typeof reason === "string" && ADDRESS_PROBLEMS.has(reason)
+          ? (reason as AddressProblem)
+          : (ID_ADDRESS_PROBLEMS[reason as string] ?? "format"),
         message,
         typeof position === "number" ? position : undefined,
         details,

@@ -237,7 +237,10 @@ function defaultTransport(): Transport {
  * answers. A relay that answers with a redirect is skipped like one that cannot be reached.
  */
 export async function connect(profile: NetworkProfile, options: ConnectOptions = {}): Promise<Network> {
-  if (!capabilitiesOf(profile).has("connect")) {
+  // `connect` speaks the Solar-compatible API. The IceRoot chain's own profile has the capability
+  // too (its chain loads and its relays are reached by `IdRelay` of `@iceroot-network/sdk/id`),
+  // but this client cannot talk to it.
+  if (profile.backend !== "solar-compat" || !capabilitiesOf(profile).has("connect")) {
     throw new UnsupportedOnNetwork("connect", `the SDK cannot connect to the ${profile.id} network yet`, {
       profile: profile.id,
     });

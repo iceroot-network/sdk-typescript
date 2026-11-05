@@ -12,7 +12,7 @@ The package is pre-release and supports today's classical devnet formats. Sample
 
 1. [Installation](installation.md): build today or prepare for a GitHub release.
 2. [Concepts](concepts.md): the API in one page, from loading the module to errors.
-3. [Vote selection](vote.md) and the [keystore](keystore.md), for wallets; [ownership proofs](ownership.md) of Solar addresses, for the Legacy Signer and the services that check its proofs.
+3. [Vote selection](vote.md) and the [keystore](keystore.md), for wallets; [ownership proofs](ownership.md) of Solar addresses, for the Legacy Signer and the services that check its proofs; [the IceRoot chain's formats](id.md): ML-DSA-65 keys, Bech32m addresses, ROOT amounts, its transactions and node API.
 4. [Rules apps must never get wrong](rules.md): the checklist every app follows.
 5. [Devnet](devnet.md): the network to develop against, and its profile.
 6. The quickstart for your app type:
@@ -41,6 +41,7 @@ The [example wallet](../examples/vite-react-wallet/README.md) (Vite and React) p
 | Vote selection library (Diversity, Reliability, Maximum Rewards, Support Newcomers), `check`, manual votes | Yes, on the node's validator list | Windowed figures, declarations and payouts from an indexer |
 | Keystore format: a recovery phrase encrypted under a password, and accounts opened straight from it | Yes, in WebAssembly and natively in the Tauri plugin | The post-quantum key seed as a payload |
 | Ownership proofs of Solar addresses (version 1, the Legacy Signer's format) | Yes | A separate legacy package once IceRoot's own formats replace today's |
+| The IceRoot chain's own formats (`@iceroot-network/sdk/id`): ML-DSA-65 keys, Bech32m addresses, ROOT with 18 decimals, builders for transfers, burns, votes, second keys, key rotation, multisig, names, reward sharing and validators, and the node API of version 2 | Yes, in WebAssembly (Node and browsers) | The Tauri plugin's entry; messages, sign-in, assets, finality and the indexer |
 
 See [Development](development.md) for build, test and release instructions.
 

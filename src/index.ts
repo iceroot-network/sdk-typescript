@@ -20,6 +20,7 @@ export {
   type Capabilities,
   type ChainIdentity,
   type DevnetOptions,
+  type IdDevnetOptions,
   type NetworkProfile,
   type ProfileSource,
 } from "./profiles.js";
