@@ -20,17 +20,35 @@ test.afterAll(async () => {
   await server.close();
 });
 
+/** What a page asked the server for: its `.wasm` files, its ID-module files and every path. */
+interface Requests {
+  /** The full path of every request whose last segment ends in `.wasm`. */
+  wasm: string[];
+  /** The full path of every request for a file of the ID module (its glue or its module). */
+  idFiles: string[];
+  /** The full path of every request. */
+  all: string[];
+}
+
 /**
- * Opens `path` and returns the page's report. The `.wasm` and ID-module files the page asked the
- * server for are noted in `requested`, to check which of the package's two modules a page loads.
+ * Opens `path` and returns the page's report. The requests the page made are recorded in
+ * `requests`, to check which of the package's two modules a page loads.
  */
-async function report(page: Page, path: string, requested: string[] = []): Promise<Record<string, unknown>> {
+async function report(
+  page: Page,
+  path: string,
+  requests: Requests = { wasm: [], idFiles: [], all: [] },
+): Promise<Record<string, unknown>> {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(String(error)));
   page.on("request", (request) => {
-    const name = new URL(request.url()).pathname.split("/").pop() ?? "";
-    if (name.endsWith(".wasm") || name.includes("iceroot_sdk_id")) {
-      requested.push(name);
+    const pathname = new URL(request.url()).pathname;
+    requests.all.push(pathname);
+    if (pathname.endsWith(".wasm")) {
+      requests.wasm.push(pathname);
+    }
+    if (pathname.includes("iceroot_sdk_id") || pathname.includes("iceroot-sdk-id")) {
+      requests.idFiles.push(pathname);
     }
   });
   await page.goto(`${server.url}${path}`);
@@ -41,17 +59,26 @@ async function report(page: Page, path: string, requested: string[] = []): Promi
   return JSON.parse(text ?? "{}") as Record<string, unknown>;
 }
 
+function newRequests(): Requests {
+  return { wasm: [], idFiles: [], all: [] };
+}
+
 const selections = vectors.vote.selections.length;
 
+// The file names of the two modules, as the page reports them, and their paths in the web build.
 const CORE_MODULE = "iceroot_sdk_bg.wasm";
 const ID_MODULE = "iceroot_sdk_id_bg.wasm";
+const CORE_PATH = `/dist/web/${CORE_MODULE}`;
+const ID_PATH = `/dist/web/${ID_MODULE}`;
+const TEST_CORE_PATH = `/build/test/dist/web/${CORE_MODULE}`;
 
 test("the published browser build matches native Rust", async ({ page }) => {
-  const requested: string[] = [];
-  const result = await report(page, "/test/contexts/chromium/index.html", requested);
+  const requests = newRequests();
+  const result = await report(page, "/test/contexts/chromium/index.html", requests);
   // A page that does not use the IceRoot chain's formats asks for the core module only: neither
   // the ID module nor its glue is requested.
-  expect(requested).toEqual([CORE_MODULE]);
+  expect(requests.wasm).toEqual([CORE_PATH]);
+  expect(requests.idFiles).toEqual([]);
   expect(result["failures"]).toEqual([]);
   expect(result["ok"]).toBe(true);
   expect(result["voteSelections"]).toBe(selections);
@@ -77,9 +104,12 @@ test("every ownership proof vector runs in the browser", async ({ page }) => {
   // sdk-rust's vectors, from the checkout next to this repository.
   const vectors = readFileSync(new URL("../../../sdk-rust/vectors/sdk/S08-ownership-proofs.jsonl", import.meta.url), "utf8");
   await page.route("**/vectors/S08-ownership-proofs.jsonl", (route) => route.fulfill({ body: vectors, contentType: "text/plain" }));
-  const requested: string[] = [];
-  const result = await report(page, "/test/contexts/chromium/ownership.html", requested);
-  expect(requested).toEqual([CORE_MODULE]);
+  const requests = newRequests();
+  const result = await report(page, "/test/contexts/chromium/ownership.html", requests);
+  // The page starts the published build and the test build, each from its own URL: two core
+  // modules, and no ID module.
+  expect([...requests.wasm].sort()).toEqual([TEST_CORE_PATH, CORE_PATH]);
+  expect(requests.idFiles).toEqual([]);
   expect(result["failures"]).toEqual([]);
   expect(result["records"]).toBe(119);
   // 112 records match; 7 are the documented cases where the SDK is stricter than the Legacy Signer.
@@ -87,12 +117,12 @@ test("every ownership proof vector runs in the browser", async ({ page }) => {
 });
 
 test("every vector of the IceRoot chain's formats and the three transactions run in the browser", async ({ page }) => {
-  const requested: string[] = [];
-  const result = await report(page, "/test/contexts/chromium/id.html", requested);
+  const requests = newRequests();
+  const result = await report(page, "/test/contexts/chromium/id.html", requests);
   expect(result["failures"]).toEqual([]);
   expect(result["ok"]).toBe(true);
   // This page calls init() and initId(): both modules, each fetched once, and no other.
-  expect([...requested].sort()).toEqual([CORE_MODULE, ID_MODULE]);
+  expect([...requests.wasm].sort()).toEqual([CORE_PATH, ID_PATH]);
   expect(result["wasm"]).toEqual([CORE_MODULE, ID_MODULE]);
   expect(result["tally"]).toMatchObject({
     "I02 transactions": 26,
@@ -112,11 +142,13 @@ test("every vector of the IceRoot chain's formats and the three transactions run
 });
 
 test("a page that imports only the id entry loads the ID module and not the core module", async ({ page }) => {
-  const requested: string[] = [];
-  const result = await report(page, "/test/contexts/chromium/id-only.html", requested);
+  const requests = newRequests();
+  const result = await report(page, "/test/contexts/chromium/id-only.html", requests);
   expect(result["ok"]).toBe(true);
   expect(result["before"]).toBe(false);
-  expect(requested).toEqual([ID_MODULE]);
+  expect(requests.wasm).toEqual([ID_PATH]);
+  // Neither the core glue nor the core module is requested.
+  expect(requests.all.filter((path) => path.endsWith("/iceroot_sdk.js") || path.endsWith("/iceroot_sdk_bg.wasm"))).toEqual([]);
   expect(result["wasm"]).toEqual([ID_MODULE]);
 });
 
