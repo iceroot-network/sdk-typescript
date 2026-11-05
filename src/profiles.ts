@@ -173,8 +173,8 @@ export const profiles = {
 } as const;
 
 function checkChainId(chainId: string): string {
-  if (!/^(0|[1-9][0-9]{0,19})$/.test(chainId)) {
-    throw new InvalidProfile("a chain id is a decimal string without a sign or a leading zero", { chainId });
+  if (!/^(0|[1-9][0-9]{0,19})$/.test(chainId) || BigInt(chainId) > 0xffff_ffff_ffff_ffffn) {
+    throw new InvalidProfile("a chain id is a decimal string without a sign or a leading zero, at most 2^64 - 1", { chainId });
   }
   return chainId;
 }

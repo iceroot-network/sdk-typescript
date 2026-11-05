@@ -378,7 +378,8 @@ export class Relays {
         value = decode(answer);
       } catch (error) {
         if (error instanceof IceRootError && error.code === "RateLimited") {
-          const delay = retryDelay(attempt, answer.retryAfterMs, this.#retries);
+          // The wait is the header's, else the one the node's error names in its body.
+          const delay = retryDelay(attempt, answer.retryAfterMs ?? bodyWait(error), this.#retries);
           if (delay === undefined) {
             return { ok: false, error };
           }
@@ -487,6 +488,12 @@ export class Relays {
       this.latestHeight = value;
     }
   }
+}
+
+/** The wait in milliseconds a rate-limit error names (`details.retryAfterSeconds`), if it names one. */
+function bodyWait(error: IceRootError): number | undefined {
+  const seconds = error.details["retryAfterSeconds"];
+  return typeof seconds === "number" && Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : undefined;
 }
 
 /**

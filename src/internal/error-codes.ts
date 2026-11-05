@@ -80,14 +80,14 @@ import {
 
 const ADDRESS_PROBLEMS: ReadonlySet<string> = new Set(["checksum", "length", "wrong-network", "format"]);
 /** The problem each reason of the IceRoot chain's Bech32m addresses falls under. */
-const ID_ADDRESS_PROBLEMS: Readonly<Record<string, AddressProblem>> = {
-  mixed_case: "format",
-  bad_format: "format",
-  bad_checksum: "checksum",
-  wrong_network: "wrong-network",
-  bad_length: "length",
-  bad_padding: "format",
-};
+const ID_ADDRESS_PROBLEMS: ReadonlyMap<string, AddressProblem> = new Map<string, AddressProblem>([
+  ["mixed_case", "format"],
+  ["bad_format", "format"],
+  ["bad_checksum", "checksum"],
+  ["wrong_network", "wrong-network"],
+  ["bad_length", "length"],
+  ["bad_padding", "format"],
+]);
 const REJECTION_REASONS: ReadonlySet<string> = new Set([
   "low-fee",
   "nonce",
@@ -246,7 +246,7 @@ export function errorFromCode(code: string, rawMessage: string, rawDetails: Erro
       return new InvalidAddress(
         typeof reason === "string" && ADDRESS_PROBLEMS.has(reason)
           ? (reason as AddressProblem)
-          : (ID_ADDRESS_PROBLEMS[reason as string] ?? "format"),
+          : (ID_ADDRESS_PROBLEMS.get(String(reason)) ?? "format"),
         message,
         typeof position === "number" ? position : undefined,
         details,

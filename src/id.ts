@@ -71,6 +71,18 @@ function decimal(value: bigint | number | string, what: string): string {
   throw new InvalidArgument(`${what} is a whole number, as a bigint or a decimal string`);
 }
 
+/** A whole number from 0 to `max`, for an argument the module reads as a fixed-size integer. */
+function uint(value: number, max: number, what: string): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > max) {
+    throw new InvalidArgument(`${what} is a whole number from 0 to ${max}`, { value: String(value) });
+  }
+  return value;
+}
+
+const U8 = 0xff;
+const U16 = 0xffff;
+const U32 = 0xffff_ffff;
+
 /** Bytes given as hex text or as an array, as lowercase hex text. */
 function hexOf(value: Uint8Array | string, what: string): Hex {
   if (typeof value === "string") {
@@ -176,6 +188,9 @@ export class IdKey {
    */
   static fromPhrase(phrase: string | Uint8Array, source: ProfileSource, options: IdAccountOptions = {}): IdKey {
     try {
+      if (typeof phrase !== "string" && !(phrase instanceof Uint8Array)) {
+        throw new InvalidArgument("a recovery phrase is a string or a Uint8Array of UTF-8");
+      }
       const account = pathNumber(options.account, "account");
       const index = pathNumber(options.index, "index");
       const passphrase = options.passphrase ?? "";
@@ -188,7 +203,7 @@ export class IdKey {
         ),
       );
     } finally {
-      if (typeof phrase !== "string") {
+      if (phrase instanceof Uint8Array) {
         phrase.fill(0);
       }
     }
@@ -328,7 +343,8 @@ export const Root = {
  * `inGenesis` the protected words are allowed. Throws `InvalidName` (`details.reason`).
  */
 export function checkName(version: number, name: string, inGenesis = false): void {
-  call((module) => module.idCheckName(version, name, inGenesis));
+  const list = uint(version, U32, "the name list version");
+  call((module) => module.idCheckName(list, name, inGenesis));
 }
 
 // ---- chain, ceremony and fees ---------------------------------------------------------------
@@ -442,8 +458,9 @@ export class IdCeremony {
   }): IdCeremony {
     const chainId = decimal(fields.chainId, "a chain id");
     const nonce = hexOf(fields.nonce, "the ceremony nonce");
+    const epoch = uint(fields.epochSeconds, U32, "the epoch");
     return new IdCeremony(
-      call((module) => module.CeremonyHandle.derive(chainId, fields.hrp, fields.networkName, fields.epochSeconds, nonce)),
+      call((module) => module.CeremonyHandle.derive(chainId, fields.hrp, fields.networkName, epoch, nonce)),
       fields.hrp,
     );
   }
@@ -460,10 +477,10 @@ export class IdCeremony {
   }
 }
 
-/** The values of a fee floor, as {@link FeeSchedule.toJSON} writes them. */
+/** The values of a fee floor, as {@link FeeSchedule.fromValues} reads them. */
 export interface FeeScheduleValues {
-  /** The base rate. */
-  readonly minFee: bigint;
+  /** The base rate, as a `bigint` or a decimal string. */
+  readonly minFee: bigint | string;
   /** The signature allowance of the scheme, in units. */
   readonly witnessAllowance: number;
   /** The surcharge in bytes of each operation, by the specification's type name (`TRANSFER` ...). */
@@ -499,7 +516,7 @@ export class FeeSchedule {
     return new FeeSchedule(call((module) => module.IdFeeSchedule.firstMilestone()));
   }
 
-  /** The schedule {@link FeeSchedule.toJSON} writes (as text or an object). */
+  /** The schedule of `values`, as an object or as the JSON text {@link FeeSchedule.toJSON} gives. */
   static fromValues(values: FeeScheduleValues | string): FeeSchedule {
     const text = typeof values === "string" ? values : wire(values);
     return new FeeSchedule(call((module) => module.IdFeeSchedule.fromJson(text)));
@@ -517,17 +534,18 @@ export class FeeSchedule {
     return new FeeSchedule(call((module) => module.IdFeeSchedule.fromNextBlockFees(text)));
   }
 
-  /** The values. */
-  toJSON(): FeeScheduleValues {
-    const values = parse<{ minFee: string; witnessAllowance: number; addonBytes: Record<string, number> }>(
+  /** The values, safe for `JSON.stringify` (the base rate is a decimal string); {@link FeeSchedule.fromValues} reads them back. */
+  toJSON(): FeeScheduleValues & { readonly minFee: string } {
+    return parse<{ minFee: string; witnessAllowance: number; addonBytes: Record<string, number> }>(
       call(() => this.#handle.toJson()),
     );
-    return { minFee: BigInt(values.minFee), witnessAllowance: values.witnessAllowance, addonBytes: values.addonBytes };
   }
 
   /** The least fee of a transaction of `kind` that is `length` bytes long with `signatures` signatures. */
   floor(kind: IdOperationKind, length: number, signatures: number): bigint {
-    return BigInt(call(() => this.#handle.floor(kind, length, signatures)));
+    const bytes = uint(length, U32, "the length");
+    const count = uint(signatures, U32, "the number of signatures");
+    return BigInt(call(() => this.#handle.floor(kind, bytes, count)));
   }
 
   /** @internal */
@@ -703,8 +721,9 @@ export class IdDraft {
 
   /** The witness entry of `member`, made with `key`: each signer can make its own, offline and in any order. */
   witness(member: number, key: IdKey): IdWitness {
+    const number = uint(member, U8, "a member");
     const handle = keyOf(key);
-    return parse<IdWitness>(call(() => this.#handle.witness(member, handle)));
+    return parse<IdWitness>(call(() => this.#handle.witness(number, handle)));
   }
 
   /** Puts the witness entries together with the draft; their members must be exactly the ones the fee was worked out for. */
@@ -785,8 +804,9 @@ export class NameAuthorization {
     },
   ): NameAuthorization {
     const nonce = decimal(fields.holderNonce, "the holder's nonce");
+    const expiry = uint(fields.expiry, U32, "the expiry height");
     return new NameAuthorization(
-      call((module) => new module.IdAuthorization(chain.handle, fields.name, fields.holder, fields.claimant, nonce, fields.expiry)),
+      call((module) => new module.IdAuthorization(chain.handle, fields.name, fields.holder, fields.claimant, nonce, expiry)),
     );
   }
 
@@ -797,8 +817,9 @@ export class NameAuthorization {
 
   /** The entry of `member`, made with `key`. */
   entry(member: number, key: IdKey): IdAuthorizationEntry {
+    const number = uint(member, U8, "a member");
     const handle = keyOf(key);
-    return parse<IdAuthorizationEntry>(call(() => this.#handle.entry(member, handle)));
+    return parse<IdAuthorizationEntry>(call(() => this.#handle.entry(number, handle)));
   }
 
   /** The authorization with the entries collected from the members in any order. */
@@ -916,7 +937,8 @@ export class IdBuilder {
   /** `MULTISIG_REGISTER`: the account becomes `threshold` of `members`, public keys whose order is the member numbering. */
   multisigRegister(threshold: number, members: readonly (Uint8Array | string)[]): IdDraft {
     const text = wire(members.map((member) => hexOf(member, "a member's public key")));
-    return this.draft((builder) => builder.multisigRegister(threshold, text));
+    const needed = uint(threshold, U8, "the threshold");
+    return this.draft((builder) => builder.multisigRegister(needed, text));
   }
 
   /** `NAME_REGISTER` of `name`, judged by the name lists in force. */
@@ -937,7 +959,9 @@ export class IdBuilder {
 
   /** `SHARE_DECLARE`: a validator's reward-sharing terms, paid from the address `payout`. */
   shareDeclare(shareBasisPoints: number, intervalDays: 1 | 7, payout: string): IdDraft {
-    return this.draft((builder) => builder.shareDeclare(shareBasisPoints, intervalDays, payout));
+    const basisPoints = uint(shareBasisPoints, U16, "the share");
+    const days = uint(intervalDays, U8, "the interval");
+    return this.draft((builder) => builder.shareDeclare(basisPoints, days, payout));
   }
 
   /** `VALIDATOR_REGISTER` with the proved `consensus` and `node` keys; `name` is the name to register with it, or `undefined` for an account that holds one. */
@@ -1147,7 +1171,8 @@ export class IdCall<T = IdAnswer> {
    */
   decode(response: IdResponse): T {
     const body = bodyBytes(response.body);
-    return parse<T>(call(() => this.#handle.decode(response.status, pairsJson(response.headers), body)));
+    const status = uint(response.status, U16, "the status");
+    return parse<T>(call(() => this.#handle.decode(status, pairsJson(response.headers), body)));
   }
 }
 
@@ -1182,7 +1207,8 @@ export class IdSession {
   /** Reads the answer to {@link IdSession.configuration}; a relay of another chain is refused with `WrongChain`. */
   acceptConfiguration(response: IdResponse): IdConfiguration {
     const body = bodyBytes(response.body);
-    return parse<IdConfiguration>(call(() => this.#handle.acceptConfiguration(response.status, pairsJson(response.headers), body)));
+    const status = uint(response.status, U16, "the status");
+    return parse<IdConfiguration>(call(() => this.#handle.acceptConfiguration(status, pairsJson(response.headers), body)));
   }
 
   /** The chain the relay was found to serve, once it is checked. */
@@ -1228,9 +1254,11 @@ export function signingFacts(
   length: number,
   signatures: number,
 ): SigningFacts {
+  const bytes = uint(length, U32, "the length");
+  const count = uint(signatures, U32, "the number of signatures");
   const facts = parse<{ nonce: string; carriesKey: boolean; feeFloor: string }>(
     call((module) =>
-      module.idSigningFacts(object(details, "the details"), typeof pending === "string" ? pending : wire(pending), fees.handle, kind, length, signatures),
+      module.idSigningFacts(object(details, "the details"), typeof pending === "string" ? pending : wire(pending), fees.handle, kind, bytes, count),
     ),
   );
   return { nonce: BigInt(facts.nonce), carriesKey: facts.carriesKey, feeFloor: BigInt(facts.feeFloor) };

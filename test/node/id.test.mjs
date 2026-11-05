@@ -263,6 +263,32 @@ test("a rate limit is waited out once and then returned as the typed value", asy
   const stuck = await id.IdRelay.connect(pinned(), RELAY, { transport: twice.transport });
   await assert.rejects(stuck.request("mempool"), (error) => error.code === "RateLimited");
   assert.equal(twice.sent.filter((request) => request.path === "/mempool").length, 2);
+  // The wait the node names in the body of its answer counts too (a recorded answer with one plain
+  // number edited in memory: it carries no key, signature, proof or hash).
+  const named = (seconds) => {
+    const body = json("rate-limited.answer.json");
+    body.details.retry_after_seconds = seconds;
+    return { status: 429, body: JSON.stringify(body) };
+  };
+  const bodyWait = relayTransport({
+    "/network/list": { file: "network-list.answer.json" },
+    "/network/configuration": { file: "network-configuration.answer.json" },
+    "/mempool": [named(1), { file: "mempool.answer.json" }],
+  });
+  const waiting = await id.IdRelay.connect(pinned(), RELAY, { transport: bodyWait.transport });
+  const waitStart = Date.now();
+  assert.deepEqual(await waiting.request("mempool"), json("mempool.answer.json"));
+  assert.ok(Date.now() - waitStart >= 900, "the wait named in the body was kept");
+  const bodyLong = relayTransport({
+    "/network/list": { file: "network-list.answer.json" },
+    "/network/configuration": { file: "network-configuration.answer.json" },
+    "/mempool": [named(120)],
+  });
+  const tooLong = await id.IdRelay.connect(pinned(), RELAY, { transport: bodyLong.transport });
+  const tooLongStart = Date.now();
+  await assert.rejects(tooLong.request("mempool"), (error) => error.code === "RateLimited" && error.details.retryAfterSeconds === 120);
+  assert.ok(Date.now() - tooLongStart < 1000);
+  assert.equal(bodyLong.sent.filter((request) => request.path === "/mempool").length, 1);
   // A wait over a minute is not waited for at all.
   const long = relayTransport({
     "/network/list": { file: "network-list.answer.json" },

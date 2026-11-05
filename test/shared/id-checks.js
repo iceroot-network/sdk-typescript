@@ -486,6 +486,9 @@
         amounts.parsed += 1;
       } else if (record.op === "amount_text_format") {
         equal("I14 " + record.note, id.Root.checkBaseUnits(input.amount), record.output.text);
+        // The text is the decimal text of the number, and the display form reads back as the amount.
+        equal("I14 " + record.note + " (decimal text)", BigInt(input.amount).toString(), record.output.text);
+        equal("I14 " + record.note + " (display form)", id.Root.parse(id.Root.format(BigInt(input.amount))), BigInt(input.amount));
         amounts.formatted += 1;
       } else if (record.op === "asset_id_parse") {
         var asset = outcome(function () { return id.Root.checkAssetId(input.text); });
@@ -631,7 +634,20 @@
     if (gone !== undefined) {
       equal("signing with a released key (code)", gone.code, "KeyReleased");
     }
-    count("ordinary refusals", 5);
+    // Whole numbers that do not fit the integer an argument is read as are refused, not wrapped.
+    [
+      ["a member past 255", function () { plain.burn(1n).witness(256, sender); }],
+      ["a negative member", function () { plain.burn(1n).witness(-1, sender); }],
+      ["a fractional member", function () { plain.burn(1n).witness(1.5, sender); }],
+      ["a length past 2^32 - 1", function () { id.FeeSchedule.firstMilestone().floor("transfer", 5426 + 4294967296, 1); }],
+      ["a name list version past 2^32 - 1", function () { id.checkName(4294967297, "abc"); }],
+    ].forEach(function (entry) {
+      var error = refusal(entry[0], entry[1]);
+      if (error !== undefined) {
+        equal(entry[0] + " (code)", error.code, "InvalidArgument");
+      }
+    });
+    count("ordinary refusals", 10);
 
     keys.forEach(function (held) {
       held.release();
