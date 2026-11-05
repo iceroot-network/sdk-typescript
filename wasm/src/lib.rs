@@ -8,6 +8,12 @@
 //! write the same JSON; this crate adds the exports, the JavaScript values and the handles that
 //! keep the core's values in WebAssembly memory.
 //!
+//! The package ships two modules built from this crate, by its features: `core` (everything but
+//! the IceRoot chain's own formats) and `id` (those formats: ML-DSA-65 keys, Bech32m addresses, the
+//! builders of the chain's transactions, its node API of version 2 and the version 2 sign-in
+//! message). Each module also has [`ProfileHandle`], [`wipe_stack`] and the relay helpers, because
+//! the two share nothing at run time: a profile crosses between them as JSON.
+//!
 //! Rules for the whole crate:
 //!
 //! - Secret keys stay in WebAssembly memory. JavaScript receives public keys, addresses and
@@ -34,48 +40,77 @@
     )
 )]
 
+#[cfg(feature = "core")]
 mod address;
+#[cfg(feature = "core")]
 mod amount;
+#[cfg(feature = "core")]
 mod api;
+#[cfg(feature = "core")]
 mod chain;
+#[cfg(feature = "core")]
 mod draft;
 mod error;
+#[cfg(feature = "id")]
 mod id;
+#[cfg(feature = "core")]
 mod keys;
+#[cfg(feature = "core")]
 mod keystore;
+#[cfg(feature = "core")]
 mod link;
+#[cfg(feature = "core")]
 mod messages;
+#[cfg(feature = "core")]
 mod ownership;
+#[cfg(feature = "core")]
 mod phrase;
 mod profile;
+mod relay;
+#[cfg(feature = "core")]
 mod signin;
+#[cfg(feature = "core")]
 mod vote;
 
 use wasm_bindgen::prelude::wasm_bindgen;
 use zeroize::Zeroize;
 
+#[cfg(feature = "core")]
 pub use crate::address::{address_from_public_key, parse_address};
+#[cfg(feature = "core")]
 pub use crate::amount::{format_amount, parse_amount};
-pub use crate::api::{ApiCall, RequestBudgetHandle, SubmitPlanHandle, backoff_delay, check_relay};
+#[cfg(feature = "core")]
+pub use crate::api::{ApiCall, SubmitPlanHandle};
+#[cfg(feature = "core")]
 pub use crate::chain::ChainHandle;
+#[cfg(feature = "core")]
 pub use crate::draft::{DraftHandle, SignedHandle, online_facts};
 pub use crate::error::BindingError;
+#[cfg(feature = "id")]
 pub use crate::id::{
     CeremonyHandle, IdAuthorization, IdBuilder, IdCall, IdChain, IdDraft, IdFeeSchedule,
     IdKeyHandle, IdSession, IdSigned, id_address_bytes, id_address_of_public_key, id_address_text,
     id_check_asset_id, id_check_base_units, id_check_name, id_format_root, id_parse_root,
     id_signing_facts,
 };
+#[cfg(feature = "core")]
 pub use crate::keys::KeyHandle;
+#[cfg(feature = "core")]
 pub use crate::keystore::{
     keystore_armor, keystore_change_password, keystore_check_params, keystore_dearmor,
     keystore_decrypt, keystore_encrypt, keystore_inspect, keystore_is_weaker, keystore_reencrypt,
 };
+#[cfg(feature = "core")]
 pub use crate::messages::{sha256, verify_message};
+#[cfg(feature = "core")]
 pub use crate::ownership::{SolarKeyHandle, ownership_call};
+#[cfg(feature = "core")]
 pub use crate::phrase::{check_phrase, generate_phrase};
 pub use crate::profile::ProfileHandle;
+pub use crate::relay::{RequestBudgetHandle, backoff_delay, check_relay};
+#[cfg(feature = "core")]
 pub use crate::signin::{build_sign_in, parse_sign_in};
+#[cfg(feature = "core")]
 pub use crate::vote::{vote_call, vote_rules_at, vote_snapshot_from_validators};
 
 /// The version of these bindings.
@@ -123,10 +158,14 @@ mod tests {
     use super::*;
     use serde_json::{Value, json};
 
+    #[cfg(feature = "core")]
     const CONFIGURATION: &str = include_str!("../examples/devnet-configuration.json");
+    #[cfg(feature = "core")]
     const PROFILE: &str = r#"{"id":"devnet","backend":"solar-compat","api":{"relays":["http://127.0.0.1:4003/api"]},"chain":{"networkByte":90},"keyScheme":"bip32-secp256k1"}"#;
+    #[cfg(feature = "core")]
     const RECIPIENT: &str = "dDSccdbPRhfrcbUeFLMbGC1rtnfCsjJcNF";
 
+    #[cfg(feature = "core")]
     #[test]
     fn a_draft_is_built_signed_and_submitted_through_the_exports() {
         let profile = ProfileHandle::from_json(PROFILE).unwrap();
@@ -159,6 +198,7 @@ mod tests {
         assert_eq!(error.code(), "KeyReleased");
     }
 
+    #[cfg(feature = "core")]
     #[test]
     fn a_draft_s_floor_is_the_floor_only_on_the_reader_s_chain() {
         let profile = ProfileHandle::from_json(PROFILE).unwrap();
@@ -210,6 +250,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "core")]
     #[test]
     fn a_sign_in_message_is_signed_only_once_it_passes_its_checks() {
         let profile = ProfileHandle::from_json(PROFILE).unwrap();
@@ -250,6 +291,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "id")]
     #[test]
     fn an_id_transaction_is_built_signed_and_read_back_through_the_exports() {
         const ID_PROFILE: &str = r#"{"id":"id-devnet","backend":"iceroot","api":{"relays":["http://127.0.0.1:4003/api"]},"chain":{},"keyScheme":"slip10-mldsa65","coinType":1}"#;
@@ -289,6 +331,7 @@ mod tests {
         assert_eq!(refused.details()["reason"], "wrong_network");
     }
 
+    #[cfg(feature = "core")]
     #[test]
     fn errors_keep_their_code_and_details() {
         let profile = ProfileHandle::from_json(PROFILE).unwrap();

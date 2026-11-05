@@ -15,7 +15,15 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [features]
-default = []
+# The package ships two WebAssembly modules, each built from this crate with default features off:
+# the core module (`--no-default-features --features core`: wallets, legacy-format keys and
+# transactions, the node API, the keystore, ownership proofs, the vote library) and the ID module
+# (`--no-default-features --features id`: the IceRoot chain's own formats, ML-DSA-65 keys and the
+# version 2 node API). They share no state at run time. Both are on by default so that the native
+# tests and examples see the whole crate.
+default = ["core", "id"]
+core = []
+id = ["iceroot-sdk-bindings/id"]
 # Test seam: reproducible signatures for the cross-checks against native Rust. Only the test build
 # of the package enables it; the published build never does.
 fixed-aux = ["iceroot-sdk/fixed-aux", "iceroot-sdk-bindings/fixed-aux"]
@@ -32,7 +40,7 @@ iceroot-sdk = { path = "../../sdk-rust/crates/iceroot-sdk", features = ["serde",
 # The boundary the SDK's bindings share: arguments read and answers written in the JSON forms of
 # the TypeScript API, and errors with their stable codes. The native Tauri plugin uses the same
 # crate, so both implementations of the interface read and write the same JSON.
-iceroot-sdk-bindings = { path = "../../sdk-rust/crates/iceroot-sdk-bindings", features = ["wasm-bindgen"] }
+iceroot-sdk-bindings = { path = "../../sdk-rust/crates/iceroot-sdk-bindings", default-features = false, features = ["wasm-bindgen"] }
 js-sys = "0.3"
 serde_json = { version = "1", features = ["preserve_order"] }
 wasm-bindgen = "=0.2.129"
@@ -56,22 +64,24 @@ required-features = ["fixed-aux"]
 # The native side of the differential test (scripts/check-differential.mjs).
 [[example]]
 name = "differential"
-required-features = ["fixed-aux"]
+required-features = ["core", "fixed-aux"]
 
 # Prints the native results of the IceRoot chain's builders that every JavaScript context must
 # reproduce (scripts/check-vectors.mjs).
 [[example]]
 name = "id_vectors"
+required-features = ["id"]
 
 # The native side of the signature check (scripts/check-id-signatures.mjs): Heartwood's verifier
 # applied to the transactions that the module signed.
 [[example]]
 name = "id_verify"
+required-features = ["id"]
 
 # The native side of the vote library's differential test (scripts/check-differential.mjs).
 [[example]]
 name = "vote_differential"
-required-features = ["fixed-aux"]
+required-features = ["core", "fixed-aux"]
 
 [lints.rust]
 missing_docs = "warn"

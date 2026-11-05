@@ -68,6 +68,7 @@ impl ProfileHandle {
     }
 
     /// A handle of `profile`.
+    #[cfg(feature = "core")]
     pub(crate) fn of(profile: Profile) -> ProfileHandle {
         ProfileHandle { profile }
     }
