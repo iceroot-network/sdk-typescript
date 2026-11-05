@@ -15,7 +15,13 @@ import { gzipSync } from "node:zlib";
 
 // Maximum gzip size of each WebAssembly module, measured at compression level 9.
 const CORE_BUDGET_GZIP_BYTES = 450 * 1024;
-const ID_BUDGET_GZIP_BYTES = 450 * 1024;
+// The id module carries the IceRoot chain's own formats: ML-DSA-65 signing, the version 2 node API
+// client and the transaction builders (serde_json, the API client and the builders are most of its
+// code; the signature crates are a small part). Measured need: 446,029 bytes gzipped. The budget is
+// 480 KiB (491,520 bytes), a margin of 45,491 bytes (10 %), because the surface is still growing.
+// A client that does not import the id entry never loads this module. Provisional: the final
+// shrink revisits this budget and the core module's.
+const ID_BUDGET_GZIP_BYTES = 480 * 1024;
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const dist = resolve(root, process.argv[2] ?? "dist");
