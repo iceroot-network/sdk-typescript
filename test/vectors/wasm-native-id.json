@@ -1,0 +1,200 @@
+{
+  "format": "iceroot-sdk-native-id/1",
+  "network": {
+    "name": "iceroot-devnet",
+    "chainId": 27668,
+    "hrp": "tice",
+    "genesisHash": "5c97bf2648551e10290801149f85a3fdd5c874d9dc2b1522e834152fb2e6b0f5",
+    "epoch": "2026-01-01T00:00:00Z",
+    "token": {
+      "symbol": "ROOT",
+      "decimals": 18
+    },
+    "slip44": 1
+  },
+  "accounts": [
+    {
+      "index": 0,
+      "path": "m/44'/1'/0'/0'/0'",
+      "address": "tice1a6tx5cs3yja4fnf2tya27kkkrn65f0yy6a3gjq9rxve2y2uvyzzs4j38de",
+      "addressBytes": "ee966a621124bb54cd2a593aaf5ad61cf544bc84d7628900a33332a22b8c2085",
+      "keyId": "7fda9c98370a1c40b337eba160af804c2597ee9e4b1c6398d00603f9e96bdc17",
+      "nodeId": "cbdea6b33114e364472ba3207791024017788a94c1dea9c241f3299c95205d0e",
+      "publicKeySha256": "01a89e3e49489949ef2105381d8093bc074fe109c7cbe562a31ee7bbb193917e"
+    },
+    {
+      "index": 1,
+      "path": "m/44'/1'/0'/0'/1'",
+      "address": "tice1xrrcjmrhxnpuf7c6sxm3g6p8gj87kfufdz22gu4ln36fefxdrmwq2cpjpk",
+      "addressBytes": "30c7896c7734c3c4fb1a81b7146827448feb27896894a472bf9c749ca4cd1edc",
+      "keyId": "c53bdbcefe06504334cc2f6c09b9f1e5ac809ea1e106ddb7c830457859162c0c",
+      "nodeId": "652b21db617b89e2e21021dceeba8fa7d27f6d4bf5f462daa0637aa49d38edb5",
+      "publicKeySha256": "cc4b2d6413364b133a62f8b8a7b4d1fc60f21788be2a2f3fe088f44ce93172fa"
+    },
+    {
+      "index": 2,
+      "path": "m/44'/1'/0'/0'/2'",
+      "address": "tice1agtt88gymt5gya9zpxkrn2r664mz8psp3eaef7lwfz44u8g8tfnqmmga4p",
+      "addressBytes": "ea16b39d04dae88274a209ac39a87ad5762386018e7b94fbee48ab5e1d075a66",
+      "keyId": "abcebfb5790e22d0f6822e8d74d1cbf30cd22d06890a5f61d267b5367461cef9",
+      "nodeId": "c37df728f322ac23d6deb7b8e6dd56994d00cc7724ee26371540a5ec3f4d1190",
+      "publicKeySha256": "ff41150704c233ee504ff0fadb7621b428043476a606e8258428a16d427ed7b5"
+    }
+  ],
+  "builds": [
+    {
+      "scenario": {
+        "name": "transfer to two recipients",
+        "kind": "transfer",
+        "sender": 1,
+        "nonce": "1",
+        "options": {
+          "memo": "gate"
+        },
+        "outputs": [
+          {
+            "address": "tice1agtt88gymt5gya9zpxkrn2r664mz8psp3eaef7lwfz44u8g8tfnqmmga4p",
+            "amount": "1500000000000000000"
+          },
+          {
+            "address": "tice1a6tx5cs3yja4fnf2tya27kkkrn65f0yy6a3gjq9rxve2y2uvyzzs4j38de",
+            "amount": "1"
+          }
+        ]
+      },
+      "id": "0c043a1bf522763738a65229426077a1850f2d65ccc742d6def33f2ed5092d09",
+      "unsignedHex": "01010000000600010000000000000030c7896c7734c3c4fb1a81b7146827448feb27896894a472bf9c749ca4cd1edc00b8af22d053920000000000000000000467617465000000000000000000000000000000000000000000000000000000000000000002000000167b0d12d1140000000000000000ea16b39d04dae88274a209ac39a87ad5762386018e7b94fbee48ab5e1d075a6601000000000000000000000000000000ee966a621124bb54cd2a593aaf5ad61cf544bc84d7628900a33332a22b8c2085",
+      "signingPayload": "146865617274776f6f642f7369676e2f74782f7631146c0000000000005c97bf2648551e10290801149f85a3fdd5c874d9dc2b1522e834152fb2e6b0f50c043a1bf522763738a65229426077a1850f2d65ccc742d6def33f2ed5092d09",
+      "fee": "41187500000000000",
+      "feeFloor": "41187500000000000",
+      "length": 5466,
+      "signatureCount": 1,
+      "members": [
+        0
+      ]
+    },
+    {
+      "scenario": {
+        "name": "name registration",
+        "kind": "name-register",
+        "sender": 2,
+        "nonce": "1",
+        "options": {
+          "nameListVersion": 1
+        },
+        "nameToRegister": "alice"
+      },
+      "id": "846b8135afa907b66c85039b81fc0b4e536d37d1160d4ce9aebd7579a3957440",
+      "unsignedHex": "010400000000000100000000000000ea16b39d04dae88274a209ac39a87ad5762386018e7b94fbee48ab5e1d075a660074472fb3fe3ac706000000000000000005616c696365",
+      "signingPayload": "146865617274776f6f642f7369676e2f74782f7631146c0000000000005c97bf2648551e10290801149f85a3fdd5c874d9dc2b1522e834152fb2e6b0f5846b8135afa907b66c85039b81fc0b4e536d37d1160d4ce9aebd7579a3957440",
+      "fee": "125036531250000000000",
+      "feeFloor": "125036531250000000000",
+      "length": 5338,
+      "signatureCount": 1,
+      "members": [
+        0
+      ]
+    },
+    {
+      "scenario": {
+        "name": "vote for twenty validators",
+        "kind": "vote",
+        "sender": 0,
+        "nonce": "2",
+        "options": {},
+        "entries": [
+          {
+            "validator": "validatoraa",
+            "basisPoints": 500
+          },
+          {
+            "validator": "validatorab",
+            "basisPoints": 500
+          },
+          {
+            "validator": "validatorac",
+            "basisPoints": 500
+          },
+          {
+            "validator": "validatorad",
+            "basisPoints": 500
+          },
+          {
+            "validator": "validatorae",
+            "basisPoints": 500
+          },
+          {
+            "validator": "validatoraf",
+            "basisPoints": 500
+          },
+          {
+            "validator": "validatorag",
+            "basisPoints": 500
+          },
+          {
+            "validator": "validatorah",
+            "basisPoints": 500
+          },
+          {
+            "validator": "validatorai",
+            "basisPoints": 500
+          },
+          {
+            "validator": "validatoraj",
+            "basisPoints": 500
+          },
+          {
+            "validator": "validatorak",
+            "basisPoints": 500
+          },
+          {
+            "validator": "validatoral",
+            "basisPoints": 500
+          },
+          {
+            "validator": "validatoram",
+            "basisPoints": 500
+          },
+          {
+            "validator": "validatoran",
+            "basisPoints": 500
+          },
+          {
+            "validator": "validatorao",
+            "basisPoints": 500
+          },
+          {
+            "validator": "validatorap",
+            "basisPoints": 500
+          },
+          {
+            "validator": "validatoraq",
+            "basisPoints": 500
+          },
+          {
+            "validator": "validatorar",
+            "basisPoints": 500
+          },
+          {
+            "validator": "validatoras",
+            "basisPoints": 500
+          },
+          {
+            "validator": "validatorat",
+            "basisPoints": 500
+          }
+        ]
+      },
+      "id": "6142c5c466633bb661ccb9c22c450cb215ba30f0641b8977eebd07c002ab588d",
+      "unsignedHex": "010200000002000200000000000000ee966a621124bb54cd2a593aaf5ad61cf544bc84d7628900a33332a22b8c2085002405d1e9a02f00000000000000000000140b76616c696461746f726161f4010b76616c696461746f726162f4010b76616c696461746f726163f4010b76616c696461746f726164f4010b76616c696461746f726165f4010b76616c696461746f726166f4010b76616c696461746f726167f4010b76616c696461746f726168f4010b76616c696461746f726169f4010b76616c696461746f72616af4010b76616c696461746f72616bf4010b76616c696461746f72616cf4010b76616c696461746f72616df4010b76616c696461746f72616ef4010b76616c696461746f72616ff4010b76616c696461746f726170f4010b76616c696461746f726171f4010b76616c696461746f726172f4010b76616c696461746f726173f4010b76616c696461746f726174f401",
+      "signingPayload": "146865617274776f6f642f7369676e2f74782f7631146c0000000000005c97bf2648551e10290801149f85a3fdd5c874d9dc2b1522e834152fb2e6b0f56142c5c466633bb661ccb9c22c450cb215ba30f0641b8977eebd07c002ab588d",
+      "fee": "13406250000000000",
+      "feeFloor": "13406250000000000",
+      "length": 3661,
+      "signatureCount": 1,
+      "members": [
+        0
+      ]
+    }
+  ]
+}

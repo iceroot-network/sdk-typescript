@@ -58,6 +58,11 @@ required-features = ["fixed-aux"]
 name = "differential"
 required-features = ["fixed-aux"]
 
+# Prints the native results of the IceRoot chain's builders that every JavaScript context must
+# reproduce (scripts/check-vectors.mjs).
+[[example]]
+name = "id_vectors"
+
 # The native side of the vote library's differential test (scripts/check-differential.mjs).
 [[example]]
 name = "vote_differential"

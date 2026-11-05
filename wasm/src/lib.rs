@@ -40,6 +40,7 @@ mod api;
 mod chain;
 mod draft;
 mod error;
+mod id;
 mod keys;
 mod keystore;
 mod link;
@@ -59,6 +60,12 @@ pub use crate::api::{ApiCall, RequestBudgetHandle, SubmitPlanHandle, backoff_del
 pub use crate::chain::ChainHandle;
 pub use crate::draft::{DraftHandle, SignedHandle, online_facts};
 pub use crate::error::BindingError;
+pub use crate::id::{
+    CeremonyHandle, IdAuthorization, IdBuilder, IdCall, IdChain, IdDraft, IdFeeSchedule,
+    IdKeyHandle, IdSession, IdSigned, id_address_bytes, id_address_of_public_key, id_address_text,
+    id_check_asset_id, id_check_base_units, id_check_name, id_format_root, id_parse_root,
+    id_signing_facts,
+};
 pub use crate::keys::KeyHandle;
 pub use crate::keystore::{
     keystore_armor, keystore_change_password, keystore_check_params, keystore_dearmor,
@@ -77,9 +84,11 @@ pub fn bindings_version() -> String {
     env!("CARGO_PKG_VERSION").to_owned()
 }
 
-/// How much of the stack [`wipe_stack`] overwrites: several times what any call into the module
-/// uses (the deepest, a keystore's key derivation, about 11 KiB).
-const WIPED_STACK_BYTES: usize = 64 * 1024;
+/// How much of the stack [`wipe_stack`] overwrites: more than any call into the module reaches.
+/// A keystore's key derivation uses about 11 KiB, but ML-DSA-65 key generation and signing work
+/// deeper: with 64 KiB a copy of a key's seed was found left below the wiped region, with 256 KiB
+/// none is.
+const WIPED_STACK_BYTES: usize = 256 * 1024;
 
 /// Overwrites with zeros the stack below the caller's frame.
 ///
@@ -239,6 +248,45 @@ mod tests {
             assert_eq!(refused.code(), "InvalidSignIn");
             assert_eq!(refused.details()["reason"], reason);
         }
+    }
+
+    #[test]
+    fn an_id_transaction_is_built_signed_and_read_back_through_the_exports() {
+        const ID_PROFILE: &str = r#"{"id":"id-devnet","backend":"iceroot","api":{"relays":["http://127.0.0.1:4003/api"]},"chain":{},"keyScheme":"slip10-mldsa65","coinType":1}"#;
+        const NETWORK: &str = r#"{"name":"iceroot-devnet","chainId":27668,"hrp":"tice","genesisHash":"5c97bf2648551e10290801149f85a3fdd5c874d9dc2b1522e834152fb2e6b0f5","epoch":"2026-01-01T00:00:00Z","token":{"symbol":"ROOT","decimals":18},"slip44":1}"#;
+        let profile = ProfileHandle::from_json(ID_PROFILE).unwrap();
+        let chain = IdChain::load(&profile, NETWORK).unwrap();
+        let phrase = "clean nice own erosion game hello beach side marble rescue civil airport song hand embody clay neutral leisure romance improve income genre work crouch";
+        let mut key =
+            IdKeyHandle::from_phrase(&profile, phrase.to_owned(), 0, 1, String::new()).unwrap();
+        let sender = key.address("tice").unwrap();
+        assert!(sender.starts_with("tice1"));
+        let builder = IdBuilder::new(
+            &chain,
+            &IdFeeSchedule::first_milestone(),
+            &sender,
+            "1",
+            r#"{"memo":"export"}"#,
+        )
+        .unwrap();
+        let outputs = json!([{ "address": sender, "amount": id_parse_root("1.5").unwrap() }]);
+        let draft = builder.transfer(&outputs.to_string()).unwrap();
+        let signed = draft
+            .attach(&format!("[{}]", draft.witness(0, &key).unwrap()))
+            .unwrap();
+        assert_eq!(signed.id(), draft.id());
+        let read = IdSigned::decode(&signed.bytes()).unwrap();
+        assert_eq!(read.id(), draft.id());
+        let summary: Value = serde_json::from_str(&read.summary("tice").unwrap()).unwrap();
+        assert_eq!(summary["kind"], "transfer");
+        assert_eq!(summary["memo"], "export");
+        key.release();
+        assert!(key.released());
+        assert_eq!(draft.witness(0, &key).unwrap_err().code(), "KeyReleased");
+        // A valid address of the test network is no address of the main network.
+        let refused = id_address_bytes("ice", &sender).unwrap_err();
+        assert_eq!(refused.code(), "InvalidAddress");
+        assert_eq!(refused.details()["reason"], "wrong_network");
     }
 
     #[test]
