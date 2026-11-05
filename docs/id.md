@@ -71,6 +71,47 @@ key.release();
 
 `FeeSchedule` holds the fee floor's values: from the first milestone, from a `/network/configuration` answer (the tip's), or from a `/network/fees` answer (the next block's, the one that judges the transaction). A fee below the floor is `FeeBelowFloor` with `details.floor` and `details.fee`.
 
+## Messages and sign-in (version 2)
+
+`IdMessages.sign(key, chain, message)` signs text with ML-DSA-65 over the off-chain message tag, the chain id, the genesis hash and the SHA-256 of the text, so a message signature is bound to one chain and can never pass as a transaction's. It is the plain path, and it refuses any text that parses as a sign-in message, of version 1 or version 2, whatever its origin, account, network or time, with `InvalidArgument` (`details.reason` says a sign-in message is signed only for the page that asks for it). A site therefore cannot get a sign-in signed through it.
+
+A sign-in message of version 2 has thirteen lines: the title, `Version: 2`, the origin, `URI` (the origin and `/login`), the chain's network name, `Algorithm: ml-dsa-65`, the public key (3,904 hexadecimal digits), the address (`tice1...` or `ice1...`), a 64-digit nonce, the issue and expiry times, and the two fixed intent lines. The server builds it with `IdSignIn.build`. The wallet checks it with `IdSignIn.parse` before the holder is asked, and signs it with `IdSignIn.sign`, which checks it again where the key signs: the origin of the asking page as the browser reports it, the key's own public key and address, the network and the times. A refusal is `InvalidSignIn` with `details.reason`: `format`, `field`, `origin`, `network`, `identity`, `mismatch` or `expired`. The server checks the message again with `IdSignIn.parse`, compares the nonce with the one it issued, and verifies the signature with the Rust SDK (`iceroot_sdk_id::signin::verify`): this module signs but does not verify ML-DSA-65 signatures, which would add about 600,000 bytes to the WebAssembly module.
+
+<!-- sample: verified 0.1.0 -->
+```ts
+import { profiles } from "@iceroot-network/sdk";
+import { IdChain, IdKey, IdSignIn } from "@iceroot-network/sdk/id";
+
+declare const networkJson: string;                        // the network description of the chain
+const chain = IdChain.load(profiles.idDevnet({ relays: ["http://127.0.0.1:4003/api"] }), networkJson);
+const key = IdKey.fromPhrase(process.env["RECOVERY_PHRASE"] ?? "", chain.profile);
+const origin = "https://validators.example";              // on the server: the site's own origin
+
+// The server builds the challenge for the account that asks.
+const now = new Date();
+const message = IdSignIn.build(chain, {
+  origin,
+  publicKey: key.publicKey,
+  nonce: "00".repeat(32),                                 // 32 random bytes, used once
+  issuedAt: now,
+  expiresAt: new Date(now.getTime() + 300_000),
+});
+
+// The wallet signs it only for the page that asks, as the browser reports its origin.
+const signed = IdSignIn.sign(key, chain, message, { origin, now });
+
+// The server checks the message again and the nonce it issued, then verifies the signature
+// natively (the Rust SDK).
+const fields = IdSignIn.parse(chain, message, {
+  origin,
+  publicKey: key.publicKey,
+  address: key.address(chain.hrp),
+  now,
+});
+console.log(fields.nonce, fields.address, signed.signature.length);
+key.release();
+```
+
 ## The node API (version 2)
 
 The client is sans-IO: `IdSession` prepares each call and decodes each answer, and the host sends the request. An unchecked relay can only be asked for its configuration (`RelayNotChecked` otherwise), and a relay of another chain is refused with `WrongChain` before anything else of it is used. `IdRelay` sends the calls through a transport (`fetch` by default): it keeps to the node's request allowance, follows no redirect, and answers an HTTP 429 once. It waits the node's `Retry-After` (else 2 seconds, never more than a minute) and sends again; a second 429 or a longer wait is the typed `RateLimited` error with `details.retryAfterSeconds`.

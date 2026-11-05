@@ -96,6 +96,31 @@ impl IdKeyHandle {
         self.key.address(hrp(hrp_text)?)
     }
 
+    /// The message signature of `message` (UTF-8 text) on `chain`. JSON: `{ publicKey, signature,
+    /// algorithm, network }`, hexadecimal text. Text that is not UTF-8 and any ownership proof,
+    /// account link or sign-in message of version 1 or 2 are refused with `InvalidArgument`: a
+    /// sign-in message is signed only with [`IdKeyHandle::sign_sign_in`].
+    #[wasm_bindgen(js_name = signMessage)]
+    pub fn sign_message(&self, chain: &IdChain, message: &[u8]) -> Result<String> {
+        self.key.sign_message(&chain.chain, message)
+    }
+
+    /// The signature of the sign-in `message` of version 2, for the website of `origin` (as the
+    /// browser reports it), at `now_ms` (milliseconds since 1970-01-01T00:00:00Z). The message is
+    /// checked first against that origin, this key's public key and address, the network of
+    /// `chain` and the time, and signed only if every check passes. JSON as
+    /// [`IdKeyHandle::sign_message`]; a refusal is `InvalidSignIn` with the reason.
+    #[wasm_bindgen(js_name = signSignIn)]
+    pub fn sign_sign_in(
+        &self,
+        chain: &IdChain,
+        message: &str,
+        origin: &str,
+        now_ms: f64,
+    ) -> Result<String> {
+        self.key.sign_sign_in(&chain.chain, message, origin, now_ms)
+    }
+
     /// The derivation path of a key from a recovery phrase, for example `m/44'/1'/0'/0'/0'`.
     #[wasm_bindgen(getter)]
     pub fn path(&self) -> Option<String> {
@@ -635,6 +660,28 @@ pub fn id_signing_facts(
     signatures: u32,
 ) -> Result<String> {
     shared::api::signing_facts(details, pending, &fees.schedule, kind, length, signatures)
+}
+
+/// The sign-in message of version 2 of `request` on `chain`. `request` is JSON: `{ origin,
+/// publicKey, nonce, issuedAt, expiresAt }`, the key as 3,904 hexadecimal digits and the times in
+/// whole seconds since 1970-01-01T00:00:00Z.
+#[wasm_bindgen(js_name = idBuildSignIn)]
+pub fn id_build_sign_in(chain: &IdChain, request: &str) -> Result<String> {
+    shared::signin::build_sign_in(&chain.chain, request)
+}
+
+/// The fields of the sign-in `message` of version 2 after every check on `chain`, at `now_ms`
+/// (milliseconds since 1970-01-01T00:00:00Z). `expected` is JSON: `{ origin?, publicKey?,
+/// address? }`. Returns JSON: `{ origin, uri, network, publicKey, address, nonce, issuedAtMs,
+/// expiresAtMs }`; a refusal is `InvalidSignIn` with the reason.
+#[wasm_bindgen(js_name = idParseSignIn)]
+pub fn id_parse_sign_in(
+    chain: &IdChain,
+    message: &str,
+    expected: &str,
+    now_ms: f64,
+) -> Result<String> {
+    shared::signin::parse_sign_in(&chain.chain, message, expected, now_ms)
 }
 
 /// The address text for the 32 bytes `address` (hexadecimal text) with the prefix `hrp_text`.

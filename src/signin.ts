@@ -6,7 +6,8 @@
  * signs, and the website's server builds it with `SignIn.build` and checks it again before it
  * verifies the signature. Both sides call the same code in the SDK's Rust core, so they cannot
  * disagree. `Messages.sign` refuses sign-in text with `InvalidArgument`, including a lapsed
- * challenge or another network's: any text the sign-in parser accepts for some network, origin,
+ * challenge or another network's: any text the sign-in parser accepts, of version 1 or version 2
+ * (`IdSignIn` in `@iceroot-network/sdk/id`), for some network, origin,
  * account and time.
  *
  * @module

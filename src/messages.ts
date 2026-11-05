@@ -63,9 +63,9 @@ export const Messages = {
    * message is, and an account from `Keys.fromLegacyPassphrase` of a Solar passphrase has the
    * Solar key. Proofs are made only by `OwnershipProof.sign` and `OwnershipProof.fromSignature`;
    * the signature's `network` label cannot bind one. Sign only messages the holder was shown as
-   * text. This function also refuses any text the sign-in parser accepts for some network,
-   * origin, account and time, including a lapsed challenge or another network's, with
-   * `InvalidArgument`. Its `details.reason` is
+   * text. This function also refuses any text the sign-in parser accepts, of version 1 or
+   * version 2, for some network, origin, account and time, including a lapsed challenge or
+   * another network's, with `InvalidArgument`. Its `details.reason` is
    * "a sign-in message is signed only for the page that asks for it, never as a plain message".
    * A wallet signs a website's challenge with `SignIn.sign`, which checks it against the asking
    * page's origin and the account where the key signs: another origin can relay the challenge.

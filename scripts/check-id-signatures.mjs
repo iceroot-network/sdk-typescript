@@ -12,6 +12,7 @@
 // here although it still decodes. The published build (npm run build) is the one signing.
 
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -51,11 +52,75 @@ if (report.signed.length !== 10) {
   fail(`${report.signed.length} signed transactions were listed, not 10`);
 }
 
+// Sign-in messages of version 2, built and signed in the module: native Rust builds the same
+// message from the same request, checks it and verifies the signature as a server does.
+const signIns = [];
+{
+  const network = {
+    name: "iceroot-devnet",
+    chainId: 27668,
+    hrp: "tice",
+    genesisHash: "5c97bf2648551e10290801149f85a3fdd5c874d9dc2b1522e834152fb2e6b0f5",
+    epoch: "2026-01-01T00:00:00Z",
+    token: { symbol: "ROOT", decimals: 18 },
+    slip44: 1,
+  };
+  const chain = id.IdChain.load(sdk.profiles.idDevnet({ relays: ["http://127.0.0.1:4003/api"] }), network);
+  const origin = "https://validators.example";
+  const issued = 1_790_426_096;
+  for (const label of ["first", "second"]) {
+    const key = id.IdKey.fromSeed(new Uint8Array(createHash("sha256").update(`sign-in check/${label}`).digest()));
+    try {
+      const request = {
+        origin,
+        publicKey: key.publicKey,
+        nonce: createHash("sha256").update(`nonce/${label}`).digest("hex"),
+        issuedAt: issued,
+        expiresAt: issued + 300,
+      };
+      const message = id.IdSignIn.build(chain, {
+        ...request,
+        issuedAt: new Date(issued * 1000),
+        expiresAt: new Date((issued + 300) * 1000),
+      });
+      const now = new Date((issued + 1) * 1000);
+      const signed = id.IdSignIn.sign(key, chain, message, { origin, now });
+      // Valid signatures that must not verify this message: the other key's own, and one made on a
+      // chain of the same name and another genesis hash.
+      const another = id.IdKey.fromSeed(new Uint8Array(createHash("sha256").update("sign-in check/other").digest()));
+      const theirs = id.IdSignIn.sign(
+        another,
+        chain,
+        id.IdSignIn.build(chain, { ...request, publicKey: another.publicKey, issuedAt: new Date(issued * 1000), expiresAt: new Date((issued + 300) * 1000) }),
+        { origin, now },
+      );
+      another.release();
+      const elsewhere = id.IdChain.load(sdk.profiles.idDevnet({ relays: ["http://127.0.0.1:4003/api"] }), { ...network, genesisHash: "745c690eeb2919b8eb82643a220ac49d880e8765d9bc134aa88ca69e0c7d30eb" });
+      const there = id.IdSignIn.sign(key, elsewhere, message, { origin, now });
+      signIns.push({
+        against: [
+          { label: "a valid signature by another key", signature: theirs.signature },
+          { label: "a valid signature made on another chain", signature: there.signature },
+        ],
+        label: `sign-in message of the key ${label}`,
+        request,
+        message,
+        signature: signed.signature,
+        origin,
+        address: key.address("tice"),
+        nowMs: now.getTime(),
+      });
+    } finally {
+      key.release();
+    }
+  }
+}
+
 let output;
 try {
   output = execFileSync("cargo", ["run", "--quiet", "--locked", "--example", "id_verify"], {
     cwd: join(root, "wasm"),
-    input: JSON.stringify({ transactions: report.signed }),
+    input: JSON.stringify({ transactions: report.signed, signIns }),
     encoding: "utf8",
     stdio: ["pipe", "pipe", "inherit"],
   });
@@ -66,4 +131,6 @@ try {
   fail("native Rust did not verify every signature the module made");
 }
 process.stdout.write(output);
-console.log(`check-id-signatures: ${report.signed.length} transactions signed in WebAssembly verify in native Rust`);
+console.log(
+  `check-id-signatures: ${report.signed.length} transactions and ${signIns.length} sign-in messages signed in WebAssembly verify in native Rust`,
+);

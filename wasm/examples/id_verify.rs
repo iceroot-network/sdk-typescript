@@ -12,7 +12,13 @@
 //! carries its own key; `ceremony` is the id of the genesis ceremony the transaction is signed
 //! under, or `null` for the chain. Each transaction is read by Heartwood's decoder and its
 //! signatures and proofs of possession are verified by Heartwood's verifier, as a node would.
-//! The program prints one line per transaction and exits with 1 at the first that does not verify.
+//! The input may also carry `"signIns": [{ "label", "request", "message", "signature", "origin",
+//! "address", "nowMs", "against" }]`, the sign-in messages of version 2 that the module built and signed:
+//! native Rust builds the message of the same `request` and it must equal the module's, then
+//! checks the message and verifies the signature as a website's server does. `against` lists valid
+//! signatures that must not verify the message (another key's, another chain's): each is refused
+//! with `InvalidSignIn` and the reason `identity`.
+//! The program prints one line per entry and exits with 1 if any does not verify.
 
 use std::io::Read;
 
@@ -21,6 +27,7 @@ use iceroot_sdk::profile::IdDevnetOptions;
 use iceroot_sdk_bindings::id::build::Signed;
 use iceroot_sdk_bindings::id::chain::{Ceremony, IdChainHandle};
 use iceroot_sdk_bindings::id::keys::IdKey;
+use iceroot_sdk_bindings::id::signin::{build_sign_in, verify_message, verify_sign_in};
 use serde_json::{Value, json};
 
 const PHRASE: &str = include_str!("../../test/vectors/id/devnet-fixtures/devnet-phrase.txt");
@@ -79,5 +86,46 @@ fn main() {
         transactions.len(),
         transactions.len() - failed
     );
-    std::process::exit(i32::from(failed != 0));
+    let sign_ins = input["signIns"].as_array().map_or(&[][..], Vec::as_slice);
+    let mut sign_in_failed = 0;
+    for entry in sign_ins {
+        let text = |name: &str| entry[name].as_str().expect(name);
+        let (message, signature) = (text("message"), text("signature"));
+        let request = entry["request"].to_string();
+        let expected =
+            json!({ "origin": text("origin"), "publicKey": entry["request"]["publicKey"] });
+        let now = entry["nowMs"].as_f64().expect("nowMs");
+        let built = build_sign_in(&chain, &request).map(|native| native == message);
+        let checked = verify_sign_in(&chain, message, &expected.to_string(), now, signature);
+        let fields: Option<Value> = checked
+            .as_deref()
+            .ok()
+            .and_then(|text| serde_json::from_str(text).ok());
+        let key_hex = entry["request"]["publicKey"].as_str().expect("key");
+        let plain = verify_message(&chain, message.as_bytes(), key_hex, signature);
+        let refused = entry["against"]
+            .as_array()
+            .expect("against")
+            .iter()
+            .all(|other| {
+                let signature = other["signature"].as_str().expect("a signature");
+                let error = verify_sign_in(&chain, message, &expected.to_string(), now, signature)
+                    .expect_err(other["label"].as_str().expect("a label"));
+                error.code() == "InvalidSignIn"
+                    && error.details()["reason"] == "identity"
+                    && !verify_message(&chain, message.as_bytes(), key_hex, signature)
+            });
+        let ok = built == Ok(true)
+            && plain
+            && refused
+            && fields.is_some_and(|fields| fields["address"] == text("address"));
+        println!("{} {}", if ok { "ok  " } else { "FAIL" }, text("label"));
+        sign_in_failed += usize::from(!ok);
+    }
+    println!(
+        "{} sign-in messages, {} verified, {sign_in_failed} failed",
+        sign_ins.len(),
+        sign_ins.len() - sign_in_failed
+    );
+    std::process::exit(i32::from(failed + sign_in_failed != 0));
 }

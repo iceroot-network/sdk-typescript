@@ -34,15 +34,18 @@ import type {
   IdSessionHandle,
   IdSignedHandle,
 } from "./internal/bindings.js";
-import { fromHex, toHex } from "./internal/hex.js";
+import { fromHex, messageBytes, toHex } from "./internal/hex.js";
 import { connectSettings, Relays, type Answer, type RequestJson } from "./internal/http.js";
 import { pathNumber } from "./internal/key-args.js";
+import { expectedWire, fieldsFromWire, requestWire, signingWire } from "./internal/signin-args.js";
 import {
   profileFromHandle,
   profileHandleOf,
   type NetworkProfile,
   type ProfileSource,
 } from "./profiles.js";
+import type { MessageSignature } from "./messages.js";
+import type { SignInExpectations, SignInFields, SignInRequest, SignInSigning } from "./signin.js";
 import type { Hex } from "./types.js";
 
 export * from "./id-errors.js";
@@ -427,6 +430,73 @@ export class IdChain {
     return this.#handle;
   }
 }
+
+// ---- message signatures and sign-in version 2 ------------------------------------------------
+
+/**
+ * Message signatures on the chain's own format: ML-DSA-65 over the off-chain message tag, the
+ * chain id, the genesis hash and the SHA-256 of the text, so a message signature can never pass as
+ * a transaction's, and one made for a chain does not verify on another.
+ */
+export const IdMessages = {
+  /**
+   * Signs `message` (text is signed as its UTF-8 bytes) with `key` on `chain`. A message given as
+   * bytes must be UTF-8 text. The plain path refuses an ownership proof's text, an account link's
+   * and any sign-in message, of version 1 or 2, with `InvalidArgument`, whatever its origin,
+   * account, network or time: a sign-in message is signed only with {@link IdSignIn.sign}, which
+   * checks it against the asking page's origin and the key's own account.
+   */
+  sign(key: IdKey, chain: IdChain, message: string | Uint8Array): MessageSignature {
+    const handle = keyOf(key);
+    const bytes = messageBytes(message);
+    return Object.freeze(parse<MessageSignature>(call(() => handle.signMessage(chain.handle, bytes))));
+  },
+} as const;
+
+/**
+ * Sign-in challenges, version 2: the chain's own network name, an ML-DSA-65 public key and an
+ * address of the chain's prefix. The wallet checks the message with {@link IdSignIn.parse} before
+ * it asks the holder and signs it with {@link IdSignIn.sign}, which checks it again where the key
+ * signs; the website's server builds it with {@link IdSignIn.build} and checks it again with
+ * {@link IdSignIn.parse} before it verifies the signature. This module does not verify an ML-DSA-65
+ * signature (the verifier would add about 600,000 bytes to the WebAssembly module): a server
+ * verifies it with the Rust SDK's `iceroot_sdk_id::signin::verify`. {@link IdMessages.sign} refuses
+ * sign-in text of both versions.
+ */
+export const IdSignIn = {
+  /** The thirteen-line sign-in message of `request` on `chain`, for a server. */
+  build(chain: IdChain, request: SignInRequest): string {
+    const json = requestWire(request);
+    return call((module) => module.idBuildSignIn(chain.handle, json));
+  },
+
+  /**
+   * The fields of the sign-in `message` after every check: the fixed lines, a secure origin with
+   * `URI` its `/login`, the chain's network name, the forms of the key, address and nonce, that the
+   * address is the key's on this chain, the expected origin, public key and address, and the
+   * times. A refusal is `InvalidSignIn` with the reason in `details.reason`.
+   */
+  parse(chain: IdChain, message: string, expected: SignInExpectations): SignInFields {
+    const { json, now } = expectedWire(expected);
+    return fieldsFromWire(call((module) => module.idParseSignIn(chain.handle, message, json, now)));
+  },
+
+  /**
+   * Signs the sign-in `message` with `key`, for the page of `signing.origin`, at `signing.now`,
+   * only after the checks of {@link IdSignIn.parse} against that origin and the key's own public
+   * key and address: a challenge relayed by a page of another origin, one made for another
+   * account or network and a lapsed one are refused with `InvalidSignIn`.
+   */
+  sign(key: IdKey, chain: IdChain, message: string, signing: SignInSigning): MessageSignature {
+    const handle = keyOf(key);
+    const args = signingWire(message, signing);
+    return Object.freeze(
+      parse<MessageSignature>(
+        call(() => handle.signSignIn(chain.handle, args.message, args.origin, args.now)),
+      ),
+    );
+  },
+} as const;
 
 /** The ceremony of a genesis block: the context the signatures of its transactions are bound to. */
 export class IdCeremony {
