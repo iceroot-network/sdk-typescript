@@ -152,6 +152,44 @@ test("a page that imports only the id entry loads the ID module and not the core
   expect(result["wasm"]).toEqual([ID_MODULE]);
 });
 
+test("the indexer client runs in the browser from the ID entry alone, and reads the event stream as a web stream", async ({ page }) => {
+  const requests = newRequests();
+  const result = await report(page, "/test/contexts/chromium/indexer.html", requests);
+  expect(result["failures"]).toEqual([]);
+  expect(result["ok"]).toBe(true);
+  // Only the ID module is fetched: the page never imports the root entry.
+  expect(requests.wasm).toEqual([ID_PATH]);
+  expect(result["wasm"]).toEqual([ID_MODULE]);
+  expect(requests.all.filter((path) => path.endsWith("/iceroot_sdk.js") || path.endsWith("/iceroot_sdk_bg.wasm"))).toEqual([]);
+  expect(result["tally"]).toMatchObject({
+    routes: 14,
+    "corrected examples": 2,
+    "stream events": 11,
+    cuttings: 7,
+    resumptions: 4,
+    "stream errors as values": 4,
+    "declaration round trips": 5,
+    "vote snapshot": 12,
+    "error classes": 7,
+  });
+  // The transport: the stream was read one byte at a time from a web stream, dropped in the middle
+  // of the frame of event 6 and resumed with Last-Event-ID 5; every event arrived once.
+  const transport = result["transport"] as Record<string, unknown>;
+  expect(transport["configuredNetwork"]).toBe("iceroot-devnet");
+  expect(transport["declarationsTotal"]).toBe(1);
+  expect(transport["ids"]).toEqual(["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]);
+  expect(transport["partialDropped"]).toBe(true);
+  expect(transport["delayMs"]).toBe(3000);
+  expect(transport["resumedCursor"]).toEqual({ lastId: "5", epoch: "0123456789abcdef" });
+  const seen = transport["requests"] as { path: string; search: string; method: string; lastEventId?: string; accept?: string }[];
+  const streams = seen.filter((request) => request.path === "/events");
+  expect(streams.map((request) => [request.method, request.search, request.lastEventId, request.accept])).toEqual([
+    ["GET", "?epoch=", undefined, "text/event-stream"],
+    ["GET", "?after=5&epoch=0123456789abcdef", "5", "text/event-stream"],
+  ]);
+  expect(seen.filter((request) => request.path !== "/events").every((request) => request.method === "POST")).toBe(true);
+});
+
 test("without 'wasm-unsafe-eval' init() fails with WasmLoadFailed", async ({ page }) => {
   const result = await report(page, "/no-wasm-eval/test/contexts/chromium/index.html");
   expect(result["ok"]).toBe(false);

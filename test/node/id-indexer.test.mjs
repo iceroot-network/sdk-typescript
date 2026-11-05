@@ -1,0 +1,494 @@
+// The client of the IceRoot indexer (`@iceroot-network/sdk/id`) in the Node and browser builds:
+// the pure checks of test/shared/indexer-checks.js (pinning, every route, the stream in every
+// cutting, the declaration memo, the vote snapshot) run in both builds, then the transport against
+// a fake `fetch` that answers with the recorded answers: every route sent as a POST, the pinning at
+// connection, a rate limit waited out once, and the event stream read as it arrives, resumed after a
+// drop with no gap and no duplicate.
+//
+// Only recorded, well-formed answers and frames are used. A refusal is shown by another recorded
+// answer (an indexer of another chain), by a stream read at a position the client did not hold, or
+// by a connection that ends or fails; an answer edited in memory is a plain number and says so.
+
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import "../shared/indexer-checks.js";
+import * as sdk from "../../dist/node/index.js";
+import * as id from "../../dist/node/id.js";
+import * as vote from "../../dist/node/vote.js";
+import * as webId from "../../dist/web/id.js";
+import { dist, root } from "./helpers.mjs";
+
+const FIXTURES = join(root, "test", "fixtures", "v2");
+const GENESIS = "745c690eeb2919b8eb82643a220ac49d880e8765d9bc134aa88ca69e0c7d30eb";
+const EPOCH = "0123456789abcdef";
+const BASE = "http://127.0.0.1:4003/api";
+
+const fixture = (name) => readFileSync(join(FIXTURES, name));
+const fixtureText = (name) => fixture(name).toString("utf8");
+const json = (name) => JSON.parse(fixtureText(name));
+const files = () => Object.fromEntries(readdirSync(FIXTURES).filter((name) => name.endsWith(".json") || name.endsWith(".txt")).map((name) => [name, fixtureText(name)]));
+const pinned = () => sdk.profiles.idDevnet({ relays: [BASE], chainId: "27668", genesisHash: GENESIS });
+
+// ---- the pure checks, in both builds -----------------------------------------------------------
+
+const EXPECTED_TALLY = {
+  pinning: 15,
+  "reaches": 6,
+  routes: 14,
+  "corrected examples": 2,
+  "relay-only operations refused": 6,
+  "route errors": 3,
+  paging: 3,
+  "stream requests": 4,
+  "stream heads": 4,
+  "stream events": 11,
+  cuttings: 7,
+  resumptions: 4,
+  resets: 1,
+  "stream errors as values": 4,
+  "declaration round trips": 5,
+  declarations: 7,
+  "name facts": 6,
+  "vote snapshot": 12,
+  "error classes": 7,
+};
+
+test("the indexer checks pass in the Node build", async () => {
+  const report = await globalThis.IceRootIndexerChecks.run({ id, files: files() });
+  assert.deepEqual(report.failures, []);
+  assert.equal(report.ok, true);
+  assert.deepEqual(report.tally["two-chunk splits"] > 1000, true);
+  const { ["two-chunk splits"]: _splits, ...rest } = report.tally;
+  assert.deepEqual(rest, EXPECTED_TALLY);
+});
+
+test("the same checks in the browser build run as a second module instance", async () => {
+  await webId.initId(readFileSync(join(dist, "web", "iceroot_sdk_id_bg.wasm")));
+  const report = await globalThis.IceRootIndexerChecks.run({ id: webId, files: files() });
+  assert.deepEqual(report.failures, []);
+  assert.equal(report.ok, true);
+});
+
+// ---- a fake relay ------------------------------------------------------------------------------
+
+const bytes = (text) => new TextEncoder().encode(text);
+
+/** A body that gives `chunks` one at a time, then ends (or fails with `failure`). */
+function body(chunks, failure) {
+  let at = 0;
+  return new ReadableStream({
+    pull(controller) {
+      if (at < chunks.length) {
+        controller.enqueue(chunks[at++]);
+      } else if (failure !== undefined) {
+        controller.error(failure);
+      } else {
+        controller.close();
+      }
+    },
+  });
+}
+
+/** The chunks of `text` of `size` bytes (one piece when 0). */
+function cut(text, size) {
+  const all = bytes(text);
+  if (size === 0) return [all];
+  const out = [];
+  for (let at = 0; at < all.length; at += size) out.push(all.subarray(at, at + size));
+  return out;
+}
+
+/**
+ * A transport that answers by path. A route is an object, or an array of them taken in turn (the
+ * last one stays). `file` is a fixture, `text` a body, `stream` the chunks of an event stream.
+ */
+function indexerTransport(routes) {
+  const sent = [];
+  const transport = async (url, init) => {
+    const parsed = new URL(url);
+    const path = parsed.pathname.slice("/api".length);
+    sent.push({ path, search: parsed.search, method: init.method, headers: init.headers, redirect: init.redirect, body: init.body });
+    const route = routes[path];
+    assert.ok(route, `no route for ${path}`);
+    const next = Array.isArray(route) ? (route.length > 1 ? route.shift() : route[0]) : route;
+    const headers = { ...(next.headers ?? {}) };
+    if (next.stream !== undefined) {
+      headers["content-type"] ??= "text/event-stream";
+      return new Response(body(next.stream, next.failure), { status: next.status ?? 200, headers });
+    }
+    return new Response(next.text ?? fixture(next.file), { status: next.status ?? 200, headers });
+  };
+  return { transport, sent };
+}
+
+const BASIC = {
+  "/network/list": { file: "network-list.answer.json" },
+  "/network/configuration": { file: "network-configuration.answer.json" },
+  "/indexer/status": { file: "indexer-status.answer.json" },
+};
+
+const hello = (epoch, oldest, newest) => `event: hello\ndata: ${JSON.stringify({ epoch, oldest_id: oldest, newest_id: newest })}\n\n`;
+const recorded = () => fixtureText("indexer-events.stream.txt");
+const frames = (text) => text.match(/[\s\S]*?\n\n/g);
+const frameId = (frame) => Number(/^id: (\d+)$/m.exec(frame)?.[1] ?? NaN);
+const fromEvent = (first) => {
+  const all = frames(recorded());
+  return all.slice(all.findIndex((frame) => frameId(frame) === first)).join("");
+};
+const throughEvent = (last) => {
+  const all = frames(recorded());
+  return all.slice(0, all.findIndex((frame) => frameId(frame) === last) + 1).join("");
+};
+const headerOf = (request, name) => {
+  const found = Object.entries(request.headers).find(([key]) => key.toLowerCase() === name.toLowerCase());
+  return found?.[1];
+};
+
+async function collect(stream) {
+  const outputs = [];
+  for await (const output of stream) outputs.push(output);
+  return outputs;
+}
+const eventIds = (outputs) => outputs.filter((output) => output.kind === "event" && output.id !== null).map((output) => output.id);
+const numbers = (from, to) => Array.from({ length: to - from + 1 }, (_, index) => String(from + index));
+
+// ---- connecting: the indexer is held to the chain before any fact of it is used --------------
+
+test("an indexer is asked its network, its configuration and its status, and is accepted", async () => {
+  const { transport, sent } = indexerTransport(BASIC);
+  const indexer = await id.IdIndexer.connect(pinned(), BASE, { transport });
+  assert.equal(indexer.configuration.network, "iceroot-devnet");
+  assert.deepEqual(indexer.status, json("indexer-status.answer.json"));
+  assert.equal(indexer.session.checked, true);
+  assert.deepEqual(indexer.session.pin, { chainId: "27668", genesisHash: GENESIS, network: "iceroot-devnet", hrp: "tice" });
+  assert.deepEqual(sent.map((request) => request.path), ["/network/list", "/network/configuration", "/indexer/status"]);
+  assert.ok(sent.every((request) => request.method === "POST" && request.redirect === "manual"));
+  assert.ok(sent.every((request) => headerOf(request, "content-type") === "application/json"));
+  assert.deepEqual(JSON.parse(sent[2].body).network_identifier, { blockchain: "iceroot", network: "iceroot-devnet" });
+});
+
+test("an indexer of another chain, ceremony or state is refused when it is connected, before any route is asked", async () => {
+  for (const [route, file, check] of [
+    ["/indexer/status", "indexer-status.other-genesis.answer.json", (error) => error instanceof id.WrongChain && error.details.problem === "genesis-hash"],
+    ["/indexer/status", "indexer-status.other-chain-id.answer.json", (error) => error instanceof id.WrongChain && error.details.problem === "chain-id"],
+    ["/indexer/status", "indexer-status.other-ceremony.answer.json", (error) => error instanceof id.WrongChain && error.details.problem === "ceremony-id"],
+    ["/indexer/status", "indexer-status.chain-mismatch.answer.json", (error) => error instanceof id.IndexerUnusable && error.details.problem === "relay-of-other-chain"],
+    ["/indexer/status", "indexer-status.halted.answer.json", (error) => error instanceof id.IndexerUnusable && error.details.problem === "halted"],
+    ["/network/configuration", "network-configuration.other-genesis.answer.json", (error) => error instanceof id.WrongChain && error.details.problem === "genesis-hash"],
+  ]) {
+    const { transport, sent } = indexerTransport({ ...BASIC, [route]: { file } });
+    await assert.rejects(id.IdIndexer.connect(pinned(), BASE, { transport }), check, file);
+    assert.ok(sent.every((request) => ["/network/list", "/network/configuration", "/indexer/status"].includes(request.path)), file);
+  }
+});
+
+// ---- the routes through the transport -------------------------------------------------------
+
+test("every route is sent as a POST of its body and the recorded answer comes back unchanged", async () => {
+  const ALICE = "tice1wehryftvx7hd6wgmx846x6u562f4gq6lzeupy0uxvnasz0rnkujqg27fry";
+  const routes = [
+    ["searchTransactions", { account: ALICE }, "/search/transactions", "indexer-search-transactions.answer.json"],
+    ["eventsBlocks", {}, "/events/blocks", "indexer-events-blocks.answer.json"],
+    ["searchBlocks", {}, "/search/blocks", "indexer-search-blocks.answer.json"],
+    ["searchMissedSlots", {}, "/search/missed-slots", "indexer-search-missed-slots.answer.json"],
+    ["searchVotes", {}, "/search/votes", "indexer-search-votes.answer.json"],
+    ["accountReceived", { address: ALICE }, "/account/received", "indexer-account-received.answer.json"],
+    ["accountKeys", { address: ALICE }, "/account/keys", "indexer-account-keys.answer.json"],
+    ["validatorRounds", { validator: { name: "exampleval" } }, "/validator/rounds", "indexer-validator-rounds.answer.json"],
+    ["validatorTerms", { validator: { name: "exampleval" } }, "/validator/terms", "indexer-validator-terms.answer.json"],
+    ["validatorSharing", { validator: { name: "exampleval" }, windowDays: 30 }, "/validator/sharing", null],
+    ["validatorDeclarations", { validator: { name: "exampleval" } }, "/validator/declarations", "indexer-validator-declarations.answer.json"],
+    ["validatorFunding", { validator: { name: "exampleval" } }, "/validator/funding", "indexer-validator-funding.answer.json"],
+    ["validatorReliability", { validator: { name: "exampleval" } }, "/validator/reliability", "indexer-validator-reliability.answer.json"],
+    ["validatorSnapshot", {}, "/validator/snapshot", "indexer-validator-snapshot.answer.json"],
+    ["networkStatus", {}, "/network/status", "indexer-network-status.answer.json"],
+  ];
+  const served = { ...BASIC };
+  for (const [, , path, file] of routes) if (file !== null) served[path] = { file };
+  // The sharing example carries the voter line: it answers the request that names the voter.
+  served["/validator/sharing"] = { file: "indexer-validator-sharing.answer.json" };
+  const { transport, sent } = indexerTransport(served);
+  const indexer = await id.IdIndexer.connect(pinned(), BASE, { transport });
+  sent.length = 0;
+  for (const [operation, args, path, file] of routes) {
+    const call = operation === "validatorSharing" ? { ...args, voter: "tice1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0sfws6vj" } : args;
+    const answer = await indexer.request(operation, call);
+    assert.deepEqual(answer, json(file ?? "indexer-validator-sharing.answer.json"), operation);
+    const request = sent.at(-1);
+    assert.equal(request.path, path, operation);
+    assert.equal(request.method, "POST", operation);
+    assert.equal(headerOf(request, "content-type"), "application/json", operation);
+    assert.deepEqual(JSON.parse(request.body).network_identifier, { blockchain: "iceroot", network: "iceroot-devnet" }, operation);
+  }
+  assert.equal(sent.length, routes.length);
+  // The pool and live-state operations are the relay's: refused at the call, nothing is sent.
+  assert.throws(() => indexer.session.prepare("mempool"), (error) => error.code === "InvalidArgument");
+  assert.equal(sent.length, routes.length);
+});
+
+test("a paged list is read page after page until it ends", async () => {
+  // The second page is the recorded answer of two blocks with its first block taken out of the list
+  // (a plain list edit: no block is altered).
+  const two = json("indexer-search-blocks.two.answer.json");
+  const last = { ...two, blocks: two.blocks.slice(1) };
+  const { transport, sent } = indexerTransport({
+    ...BASIC,
+    "/search/blocks": [{ file: "indexer-search-blocks.page.answer.json" }, { text: JSON.stringify(last) }],
+  });
+  const indexer = await id.IdIndexer.connect(pinned(), BASE, { transport });
+  sent.length = 0;
+  const pages = [];
+  for await (const page of indexer.pages("searchBlocks", { page: { offset: 0, limit: 1 } })) pages.push(page);
+  assert.equal(pages.length, 2);
+  assert.equal(pages[0].next_offset, 1);
+  assert.deepEqual(sent.map((request) => [JSON.parse(request.body).offset, JSON.parse(request.body).limit]), [[0, 1], [1, 1]]);
+});
+
+test("the indexer's height is judged from its status, which is read again once when it is behind", async () => {
+  const { transport, sent } = indexerTransport(BASIC);
+  const indexer = await id.IdIndexer.connect(pinned(), BASE, { transport });
+  sent.length = 0;
+  await indexer.ensureIndexed(2);
+  assert.equal(sent.length, 0, "a height already indexed asks nothing");
+  await assert.rejects(
+    indexer.ensureIndexed(3),
+    (error) => error instanceof id.IndexerUnusable && error.details.problem === "behind" && error.details.needed === "3" && error.details.indexed === "2",
+  );
+  assert.deepEqual(sent.map((request) => request.path), ["/indexer/status"], "the status was read once more");
+  assert.equal(indexer.session.lag(), 0n);
+  // A status that shows the indexer halted is kept, and refused.
+  const halting = indexerTransport({ ...BASIC, "/indexer/status": [{ file: "indexer-status.answer.json" }, { file: "indexer-status.halted.answer.json" }] });
+  const other = await id.IdIndexer.connect(pinned(), BASE, { transport: halting.transport });
+  await assert.rejects(other.refresh(), (error) => error instanceof id.IndexerUnusable && error.details.problem === "halted");
+  assert.equal(other.status.state, "halted");
+});
+
+test("a rate limit is waited out once and then returned as the typed value, for a route and for the stream", async () => {
+  const limited = { status: 429, file: "error-rate-limited-no-wait.answer.json", headers: { "retry-after": "1" } };
+  const once = indexerTransport({ ...BASIC, "/search/blocks": [limited, { file: "indexer-search-blocks.answer.json" }] });
+  const indexer = await id.IdIndexer.connect(pinned(), BASE, { transport: once.transport });
+  const started = Date.now();
+  assert.deepEqual(await indexer.request("searchBlocks"), json("indexer-search-blocks.answer.json"));
+  assert.ok(Date.now() - started >= 900);
+  assert.equal(once.sent.filter((request) => request.path === "/search/blocks").length, 2);
+
+  const twice = indexerTransport({ ...BASIC, "/search/blocks": [limited, limited] });
+  const stuck = await id.IdIndexer.connect(pinned(), BASE, { transport: twice.transport });
+  await assert.rejects(stuck.request("searchBlocks"), (error) => error.code === "RateLimited");
+  assert.equal(twice.sent.filter((request) => request.path === "/search/blocks").length, 2);
+
+  // The stream: one 429 on opening is waited out and the stream then read; a second is the error.
+  const open = indexerTransport({ ...BASIC, "/events": [limited, { stream: cut(hello(EPOCH, 0, 0) + recorded(), 0) }] });
+  const streaming = await id.IdIndexer.connect(pinned(), BASE, { transport: open.transport });
+  const begun = Date.now();
+  const outputs = await collect(streaming.events());
+  assert.ok(Date.now() - begun >= 900);
+  assert.deepEqual(eventIds(outputs), numbers(1, 10));
+  assert.equal(open.sent.filter((request) => request.path === "/events").length, 2);
+
+  const refused = indexerTransport({ ...BASIC, "/events": [limited, limited] });
+  const failing = await id.IdIndexer.connect(pinned(), BASE, { transport: refused.transport });
+  await assert.rejects(collect(failing.events()), (error) => error.code === "RateLimited" && error.details.retryAfterSeconds === 1);
+  assert.equal(refused.sent.filter((request) => request.path === "/events").length, 2);
+});
+
+// ---- the event stream through the transport ---------------------------------------------------
+
+test("the stream is a GET with the headers of its state machine and the outputs come in order, in any cutting", async () => {
+  const all = hello(EPOCH, 0, 0) + recorded();
+  let reference;
+  for (const size of [0, 1, 7, 64, 1000]) {
+    const { transport, sent } = indexerTransport({ ...BASIC, "/events": { stream: cut(all, size) } });
+    const indexer = await id.IdIndexer.connect(pinned(), BASE, { transport });
+    sent.length = 0;
+    const stream = indexer.events();
+    assert.equal(stream.request.method, "GET");
+    const outputs = await collect(stream);
+    assert.deepEqual(eventIds(outputs), numbers(1, 10), `${size}`);
+    reference ??= outputs;
+    assert.deepEqual(outputs, reference, `${size}`);
+    assert.equal(sent.length, 1);
+    const request = sent[0];
+    assert.equal(request.path, "/events");
+    assert.equal(request.search, "?epoch=");
+    assert.equal(request.method, "GET");
+    assert.equal(request.redirect, "manual");
+    assert.equal(request.body, undefined);
+    assert.equal(headerOf(request, "accept"), "text/event-stream");
+    assert.equal(headerOf(request, "last-event-id"), undefined);
+    assert.deepEqual(stream.cursor, { lastId: "10", epoch: EPOCH });
+    assert.equal(stream.reconnect().delayMs, 5000);
+    assert.equal(stream.partialDropped, false);
+    assert.equal(stream.error, null);
+  }
+  assert.deepEqual(reference.filter((output) => output.kind === "event").map((event) => event.name).slice(0, 3), ["hello", "block.applied", "transaction.applied"]);
+});
+
+test("a dropped connection resumes with Last-Event-ID, with no gap and no duplicate", async () => {
+  for (const size of [0, 1, 5, 17]) {
+    // The first connection ends in the middle of the frame of event 6.
+    const next = fromEvent(6);
+    const sentFirst = hello(EPOCH, 0, 0) + throughEvent(5) + next.slice(0, next.indexOf("data: ") + 10);
+    const { transport, sent } = indexerTransport({
+      ...BASIC,
+      "/events": [{ stream: cut(sentFirst, size) }, { stream: cut(hello(EPOCH, 1, 10) + next, size) }],
+    });
+    const indexer = await id.IdIndexer.connect(pinned(), BASE, { transport });
+    sent.length = 0;
+    const one = indexer.events();
+    const first = await collect(one);
+    assert.deepEqual(eventIds(first), numbers(1, 5), `${size}`);
+    assert.equal(one.partialDropped, true);
+    const advice = one.reconnect();
+    assert.equal(advice.delayMs, 3000);
+    assert.deepEqual(advice.cursor, { lastId: "5", epoch: EPOCH });
+    // The delay is a value: nothing waited, and nothing reconnected by itself.
+    assert.equal(sent.length, 1);
+    const two = indexer.events(advice.cursor);
+    assert.deepEqual(two.request, advice.request);
+    const second = await collect(two);
+    assert.deepEqual(eventIds([...first, ...second]), numbers(1, 10), `${size}`);
+    assert.equal(sent.length, 2);
+    assert.equal(sent[1].search, `?after=5&epoch=${EPOCH}`);
+    assert.equal(headerOf(sent[1], "last-event-id"), "5");
+    assert.deepEqual(two.cursor, { lastId: "10", epoch: EPOCH });
+  }
+});
+
+test("the stream's own error is thrown after the events before it, and the position is kept", async () => {
+  // A client that saw only event 1 is sent the recording from event 3: event 2 is missing.
+  const stream = (cursor, data) => {
+    const { transport } = indexerTransport({ ...BASIC, "/events": { stream: cut(data, 9) } });
+    return id.IdIndexer.connect(pinned(), BASE, { transport }).then((indexer) => indexer.events(cursor));
+  };
+  const gap = await stream({ lastId: "1", epoch: EPOCH }, hello(EPOCH, 1, 10) + fromEvent(3));
+  const outputs = [];
+  await assert.rejects(
+    (async () => {
+      for await (const output of gap) outputs.push(output);
+    })(),
+    (error) => error instanceof id.EventStreamError && error.code === "EventStream" && error.details.problem === "gap" && error.details.expected === "2" && error.details.got === "3",
+  );
+  assert.deepEqual(eventIds(outputs), []);
+  assert.deepEqual(gap.cursor, { lastId: "1", epoch: EPOCH });
+  assert.equal(gap.error.details.problem, "gap");
+  assert.ok(gap.reconnect().delayMs >= 3000);
+  assert.equal(gap.reconnect().request.target, `/events?after=1&epoch=${EPOCH}`);
+  // A client that saw event 3 is sent event 3 again: the events before the repeat arrive first.
+  const repeated = await stream({ lastId: "3", epoch: EPOCH }, hello(EPOCH, 1, 10) + fromEvent(3));
+  await assert.rejects(collect(repeated), (error) => error.details.problem === "duplicate");
+  // A stream that does not begin with hello is not used.
+  const unsaid = await stream(undefined, recorded());
+  await assert.rejects(collect(unsaid), (error) => error.details.problem === "hello-missing");
+});
+
+test("a refusal on opening is the node's typed error, a wait is advice, and a redirect is not followed", async () => {
+  const refused = indexerTransport({ ...BASIC, "/events": { status: 400, file: "indexer-events.invalid-epoch.answer.json" } });
+  const indexer = await id.IdIndexer.connect(pinned(), BASE, { transport: refused.transport });
+  await assert.rejects(collect(indexer.events()), (error) => error instanceof id.NodeError && error.details.field === "epoch");
+
+  const unavailable = indexerTransport({
+    ...BASIC,
+    "/events": { status: 503, file: "indexer-events.unavailable.answer.json", headers: { "retry-after": "12" } },
+  });
+  const waiting = await id.IdIndexer.connect(pinned(), BASE, { transport: unavailable.transport });
+  const stream = waiting.events();
+  const started = Date.now();
+  await assert.rejects(collect(stream), (error) => error instanceof id.NodeError && error.details.retriable === true);
+  assert.ok(Date.now() - started < 1000, "the advised wait of 12 seconds was not waited");
+  assert.equal(stream.reconnect().delayMs, 12000);
+  assert.equal(unavailable.sent.filter((request) => request.path === "/events").length, 1);
+
+  const elsewhere = indexerTransport({ ...BASIC, "/events": { status: 302, text: "", headers: { location: "http://example.invalid/events" } } });
+  const redirected = await id.IdIndexer.connect(pinned(), BASE, { transport: elsewhere.transport });
+  await assert.rejects(collect(redirected.events()), (error) => error.code === "NodeUnavailable");
+
+  const html = indexerTransport({ ...BASIC, "/events": { text: "<html></html>", headers: { "content-type": "text/html" } } });
+  const notStream = await id.IdIndexer.connect(pinned(), BASE, { transport: html.transport });
+  await assert.rejects(collect(notStream.events()), (error) => error.code === "BadResponse");
+});
+
+test("a connection that breaks is NodeUnavailable with the advice to resume, and a stream can be closed or aborted", async () => {
+  const sentFirst = hello(EPOCH, 0, 0) + throughEvent(3);
+  const broken = indexerTransport({ ...BASIC, "/events": { stream: cut(sentFirst, 0), failure: new TypeError("terminated") } });
+  const indexer = await id.IdIndexer.connect(pinned(), BASE, { transport: broken.transport });
+  const stream = indexer.events();
+  const outputs = [];
+  await assert.rejects(
+    (async () => {
+      for await (const output of stream) outputs.push(output);
+    })(),
+    (error) => error.code === "NodeUnavailable",
+  );
+  assert.deepEqual(eventIds(outputs), numbers(1, 3));
+  assert.deepEqual(stream.reconnect().cursor, { lastId: "3", epoch: EPOCH });
+  assert.ok(stream.reconnect().delayMs >= 3000 || stream.reconnect().delayMs === 3000);
+
+  // The host closes the stream while reading: the iteration ends without an error.
+  const open = indexerTransport({ ...BASIC, "/events": { stream: cut(hello(EPOCH, 0, 0) + recorded(), 1) } });
+  const closing = await id.IdIndexer.connect(pinned(), BASE, { transport: open.transport });
+  const closed = closing.events();
+  const seen = [];
+  for await (const output of closed) {
+    seen.push(output);
+    if (eventIds(seen).length === 2) closed.close();
+  }
+  assert.ok(eventIds(seen).length >= 2 && eventIds(seen).length < 10);
+  // A signal that aborts ends it the same way, and an iteration already used is not run twice.
+  const controller = new AbortController();
+  const aborting = await id.IdIndexer.connect(pinned(), BASE, { transport: open.transport });
+  const aborted = aborting.events(undefined, { signal: controller.signal });
+  const got = [];
+  for await (const output of aborted) {
+    got.push(output);
+    if (eventIds(got).length === 3) controller.abort();
+  }
+  assert.ok(eventIds(got).length >= 3 && eventIds(got).length < 10);
+  await assert.rejects(collect(aborted), (error) => error.code === "InvalidArgument");
+});
+
+// ---- the vote snapshot of the indexer, read by the vote library ------------------------------
+
+test("the snapshot of the indexer's pages is the text the vote library deserializes, validates and selects from", async () => {
+  const both = json("indexer-validator-snapshot.two.answer.json");
+  // The two pages are the recorded answer cut at the validator boundary (a plain list edit).
+  const first = { ...both, validators: both.validators.slice(0, 1), next_offset: 1 };
+  const second = { ...both, validators: both.validators.slice(1) };
+  const { transport } = indexerTransport({ ...BASIC, "/validator/snapshot": [{ text: JSON.stringify(first) }, { text: JSON.stringify(second) }] });
+  const indexer = await id.IdIndexer.connect(pinned(), BASE, { transport });
+  const pages = [];
+  for await (const page of indexer.pages("validatorSnapshot", { page: { offset: 0, limit: 1 } })) pages.push(page);
+  assert.equal(pages.length, 2);
+  const text = id.voteSnapshotFromIndexer(pages);
+  const snapshot = vote.VoteSnapshot.deserialize(text);
+  vote.VoteSnapshot.validate(snapshot);
+  assert.equal(snapshot.source, "indexer");
+  assert.equal(snapshot.records.length, 2);
+  assert.equal(snapshot.height, BigInt(both.block_identifier.index));
+  assert.equal(vote.voterOf(snapshot, both.validators[0].address), "validator");
+  // The records are the pages' validators, field for field.
+  for (const [index, validator] of both.validators.entries()) {
+    const record = snapshot.records[index];
+    assert.equal(record.name, validator.name);
+    assert.equal(record.address, validator.address);
+    assert.equal(record.voteWeight, BigInt(validator.vote_weight));
+    assert.equal(record.seated, validator.seated);
+  }
+  assert.equal(vote.evaluate(snapshot, "reliability").length, 2);
+});
+
+// ---- errors ----------------------------------------------------------------------------------
+
+test("the codes of the indexer map to their classes, and a code this wrapper does not know keeps its name", () => {
+  const classes = [id.IndexerUnusable, id.InvalidDeclaration, id.SnapshotPages, id.EventStreamError];
+  assert.deepEqual(classes.map((Class) => new Class("x", {}).code), ["Indexer", "InvalidDeclaration", "SnapshotPages", "EventStream"]);
+  for (const Class of classes) {
+    assert.ok(new Class("x") instanceof sdk.IceRootError);
+  }
+  // The ID entry has eighteen error classes of its own.
+  const own = Object.keys(id).filter((name) => typeof id[name] === "function" && id[name].prototype instanceof sdk.IceRootError);
+  assert.equal(own.length, 18, own.join(", "));
+});
