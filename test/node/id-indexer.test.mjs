@@ -425,7 +425,7 @@ test("a connection that breaks is NodeUnavailable with the advice to resume, and
   );
   assert.deepEqual(eventIds(outputs), numbers(1, 3));
   assert.deepEqual(stream.reconnect().cursor, { lastId: "3", epoch: EPOCH });
-  assert.ok(stream.reconnect().delayMs >= 3000 || stream.reconnect().delayMs === 3000);
+  assert.ok(stream.reconnect().delayMs >= 3000);
 
   // The host closes the stream while reading: the iteration ends without an error.
   const open = indexerTransport({ ...BASIC, "/events": { stream: cut(hello(EPOCH, 0, 0) + recorded(), 1) } });
@@ -448,6 +448,113 @@ test("a connection that breaks is NodeUnavailable with the advice to resume, and
   }
   assert.ok(eventIds(got).length >= 3 && eventIds(got).length < 10);
   await assert.rejects(collect(aborted), (error) => error.code === "InvalidArgument");
+});
+
+/** A transport that serves the connection routes and gives `/events` to `events(init)`. */
+function withEvents(events) {
+  const basic = indexerTransport(BASIC).transport;
+  const sent = [];
+  const transport = async (url, init) => {
+    const path = new URL(url).pathname.slice("/api".length);
+    if (path !== "/events") return basic(url, init);
+    sent.push({ path, headers: init.headers, signal: init.signal });
+    return events(init, sent.length);
+  };
+  return { transport, sent };
+}
+
+/** A promise that rejects as `fetch` does when the request is aborted. */
+const untilAborted = (signal) =>
+  new Promise((_, reject) => {
+    signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")), { once: true });
+  });
+
+test("a stream stopped before it opens, while it opens or while it waits out a rate limit ends without an error", async () => {
+  // Closed before the first read: nothing is sent.
+  const idle = withEvents(async () => assert.fail("no request was expected"));
+  const first = await id.IdIndexer.connect(pinned(), BASE, { transport: idle.transport });
+  const closed = first.events();
+  closed.close();
+  assert.deepEqual(await collect(closed), []);
+  assert.equal(idle.sent.length, 0);
+  assert.equal(closed.partialDropped, undefined, "no connection was opened");
+  // A signal that already aborted is the same.
+  const early = new AbortController();
+  early.abort();
+  assert.deepEqual(await collect(first.events(undefined, { signal: early.signal })), []);
+  assert.equal(idle.sent.length, 0);
+
+  // Aborted while the head is awaited: the request is cancelled and the iteration ends quietly.
+  const pending = withEvents((init) => untilAborted(init.signal));
+  const second = await id.IdIndexer.connect(pinned(), BASE, { transport: pending.transport });
+  const controller = new AbortController();
+  const waiting = collect(second.events(undefined, { signal: controller.signal }));
+  setTimeout(() => controller.abort(), 50);
+  assert.deepEqual(await waiting, []);
+  assert.equal(pending.sent.length, 1);
+
+  // Closed while a rate limit is waited out (the node asked for 30 seconds): the wait ends at once.
+  const limited = withEvents(async () => new Response(fixture("error-rate-limited-no-wait.answer.json"), { status: 429, headers: { "retry-after": "30" } }));
+  const third = await id.IdIndexer.connect(pinned(), BASE, { transport: limited.transport });
+  const stream = third.events();
+  const started = Date.now();
+  setTimeout(() => stream.close(), 100);
+  assert.deepEqual(await collect(stream), []);
+  assert.ok(Date.now() - started < 2000);
+  assert.equal(limited.sent.length, 1);
+});
+
+test("the time limit covers the head of the stream and not its silence, and a transport with no body to read is refused", async () => {
+  const slow = withEvents(async () => {
+    const all = bytes(hello(EPOCH, 0, 0) + recorded());
+    return new Response(
+      new ReadableStream({
+        start(controller) {
+          // The first chunk comes after the request's time limit: a stream may be silent.
+          setTimeout(() => {
+            controller.enqueue(all);
+            controller.close();
+          }, 400);
+        },
+      }),
+      { status: 200, headers: { "content-type": "text/event-stream" } },
+    );
+  });
+  const indexer = await id.IdIndexer.connect(pinned(), BASE, { transport: slow.transport, timeoutMs: 150 });
+  assert.deepEqual(eventIds(await collect(indexer.events())), numbers(1, 10));
+  // A head that never comes is the time limit's error.
+  const never = withEvents(() => new Promise(() => undefined));
+  const stuck = await id.IdIndexer.connect(pinned(), BASE, { transport: never.transport, timeoutMs: 150 });
+  await assert.rejects(collect(stuck.events()), (error) => error.code === "Timeout");
+  // A response that gives its body only whole cannot be read as it arrives.
+  const whole = withEvents(async () => ({
+    status: 200,
+    type: "basic",
+    headers: new Headers({ "content-type": "text/event-stream" }),
+    body: null,
+    arrayBuffer: async () => bytes(hello(EPOCH, 0, 0)).buffer,
+  }));
+  const bodiless = await id.IdIndexer.connect(pinned(), BASE, { transport: whole.transport });
+  await assert.rejects(collect(bodiless.events()), (error) => error.code === "BadResponse");
+});
+
+test("closing the stream while a chunk of events is delivered stops the rest of it, and a chunk that is not bytes is refused", async () => {
+  const all = hello(EPOCH, 0, 0) + recorded();
+  const { transport } = indexerTransport({ ...BASIC, "/events": { stream: cut(all, 0) } });
+  const indexer = await id.IdIndexer.connect(pinned(), BASE, { transport });
+  const stream = indexer.events();
+  const seen = [];
+  for await (const output of stream) {
+    seen.push(output);
+    if (seen.length === 2) stream.close();
+  }
+  assert.equal(seen.length, 2, "the other events of the chunk were not delivered");
+  assert.equal(stream.partialDropped, false);
+  // A transport whose body gives text is no stream: the chunk is refused, not read as bytes.
+  const text = withEvents(async () => new Response(body([all]), { status: 200, headers: { "content-type": "text/event-stream" } }));
+  const odd = await id.IdIndexer.connect(pinned(), BASE, { transport: text.transport });
+  const failing = odd.events();
+  await assert.rejects(collect(failing), (error) => error.code === "BadResponse");
 });
 
 // ---- the vote snapshot of the indexer, read by the vote library ------------------------------
