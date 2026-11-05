@@ -53,15 +53,16 @@ The [Node quickstart](docs/quickstart/node.md) also funds an account and sends a
 |---|---|---|
 | `@iceroot-network/sdk` in Node 22 | `dist/node` | Synchronously, when imported |
 | `@iceroot-network/sdk` in browsers and bundlers | `dist/web` | `await init()` fetches `iceroot_sdk_bg.wasm` next to the build; `init(source)` takes a URL, a `Response` or bytes instead |
-| `@iceroot-network/sdk/vote`, `@iceroot-network/sdk/keystore`, `@iceroot-network/sdk/ownership`, `@iceroot-network/sdk/id` | `dist/node`, `dist/web` | The vote library, the keystore, the ownership proofs and the IceRoot chain's own formats ([docs/id.md](docs/id.md)), as the root entry loads; they share its module |
-| `@iceroot-network/sdk/iife` | `dist/iife/iceroot-sdk.js` | A classic script that defines one global, `IceRootSdk`, with the vote library, the keystore, the ownership proofs and the IceRoot chain's formats as `IceRootSdk.vote`, `IceRootSdk.keystore`, `IceRootSdk.ownership` and `IceRootSdk.id`; `IceRootSdk.init()` fetches `iceroot-sdk_bg.wasm` next to the script |
+| `@iceroot-network/sdk/vote`, `@iceroot-network/sdk/keystore`, `@iceroot-network/sdk/ownership`, `@iceroot-network/sdk/id` | `dist/node`, `dist/web` | The vote library, the keystore and the ownership proofs, as the root entry loads; they share its module. `@iceroot-network/sdk/id` is the IceRoot chain's own formats ([docs/id.md](docs/id.md)) and has a WebAssembly module of its own, loaded by `initId()`, so a client that does not import it does not load it |
+| `@iceroot-network/sdk/iife` | `dist/iife/iceroot-sdk.js` | A classic script that defines one global, `IceRootSdk`, with the vote library, the keystore and the ownership proofs as `IceRootSdk.vote`, `IceRootSdk.keystore` and `IceRootSdk.ownership`; `IceRootSdk.init()` fetches `iceroot-sdk_bg.wasm` next to the script |
 | `@iceroot-network/sdk/iife/bytes` | `dist/iife/iceroot-sdk-bytes.js` | A classic script that defines `IceRootSdkWasmBytes`, the module as bytes, for `IceRootSdk.initSync(IceRootSdkWasmBytes)` where fetching is not possible |
-| `@iceroot-network/sdk/wasm` | `dist/web/iceroot_sdk_bg.wasm` | The module itself, for hosts that serve it elsewhere |
+| `@iceroot-network/sdk/iife/id`, `@iceroot-network/sdk/iife/id-bytes` | `dist/iife/iceroot-sdk-id.js`, `dist/iife/iceroot-sdk-id-bytes.js` | The classic script of the IceRoot chain's formats, which defines the global `IceRootSdkId` (`IceRootSdkId.initId()` fetches `iceroot-sdk-id_bg.wasm` next to the script), and its module as bytes (`IceRootSdkIdWasmBytes`) |
+| `@iceroot-network/sdk/wasm`, `@iceroot-network/sdk/wasm/id` | `dist/web/iceroot_sdk_bg.wasm`, `dist/web/iceroot_sdk_id_bg.wasm` | The modules themselves, for hosts that serve them elsewhere |
 | `@iceroot-network/sdk/tauri`, `/tauri/vote`, `/tauri/keystore`, `/tauri/ownership` | `dist/tauri` | No module: every call goes to the Tauri plugin through Tauri's IPC; `await init()` checks that the plugin is registered and allowed |
 
-All the WebAssembly builds contain the same module; `dist/SHA256SUMS` lists every file.
+Each WebAssembly module is the same in all the builds (web, Node, classic script); `dist/SHA256SUMS` lists every file.
 
-The size check limits the shared WebAssembly module to 425 KiB gzipped.
+The size check limits the core WebAssembly module to 450 KiB gzipped and the ID module to its own budget, set in `scripts/check-size.mjs`.
 
 ## Documentation
 

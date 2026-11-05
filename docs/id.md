@@ -1,15 +1,29 @@
 # The IceRoot chain's formats
 
-`@iceroot-network/sdk/id` is the SDK's interface to the IceRoot chain's own formats: ML-DSA-65 keys, Bech32m addresses, ROOT amounts with 18 decimals, the transactions the chain accepts, and the client of the node API (version 2). It shares the module with the root entry and is computed by the SDK's Rust core in WebAssembly, so its results are those of native Rust. The Rust crate is `iceroot-sdk-id`; the TypeScript names are parallel to it.
+`@iceroot-network/sdk/id` is the SDK's interface to the IceRoot chain's own formats: ML-DSA-65 keys, Bech32m addresses, ROOT amounts with 18 decimals, the transactions the chain accepts, and the client of the node API (version 2). It is computed by the SDK's Rust core in WebAssembly, so its results are those of native Rust, in a second WebAssembly module of its own: an application that never imports this entry never fetches, compiles or instantiates it (see Loading the module, below). The Rust crate is `iceroot-sdk-id`; the TypeScript names are parallel to it.
 
 - **Keys stay in the module.** An `IdKey` holds a secret key in WebAssembly memory. JavaScript receives the public key, the key id, the node id and the address; it signs through the key and has no way to read a seed back. `release()` wipes the key.
 - **Amounts, nonces, heights and chain ids are `bigint`** (or a decimal string where noted). Bytes are `Uint8Array` or lowercase hex text.
 - **Answers of the node are in the node's own field names** (the specification's `snake_case`). Nothing renames them.
 - **Every refusal is an `IceRootError`** with a stable code. The classes of this page's codes are exported by `@iceroot-network/sdk/id`; the codes the other pages share keep their classes from the root.
 
+## Loading the module
+
+The root entry's `init()` loads the package's first module and never this one. This entry has its own `initId(source?)`, `initIdSync(bytes)` and `isIdInitialized()`, which do for the ID module what `init`, `initSync` and `isInitialized` do for the first: `await initId()` fetches `iceroot_sdk_id_bg.wasm` next to the build (or takes a URL, a `Response`, bytes or a compiled module), is idempotent, and rejects with `WasmLoadFailed` when the module cannot be fetched or compiled. A call of this entry before the module is loaded throws `SdkNotInitialized`. The Node build loads the module when this entry is imported, so no call is needed there. The two modules share no memory and no state: a profile or a key of one is never passed to the other, and an application that uses both calls both `init()` and `initId()`.
+
+<!-- sample: verified 0.1.0 -->
+```ts
+import { init } from "@iceroot-network/sdk";
+import { initId, isIdInitialized } from "@iceroot-network/sdk/id";
+
+await init();                  // the first module, for the root entry's functions
+await initId();                // the ID module, for this entry's functions
+const ready: boolean = isIdInitialized();
+```
+
 ## Keys, addresses and amounts
 
-A profile for a devnet in these formats comes from `profiles.idDevnet`. Account keys come from a recovery phrase at `m/44'/1'/account'/0'/index'`; validator, second and multisig member keys come from a 32-byte seed and are never made from a phrase.
+A profile for a devnet in these formats comes from `profiles.idDevnet`, which this entry exports as well as the root, so an application that uses only this entry imports nothing from the root. Account keys come from a recovery phrase at `m/44'/1'/account'/0'/index'`; validator, second and multisig member keys come from a 32-byte seed and are never made from a phrase.
 
 <!-- sample: verified 0.1.0 -->
 ```ts
@@ -143,4 +157,4 @@ A node's own error is `NodeError` (code `Node`) with the table's `retriable` fla
 | `DecodeRefused`, `InvalidPublicKey`, `InvalidSignature` | the same | bytes Heartwood's decoder refuses (`details.reason`); a key or signature of the wrong size |
 | `Node`, `RelayNotChecked` | `NodeError`, `RelayNotChecked` | an error of the node's table; a call on a relay not checked yet |
 
-The classic-script build carries these functions as the namespace `id` of its global: `IceRootSdk.id.IdKey.fromPhrase(...)`.
+The classic-script build carries these functions in a script of their own with a global of its own, `IceRootSdkId`: `IceRootSdkId.IdKey.fromPhrase(...)`, loaded by `await IceRootSdkId.initId()` or, where fetching is not possible, `IceRootSdkId.initIdSync(IceRootSdkIdWasmBytes)` with `iceroot-sdk-id-bytes.js`. Its error classes are its own: tell its errors apart by their `code`, not by `instanceof` against the classes of the other script.

@@ -37,7 +37,7 @@ npm run check:vectors  # the vector file equals what native Rust produces now
 npm run check:differential  # 10,000 random cases and 10,000 random vote snapshots give the same results natively and in WebAssembly
 npm run check:signatures    # the transactions the WebAssembly module signs verify in native Rust, signatures and proofs of possession
 npm run check:types    # sources and an application's use of the declarations, TypeScript 7.0 and 5.7
-npm run check:size     # the module at most 425 KiB gzipped
+npm run check:size     # the core module at most 450 KiB gzipped, the ID module within its own budget
 npm run check:notice   # NOTICE matches wasm/Cargo.lock and package-lock.json
 npm run test:node      # Node: the Node, browser and classic-script builds; drafts across instances; @noble cross-check; the node API client
 npm run test:browser   # Chromium: a page, a Vite and React app, a Manifest V3 extension
