@@ -368,26 +368,28 @@ export class Relays {
     signal?: AbortSignal,
   ): Promise<StreamBody> {
     for (let attempt = 0; ; attempt += 1) {
-      await this.#spend();
+      await this.#spend(signal);
       const answer = await this.#fetch(relay, request, { signal });
+      const live = answer.live;
+      if (live !== undefined && !(isWebStream(live.response.body) || isAsyncIterable(live.response.body))) {
+        // A stream is read as it arrives; a transport that gives no body to read in chunks cannot serve one.
+        this.#drop(answer);
+        throw new BadResponse(`${request.method} ${relay + request.target} did not answer with a body that can be read as it arrives`, {
+          url: relay,
+        });
+      }
       try {
         open(answer);
       } catch (error) {
         this.#drop(answer);
         if (error instanceof IceRootError && error.code === "RateLimited") {
-          const delay = retryDelay(attempt, answer.retryAfterMs ?? bodyWait(error), this.#retries, this.#host);
-          if (delay === undefined) {
+          if (!(await this.#backoff(error, answer, attempt, signal))) {
             throw error;
-          }
-          this.#budget?.blockFor(now(), delay);
-          if (this.#budget === undefined) {
-            await sleep(delay, signal);
           }
           continue;
         }
         throw error;
       }
-      const live = answer.live;
       if (live === undefined) {
         throw new BadResponse(`${request.method} ${relay + request.target} did not answer with a stream`, { url: relay });
       }
@@ -395,6 +397,22 @@ export class Relays {
       this.#note(answer.height);
       return streamBody(live.response, live.controller);
     }
+  }
+
+  /**
+   * After HTTP 429: waits as the retries and the budget allow (the header's wait, else the one the node's
+   * error names in its body), and says whether to send the request again.
+   */
+  async #backoff(error: IceRootError, answer: Received, attempt: number, signal?: AbortSignal): Promise<boolean> {
+    const delay = retryDelay(attempt, answer.retryAfterMs ?? bodyWait(error), this.#retries, this.#host);
+    if (delay === undefined) {
+      return false;
+    }
+    this.#budget?.blockFor(now(), delay);
+    if (this.#budget === undefined) {
+      await sleep(delay, signal);
+    }
+    return true;
   }
 
   /** Stops reading the body of a live response that is not used. */
@@ -451,14 +469,8 @@ export class Relays {
         value = decode(answer);
       } catch (error) {
         if (error instanceof IceRootError && error.code === "RateLimited") {
-          // The wait is the header's, else the one the node's error names in its body.
-          const delay = retryDelay(attempt, answer.retryAfterMs ?? bodyWait(error), this.#retries, this.#host);
-          if (delay === undefined) {
+          if (!(await this.#backoff(error, answer, attempt))) {
             return { ok: false, error };
-          }
-          this.#budget?.blockFor(now(), delay);
-          if (this.#budget === undefined) {
-            await sleep(delay);
           }
           continue;
         }
@@ -475,7 +487,7 @@ export class Relays {
     }
   }
 
-  async #spend(): Promise<void> {
+  async #spend(signal?: AbortSignal): Promise<void> {
     const budget = this.#budget;
     if (budget === undefined) {
       return;
@@ -485,7 +497,7 @@ export class Relays {
       if (wait === 0) {
         return;
       }
-      await sleep(wait);
+      await sleep(wait, signal);
     }
   }
 
@@ -582,6 +594,15 @@ export interface StreamBody {
   cancel(): void;
 }
 
+/** A chunk of an event stream as bytes; a transport that gives anything else gave no stream. */
+function streamChunk(chunk: unknown): Uint8Array {
+  try {
+    return chunkBytes(chunk);
+  } catch (error) {
+    throw new BadResponse("the transport gave a chunk of the event stream that is not bytes", { reason: describe(error) });
+  }
+}
+
 /** The body of the live `response` as a {@link StreamBody}. */
 function streamBody(response: Response, controller: AbortController | undefined): StreamBody {
   const body: unknown = response.body;
@@ -606,7 +627,7 @@ function streamBody(response: Response, controller: AbortController | undefined)
             if (done || cancelled) {
               return;
             }
-            yield chunkBytes(value);
+            yield streamChunk(value);
           }
         } finally {
           Promise.resolve(reader.cancel()).catch(() => undefined);
@@ -616,11 +637,8 @@ function streamBody(response: Response, controller: AbortController | undefined)
           if (cancelled) {
             return;
           }
-          yield chunkBytes(value);
+          yield streamChunk(value);
         }
-      } else {
-        // A transport whose answers have no body to read in chunks: the whole of it, at the end.
-        yield new Uint8Array(await response.arrayBuffer());
       }
     } catch (error) {
       if (cancelled) {

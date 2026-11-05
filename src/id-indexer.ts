@@ -20,7 +20,7 @@
  */
 
 import type { ConnectOptions } from "./client.js";
-import { InvalidArgument, NodeUnavailable } from "./errors.js";
+import { IceRootError, InvalidArgument, NodeUnavailable } from "./errors.js";
 import { IdCall, bodyBytes, pairsJson, type IdAnswer, type IdRequest, type IdResponse } from "./id-call.js";
 import { EventStreamError } from "./id-errors.js";
 import type { BlockIdentifier, IdBlockQuery, IdConfiguration, IdOperations, IdPage, IdPin } from "./id.js";
@@ -1012,11 +1012,11 @@ export class IdEventStream implements AsyncIterable<IdStreamOutput> {
   readonly #url: string;
   readonly #make: () => IdIndexerStream;
   readonly #signal: AbortSignal | undefined;
+  /** Ends the opening, the wait on a rate limit and the reading: aborted by `close()` and by the caller's signal. */
+  readonly #abort = new AbortController();
   /** The state machine of the connection: a new one for each attempt to open it, since a refused opening ends it. */
   #stream: IdIndexerStream;
-  #body: StreamBody | undefined;
   #started = false;
-  #closed = false;
   #partialDropped: boolean | undefined;
 
   /** @internal */
@@ -1048,15 +1048,18 @@ export class IdEventStream implements AsyncIterable<IdStreamOutput> {
     return this.#stream.reconnect();
   }
 
-  /** Whether the end of the connection dropped a partial event; `undefined` before it ended. */
+  /** Whether the end of the connection dropped a partial event; `undefined` while it is open or when none was opened. */
   get partialDropped(): boolean | undefined {
     return this.#partialDropped;
   }
 
-  /** Stops reading: the iteration ends without an error. */
+  /**
+   * Stops the stream, whenever it is: before the first read nothing is sent, while it opens the request
+   * and the wait on a rate limit are cancelled, and while it is read the connection is closed and the
+   * events already read are not delivered. The iteration ends without an error.
+   */
   close(): void {
-    this.#closed = true;
-    this.#body?.cancel();
+    this.#abort.abort();
   }
 
   [Symbol.asyncIterator](): AsyncIterator<IdStreamOutput> {
@@ -1068,44 +1071,97 @@ export class IdEventStream implements AsyncIterable<IdStreamOutput> {
       throw new InvalidArgument("this event stream was already read: start another with IdIndexer.events");
     }
     this.#started = true;
-    let attempts = 0;
-    const body = await this.#relays.openStream(
-      this.#url,
-      asRequest(this.#stream.request),
-      (answer: Answer) => {
-        if (attempts > 0) {
-          this.#stream = this.#make();
-        }
-        attempts += 1;
-        this.#stream.open(responseOf(answer));
-      },
-      this.#signal,
-    );
-    const stream = this.#stream;
-    this.#body = body;
-    if (this.#closed || this.#signal?.aborted === true) {
-      body.cancel();
+    const signal = this.#abort.signal;
+    // The caller's signal may outlive this stream: it is listened to only while the stream is read.
+    const caller = this.#signal;
+    const onCaller = (): void => this.#abort.abort();
+    if (caller?.aborted === true) {
+      this.#abort.abort();
+    } else {
+      caller?.addEventListener("abort", onCaller, { once: true });
     }
-    this.#signal?.addEventListener("abort", () => body.cancel(), { once: true });
     try {
-      for await (const chunk of body.chunks) {
-        const pushed = stream.push(chunk);
-        yield* pushed.outputs;
-        if (pushed.error !== null) {
-          throw pushed.error;
-        }
-      }
-    } catch (error) {
-      if (this.#closed || this.#signal?.aborted === true) {
+      if (signal.aborted) {
         return;
       }
-      if (error instanceof EventStreamError) {
+      let attempts = 0;
+      let body: StreamBody;
+      try {
+        body = await this.#relays.openStream(
+          this.#url,
+          asRequest(this.#stream.request),
+          (answer: Answer) => {
+            if (attempts > 0) {
+              this.#stream = this.#make();
+            }
+            attempts += 1;
+            this.#stream.open(responseOf(answer));
+          },
+          signal,
+        );
+      } catch (error) {
+        if (signal.aborted && isAbortShaped(error)) {
+          return;
+        }
         throw error;
       }
-      throw new NodeUnavailable(`the event stream broke: ${error instanceof Error ? error.message : String(error)}`, { url: this.#url }, { cause: error });
+      signal.addEventListener("abort", () => body.cancel(), { once: true });
+      const chunks = body.chunks[Symbol.asyncIterator]();
+      try {
+        for (;;) {
+          if (signal.aborted) {
+            return;
+          }
+          let step: IteratorResult<Uint8Array>;
+          try {
+            step = await chunks.next();
+          } catch (error) {
+            if (signal.aborted && isAbortShaped(error)) {
+              return;
+            }
+            if (error instanceof IceRootError) {
+              throw error;
+            }
+            // A connection that breaks is retriable; the state machine's own refusals are not.
+            throw new NodeUnavailable(
+              `the event stream broke: ${error instanceof Error ? error.message : String(error)}`,
+              { url: this.#url },
+              { cause: error },
+            );
+          }
+          if (step.done === true) {
+            return;
+          }
+          const pushed = this.#stream.push(step.value);
+          for (const output of pushed.outputs) {
+            if (signal.aborted) {
+              return;
+            }
+            yield output;
+          }
+          if (pushed.error !== null) {
+            throw pushed.error;
+          }
+        }
+      } finally {
+        body.cancel();
+        try {
+          await chunks.return?.();
+        } catch {
+          // The body is not read further either way.
+        }
+        this.#partialDropped = this.#stream.end().partialDropped;
+      }
     } finally {
-      body.cancel();
-      this.#partialDropped = stream.end().partialDropped;
+      caller?.removeEventListener("abort", onCaller);
     }
   }
+}
+
+/** Whether `error` is what a transport raises when a request or a read is aborted. */
+function isAbortShaped(error: unknown): boolean {
+  if (error instanceof IceRootError) {
+    return error.code === "NodeUnavailable" || error.code === "Timeout";
+  }
+  return error instanceof Error && error.name === "AbortError";
 }
