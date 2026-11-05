@@ -584,6 +584,13 @@ impl IdCall {
     }
 }
 
+impl IdCall {
+    /// A call prepared by another session type of this module.
+    pub(crate) fn of(call: PreparedCall) -> IdCall {
+        IdCall { call }
+    }
+}
+
 /// The state of one relay of the node API: held to the profile's chain, and checked once its
 /// configuration was read.
 #[wasm_bindgen]

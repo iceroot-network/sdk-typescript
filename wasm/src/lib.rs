@@ -53,6 +53,8 @@ mod draft;
 mod error;
 #[cfg(feature = "id")]
 mod id;
+#[cfg(feature = "id")]
+mod id_indexer;
 #[cfg(feature = "core")]
 mod keys;
 #[cfg(feature = "core")]
@@ -92,6 +94,12 @@ pub use crate::id::{
     IdKeyHandle, IdSession, IdSigned, id_address_bytes, id_address_of_public_key, id_address_text,
     id_check_asset_id, id_check_base_units, id_check_name, id_format_root, id_parse_root,
     id_signing_facts,
+};
+#[cfg(feature = "id")]
+pub use crate::id_indexer::{
+    IdIndexerSession, IdIndexerStream, id_declaration_build, id_declaration_escape,
+    id_declaration_from_transaction, id_declaration_parse, id_name_facts, id_next_page,
+    id_vote_snapshot_from_indexer,
 };
 #[cfg(feature = "core")]
 pub use crate::keys::KeyHandle;
