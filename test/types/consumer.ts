@@ -60,6 +60,7 @@ import {
 } from "@iceroot-network/sdk/vote";
 import * as keystore from "@iceroot-network/sdk/keystore";
 import * as ownership from "@iceroot-network/sdk/ownership";
+import * as idFormats from "@iceroot-network/sdk/id";
 
 export async function example(bytes: Uint8Array, transport: Transport): Promise<string> {
   await init();
@@ -266,4 +267,37 @@ export function proofs(passphrase: string, typedAccount: string, pasted: string,
     }
   }
   return `${network} ${fields.issuedAtMs} ${json.length} ${source} ${ownership.SOLAR_NETWORK_BYTE}`;
+}
+
+export async function idFormatsExample(phrase: string, network: string, transport: Transport): Promise<string> {
+  const profile: NetworkProfile = profiles.idDevnet({ relays: ["http://127.0.0.1:4003/api"] });
+  const key: idFormats.IdKey = idFormats.IdKey.fromPhrase(phrase, profile, { account: 0, index: 1 });
+  const chain: idFormats.IdChain = idFormats.IdChain.load(profile, network);
+  const sender: string = key.address(chain.hrp);
+  const builder: idFormats.IdBuilder = idFormats.IdBuilder.create(chain, idFormats.FeeSchedule.firstMilestone(), sender, 1n, {
+    memo: "hello",
+    fee: { kind: "floor" },
+  });
+  const draft: idFormats.IdDraft = builder.transfer([{ address: sender, amount: idFormats.Root.parse("1.5") }]);
+  const fee: bigint = draft.summary.fee;
+  const signed: idFormats.IdTransaction = draft.sign(key);
+  const read: idFormats.IdTransactionSummary = idFormats.IdTransaction.decode(signed.bytes).summary("tice");
+  const vote: idFormats.IdDraft = builder.vote([{ validator: "validatoraa", basisPoints: 500 }]);
+  const relay: idFormats.IdRelay = await idFormats.IdRelay.connect(profile, "http://127.0.0.1:4003/api", { transport });
+  const details: idFormats.IdAccountDetails = await relay.request("accountDetails", { address: sender });
+  const facts: idFormats.SigningFacts = idFormats.signingFacts(details, [], relay.session.feeSchedule(), "transfer", signed.bytes.length, 1);
+  try {
+    idFormats.checkName(1, "alice");
+    idFormats.IdAddress.bytes("tice", sender);
+  } catch (error) {
+    if (error instanceof idFormats.BuildRefused || error instanceof idFormats.NodeError) {
+      return error.code;
+    }
+    if (error instanceof InvalidAddress) {
+      const problem: "checksum" | "length" | "wrong-network" | "format" = error.reason;
+      return problem;
+    }
+  }
+  key.release();
+  return `${fee} ${read.kind} ${vote.id} ${facts.nonce} ${key.released}`;
 }

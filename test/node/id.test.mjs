@@ -1,0 +1,277 @@
+// The IceRoot chain's formats (`@iceroot-network/sdk/id`) through the WebAssembly builds in Node:
+// the specification vectors replayed record by record, the three transactions built, signed and
+// decoded as native Rust builds and reads them (test/shared/id-checks.js, which the Chromium page
+// runs as well), and the node API client against the recorded answers.
+
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import "../shared/id-checks.js";
+import * as sdk from "../../dist/node/index.js";
+import * as id from "../../dist/node/id.js";
+import * as webId from "../../dist/web/id.js";
+import * as webSdk from "../../dist/web/index.js";
+import { dist, root } from "./helpers.mjs";
+
+const VECTORS = join(root, "test", "vectors");
+const FIXTURES = join(root, "..", "sdk-rust", "crates", "iceroot-sdk-api", "tests", "fixtures", "v2");
+const GENESIS = "745c690eeb2919b8eb82643a220ac49d880e8765d9bc134aa88ca69e0c7d30eb";
+
+const text = (file) => readFileSync(join(VECTORS, "id", file), "utf8");
+const fixture = (name) => readFileSync(join(FIXTURES, name));
+const json = (name) => JSON.parse(fixture(name).toString("utf8"));
+
+const files = () => ({
+  I01: text("I01.jsonl"),
+  I02: text("I02.jsonl"),
+  I03: text("I03.jsonl"),
+  I07: text("I07.jsonl"),
+  I09: text("I09.jsonl"),
+  I10: text("I10.jsonl"),
+  I14: text("I14.jsonl"),
+  phrase: text("devnet-fixtures/devnet-phrase.txt"),
+  seeds: text("devnet-fixtures/devnet-seeds.json"),
+  native: readFileSync(join(VECTORS, "wasm-native-id.json"), "utf8"),
+});
+
+test("the copied vector files are byte for byte the stored ones", () => {
+  const manifest = JSON.parse(text("manifest.json"));
+  for (const name of ["I01", "I02", "I03", "I07", "I09", "I10", "I14"]) {
+    const entry = manifest.files[`${name}.jsonl`];
+    const bytes = readFileSync(join(VECTORS, "id", `${name}.jsonl`));
+    assert.equal(bytes.length, entry.bytes, name);
+    assert.equal(createHash("sha256").update(bytes).digest("hex"), entry.sha256, name);
+  }
+});
+
+test("the vectors, the three transactions and their decodes in the Node build", async () => {
+  const report = await globalThis.IceRootIdChecks.run({ sdk, id, files: files() });
+  assert.deepEqual(report.failures, []);
+  assert.equal(report.ok, true);
+  assert.equal(report.tally["I02 transactions"], 26);
+  assert.equal(report.tally["I03 signing payloads"], 22);
+  assert.equal(report.tally["transactions signed and decoded"], 3);
+});
+
+test("the same checks in the browser build run as a second module instance", async () => {
+  await webSdk.init(readFileSync(join(dist, "web", "iceroot_sdk_bg.wasm")));
+  const report = await globalThis.IceRootIdChecks.run({ sdk: webSdk, id: webId, files: files() });
+  assert.deepEqual(report.failures, []);
+  assert.equal(report.ok, true);
+});
+
+// ---- the node API client ------------------------------------------------------------------
+
+const profile = (chain) =>
+  sdk.profiles.idDevnet({ relays: ["http://127.0.0.1:4003/api"], ...chain });
+const pinned = () => profile({ chainId: "27668", genesisHash: GENESIS });
+const answer = (name, status = 200, headers = []) => ({ status, headers, body: fixture(name) });
+
+function checkedSession(configuration = "network-configuration.answer.json") {
+  const session = new id.IdSession(pinned(), "iceroot-devnet");
+  session.acceptConfiguration(answer(configuration));
+  return session;
+}
+
+test("an unchecked relay can only be asked for its configuration", () => {
+  const session = new id.IdSession(pinned(), "iceroot-devnet");
+  assert.equal(session.checked, false);
+  assert.equal(session.pin, undefined);
+  const request = session.configuration().request;
+  assert.equal(request.method, "POST");
+  assert.equal(request.target, "/network/configuration");
+  assert.deepEqual(JSON.parse(request.body), json("request-common.json"));
+  for (const operation of ["networkStatus", "accountDetails", "submit", "mempool"]) {
+    assert.throws(
+      () => session.prepare(operation, operation === "accountDetails" ? { address: "x" } : undefined),
+      (error) => error instanceof id.RelayNotChecked && error.code === "RelayNotChecked",
+      operation,
+    );
+  }
+});
+
+test("the network list names the network, and the configuration makes the session", () => {
+  const list = id.IdCall.networkList();
+  assert.equal(list.request.target, "/network/list");
+  assert.equal(list.decode(answer("network-list.answer.json")).network_identifiers[0].network, "iceroot-devnet");
+  const session = new id.IdSession(pinned(), "iceroot-devnet");
+  const configuration = session.acceptConfiguration(answer("network-configuration.answer.json"));
+  assert.deepEqual(configuration, json("network-configuration.answer.json"));
+  assert.equal(session.checked, true);
+  assert.deepEqual(session.pin, { chainId: "27668", genesisHash: GENESIS, network: "iceroot-devnet", hrp: "tice" });
+  // A profile that pins nothing pins by the first relay.
+  const open = new id.IdSession(profile({}), "iceroot-devnet");
+  open.acceptConfiguration(answer("network-configuration.answer.json"));
+  assert.equal(open.pin.chainId, "27668");
+});
+
+test("a relay of another chain is refused before anything of it is used", () => {
+  for (const [file, problem] of [
+    ["network-configuration.other-genesis.answer.json", "genesis-hash"],
+    ["network-configuration.other-chain-id.answer.json", "chain-id"],
+    ["network-configuration.other-network.answer.json", "network"],
+  ]) {
+    const session = new id.IdSession(pinned(), "iceroot-devnet");
+    assert.throws(
+      () => session.acceptConfiguration(answer(file)),
+      (error) => error instanceof id.WrongChain && error.details.problem === problem,
+      file,
+    );
+    assert.equal(session.checked, false, file);
+  }
+  assert.throws(
+    () => checkedSession().prepare("networkStatus").decode(answer("network-status.other-genesis.answer.json")),
+    (error) => error.code === "WrongChain",
+  );
+});
+
+test("every route is a POST of the fixture's body and its answer comes back field for field", () => {
+  const session = checkedSession();
+  const cases = [
+    ["networkStatus", {}, "/network/status", "request-common.json", "network-status.answer.json"],
+    ["networkFees", { estimates: [{ operation: "TRANSFER", size: 5426, signatures: 1 }] }, "/network/fees", "network-fees.request.json", "network-fees.answer.json"],
+    ["mempool", {}, "/mempool", "mempool.request.json", "mempool.answer.json"],
+    ["mempoolTransaction", { transaction: "ab5de93e311dd1430b1c69616b8b693028ba985dcfaef649f9a8071256f3c378" }, "/mempool/transaction", "mempool-transaction.request.json", "mempool-transaction.answer.json"],
+    ["accountBalance", { address: json("account-balance.request.json").account_identifier.address }, "/account/balance", "account-balance.request.json", "account-balance.answer.json"],
+    ["accountDetails", { address: json("account-details.request.json").account_identifier.address }, "/account/details", "account-details.request.json", "account-details.answer.json"],
+    ["submit", { transactions: ["0102030405", "06070809"] }, "/transaction/submit", "transaction-submit.request.json", "transaction-submit.answer.json"],
+    ["validatorList", { statuses: ["active"] }, "/validator/list", "validator-list.request.json", "validator-list.answer.json"],
+    ["roundValidators", {}, "/round/validators", "round-validators.request.json", "round-validators.answer.json"],
+    ["block", {}, "/block", "block.request.json", "block-two.answer.json"],
+    ["validator", { name: "exampleval" }, "/validator", "validator.request.json", "validator.answer.json"],
+    ["name", { name: "exampleval" }, "/name", "name.request.json", "name.answer.json"],
+    ["asset", { assetId: "ROOT" }, "/asset", "asset.request.json", "asset.answer.json"],
+    ["assetList", {}, "/asset/list", "asset-list.request.json", "asset-list.answer.json"],
+  ];
+  for (const [operation, args, route, body, expected] of cases) {
+    const call = session.prepare(operation, args);
+    assert.equal(call.request.method, "POST", operation);
+    assert.equal(call.request.target, route, operation);
+    assert.deepEqual(JSON.parse(call.request.body), json(body), operation);
+    assert.deepEqual(call.decode(answer(expected)), json(expected), operation);
+  }
+  assert.throws(() => session.prepare("noSuchOperation"), (error) => error.code === "InvalidArgument");
+  assert.throws(() => session.prepare("networkStatus", { includeRaw: true }), (error) => error.code === "InvalidArgument");
+});
+
+test("a rate limit is a typed value and the node's errors keep their table", () => {
+  const call = checkedSession().prepare("mempool");
+  assert.throws(
+    () => call.decode(answer("rate-limited.answer.json", 429)),
+    (error) => error instanceof sdk.IceRootError && error.code === "RateLimited" && error.details.retryAfterSeconds === 60,
+  );
+  assert.throws(
+    () => call.decode(answer("error-rate-limited-no-wait.answer.json", 429, [["Retry-After", "7"]])),
+    (error) => error.code === "RateLimited" && error.details.retryAfterSeconds === 7,
+  );
+  assert.throws(
+    () => call.decode(answer("error-block-not-found.answer.json", 404)),
+    (error) =>
+      error instanceof id.NodeError &&
+      error.details.code === 2000 &&
+      error.details.status === 404 &&
+      typeof error.details.retriable === "boolean",
+  );
+  const submit = checkedSession().prepare("submit", { transactions: ["0102030405", "06070809"] });
+  assert.equal(submit.decode(answer("transaction-submit.none-accepted.answer.json", 422)).invalid.length, 1);
+});
+
+test("the fee schedule of a configuration, and the nonce and floor of the next transaction", () => {
+  assert.throws(() => checkedSession().feeSchedule(), (error) => error.code === "FeeUnavailable");
+  const schedule = checkedSession("network-configuration.full-milestone.answer.json").feeSchedule();
+  assert.equal(schedule.floor("transfer", 5426, 1), 40562500000000000n);
+  const first = id.FeeSchedule.firstMilestone();
+  const details = json("account-details.answer.json");
+  const facts = id.signingFacts(details, [], first, "transfer", 5426, 1);
+  assert.equal(facts.nonce, 2n);
+  assert.equal(facts.carriesKey, false);
+  assert.ok(facts.feeFloor > 0n);
+  const pooled = json("mempool-transaction.nonce-five.answer.json").transaction;
+  assert.equal(id.signingFacts(details, [pooled], first, "transfer", 5426, 1).nonce, 6n);
+  const fresh = id.signingFacts(json("account-details.new.answer.json"), [], first, "name-register", 400, 1);
+  assert.deepEqual([fresh.nonce, fresh.carriesKey], [1n, true]);
+});
+
+// ---- sending through a transport ---------------------------------------------------------
+
+/** A transport that answers a relay with the recorded answers, by route. */
+function relayTransport(routes) {
+  const sent = [];
+  const transport = async (url, init) => {
+    const path = new URL(url).pathname.slice("/api".length);
+    sent.push({ path, method: init.method, headers: init.headers, redirect: init.redirect });
+    const route = routes[path];
+    assert.ok(route, path);
+    const next = Array.isArray(route) ? route.shift() : route;
+    return new Response(next.body ?? fixture(next.file), { status: next.status ?? 200, headers: next.headers ?? {} });
+  };
+  return { transport, sent };
+}
+
+const RELAY = "http://127.0.0.1:4003/api";
+
+test("a relay is asked its network and its configuration, then serves the routes", async () => {
+  const { transport, sent } = relayTransport({
+    "/network/list": { file: "network-list.answer.json" },
+    "/network/configuration": { file: "network-configuration.answer.json" },
+    "/account/details": { file: "account-details.answer.json" },
+  });
+  const relay = await id.IdRelay.connect(pinned(), RELAY, { transport });
+  assert.equal(relay.configuration.network, "iceroot-devnet");
+  assert.equal(relay.session.checked, true);
+  const details = await relay.request("accountDetails", { address: json("account-details.request.json").account_identifier.address });
+  assert.equal(details.nonce, "0");
+  assert.deepEqual(sent.map((request) => request.path), ["/network/list", "/network/configuration", "/account/details"]);
+  assert.ok(sent.every((request) => request.method === "POST" && request.redirect === "manual"));
+  assert.ok(sent.every((request) => request.headers["Content-Type"] === "application/json" || request.headers["content-type"] === "application/json"));
+});
+
+test("a relay of another chain is refused when it is connected", async () => {
+  const { transport } = relayTransport({
+    "/network/list": { file: "network-list.answer.json" },
+    "/network/configuration": { file: "network-configuration.other-genesis.answer.json" },
+  });
+  await assert.rejects(
+    id.IdRelay.connect(pinned(), RELAY, { transport }),
+    (error) => error instanceof id.WrongChain && error.details.problem === "genesis-hash",
+  );
+});
+
+test("a rate limit is waited out once and then returned as the typed value", async () => {
+  const limited = { status: 429, file: "error-rate-limited-no-wait.answer.json", headers: { "retry-after": "1" } };
+  // One 429, then the answer: the transport waits the node's one second and sends again.
+  const once = relayTransport({
+    "/network/list": { file: "network-list.answer.json" },
+    "/network/configuration": { file: "network-configuration.answer.json" },
+    "/mempool": [limited, { file: "mempool.answer.json" }],
+  });
+  const relay = await id.IdRelay.connect(pinned(), RELAY, { transport: once.transport });
+  const started = Date.now();
+  const page = await relay.request("mempool");
+  assert.ok(Date.now() - started >= 900);
+  assert.deepEqual(page, json("mempool.answer.json"));
+  assert.equal(once.sent.filter((request) => request.path === "/mempool").length, 2);
+  // A second 429 is the error, after the one wait.
+  const twice = relayTransport({
+    "/network/list": { file: "network-list.answer.json" },
+    "/network/configuration": { file: "network-configuration.answer.json" },
+    "/mempool": [limited, limited],
+  });
+  const stuck = await id.IdRelay.connect(pinned(), RELAY, { transport: twice.transport });
+  await assert.rejects(stuck.request("mempool"), (error) => error.code === "RateLimited");
+  assert.equal(twice.sent.filter((request) => request.path === "/mempool").length, 2);
+  // A wait over a minute is not waited for at all.
+  const long = relayTransport({
+    "/network/list": { file: "network-list.answer.json" },
+    "/network/configuration": { file: "network-configuration.answer.json" },
+    "/mempool": [{ ...limited, headers: { "retry-after": "120" } }],
+  });
+  const refused = await id.IdRelay.connect(pinned(), RELAY, { transport: long.transport });
+  const before = Date.now();
+  await assert.rejects(refused.request("mempool"), (error) => error.code === "RateLimited" && error.details.retryAfterSeconds === 120);
+  assert.ok(Date.now() - before < 1000);
+  assert.equal(long.sent.filter((request) => request.path === "/mempool").length, 1);
+});

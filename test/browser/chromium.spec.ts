@@ -67,6 +67,22 @@ test("every ownership proof vector runs in the browser", async ({ page }) => {
   expect(result["tally"]).toEqual({ matched: 112, divergent: 7 });
 });
 
+test("every vector of the IceRoot chain's formats and the three transactions run in the browser", async ({ page }) => {
+  const result = await report(page, "/test/contexts/chromium/id.html");
+  expect(result["failures"]).toEqual([]);
+  expect(result["ok"]).toBe(true);
+  expect(result["tally"]).toMatchObject({
+    "I02 transactions": 26,
+    "I03 signing payloads": 22,
+    "I01 records": 111,
+    "I07 records": 78,
+    "I09 records": 80,
+    "I10 records": 15,
+    "I14 records": 68,
+    "transactions signed and decoded": 3,
+  });
+});
+
 test("without 'wasm-unsafe-eval' init() fails with WasmLoadFailed", async ({ page }) => {
   const result = await report(page, "/no-wasm-eval/test/contexts/chromium/index.html");
   expect(result["ok"]).toBe(false);

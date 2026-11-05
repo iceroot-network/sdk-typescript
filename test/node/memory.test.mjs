@@ -128,3 +128,37 @@ test("a released Solar key leaves no copy of the key", () => {
 function entropyOf(phrase) {
   return mnemonicToEntropy(phrase, wordlist);
 }
+
+test("an ID key leaves no copy of its phrase or seed once it is made or released", () => {
+  const id = testSdk.id;
+  const idProfile = testSdk.profiles.idDevnet({ relays: ["http://127.0.0.1:1/api"] });
+  const phrase = "clean nice own erosion game hello beach side marble rescue civil airport song hand embody clay neutral leisure romance improve income genre work crouch";
+  const fromPhrase = id.IdKey.fromPhrase(phrase, idProfile, { account: 0, index: 1 });
+  assert.equal(occurrences(encode(phrase)), 0, "phrase");
+  assert.equal(fromPhrase.address("tice").startsWith("tice1"), true);
+  fromPhrase.release();
+
+  const seed = new Uint8Array(createHash("sha256").update("memory test seed").digest());
+  const secret = Uint8Array.from(seed);
+  const fromSeed = id.IdKey.fromSeed(seed);
+  assert.deepEqual([...seed], new Array(32).fill(0), "the caller's seed is wiped");
+  const transaction = id.IdBuilder.create(
+    id.IdChain.load(idProfile, {
+      name: "iceroot-devnet",
+      chainId: 27668,
+      hrp: "tice",
+      genesisHash: "5c97bf2648551e10290801149f85a3fdd5c874d9dc2b1522e834152fb2e6b0f5",
+      epoch: "2026-01-01T00:00:00Z",
+      token: { symbol: "ROOT", decimals: 18 },
+      slip44: 1,
+    }),
+    id.FeeSchedule.firstMilestone(),
+    fromSeed.address("tice"),
+    1n,
+  )
+    .burn(1n)
+    .sign(fromSeed);
+  assert.ok(transaction.bytes.length > 0);
+  fromSeed.release();
+  assert.equal(occurrences(secret), 0, "seed after the key is released");
+});
