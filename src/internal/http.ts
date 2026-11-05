@@ -54,10 +54,15 @@ interface Received extends Answer {
   readonly height: string | null;
   /** Its `Retry-After` in milliseconds, when it is whole seconds (see {@link retryAfterMs}). */
   readonly retryAfterMs: number | undefined;
+  /** The live response of an event stream, whose body was not read: only {@link Relays.openStream} asks for it. */
+  readonly live?: { readonly response: Response; readonly controller: AbortController | undefined };
 }
 
 /** The headers of an answer the Rust client reads. */
 const ANSWER_HEADERS = ["retry-after", "x-block-height"] as const;
+
+/** The headers the Rust client reads of the head of an event stream: its kind as well. */
+const STREAM_HEADERS = [...ANSWER_HEADERS, "content-type"] as const;
 
 /** The default allowance: the reference implementation's 100 requests per 60 seconds. */
 export const DEFAULT_RATE_LIMIT: RateLimit = { requests: 100, windowMs: 60_000 };
@@ -349,6 +354,57 @@ export class Relays {
     throw attempt.error;
   }
 
+  /**
+   * Sends `request` (a `GET` of an event stream) to `relay` and gives the body as it arrives. The
+   * head of the response is judged by `open` (the stream handle's `open`), which throws the typed
+   * error of a refusal; an HTTP 429 is waited out once, as {@link Relays.sendTo} does, and any other
+   * refusal, a redirect or a transport failure is thrown. The time allowed for the request covers
+   * the head only: a stream that is silent is the host's to judge, and `signal` ends it.
+   */
+  async openStream(
+    relay: string,
+    request: RequestJson,
+    open: (answer: Answer) => void,
+    signal?: AbortSignal,
+  ): Promise<StreamBody> {
+    for (let attempt = 0; ; attempt += 1) {
+      await this.#spend();
+      const answer = await this.#fetch(relay, request, { signal });
+      try {
+        open(answer);
+      } catch (error) {
+        this.#drop(answer);
+        if (error instanceof IceRootError && error.code === "RateLimited") {
+          const delay = retryDelay(attempt, answer.retryAfterMs ?? bodyWait(error), this.#retries, this.#host);
+          if (delay === undefined) {
+            throw error;
+          }
+          this.#budget?.blockFor(now(), delay);
+          if (this.#budget === undefined) {
+            await sleep(delay, signal);
+          }
+          continue;
+        }
+        throw error;
+      }
+      const live = answer.live;
+      if (live === undefined) {
+        throw new BadResponse(`${request.method} ${relay + request.target} did not answer with a stream`, { url: relay });
+      }
+      this.#answered = relay;
+      this.#note(answer.height);
+      return streamBody(live.response, live.controller);
+    }
+  }
+
+  /** Stops reading the body of a live response that is not used. */
+  #drop(answer: Received): void {
+    if (answer.live !== undefined) {
+      discard(answer.live.response.body);
+      answer.live.controller?.abort();
+    }
+  }
+
   /** Checks `relay`'s chain identity, once, when checks are required. */
   #identity(relay: string): Promise<void> {
     const identify = this.#identify;
@@ -433,12 +489,18 @@ export class Relays {
     }
   }
 
-  async #fetch(relay: string, request: RequestJson): Promise<Received> {
+  async #fetch(relay: string, request: RequestJson, stream?: { readonly signal: AbortSignal | undefined }): Promise<Received> {
     const headers: Record<string, string> = { ...this.#headers };
     for (const [name, value] of request.headers) {
       headers[name] = value;
     }
     const controller = typeof AbortController === "function" ? new AbortController() : undefined;
+    if (stream?.signal !== undefined) {
+      if (stream.signal.aborted) {
+        throw abortError(stream.signal);
+      }
+      stream.signal.addEventListener("abort", () => controller?.abort(), { once: true });
+    }
     const init: RequestInit & { maxRedirections: number } = {
       method: request.method,
       headers,
@@ -467,9 +529,13 @@ export class Relays {
         const message = `${request.method} ${url} answered with a redirect${status}, which the client does not follow`;
         throw new NodeUnavailable(message, { url });
       }
-      const body = await Promise.race([readBody(response, `${request.method} ${url}`, url, controller), timeout]);
+      // The body of an event stream is read by the caller, as it arrives.
+      const live = stream !== undefined && response.status === 200;
+      const body = live
+        ? new Uint8Array(0)
+        : await Promise.race([readBody(response, `${request.method} ${url}`, url, controller), timeout]);
       const pairs: [string, string][] = [];
-      for (const name of ANSWER_HEADERS) {
+      for (const name of stream === undefined ? ANSWER_HEADERS : STREAM_HEADERS) {
         const value = response.headers.get(name);
         if (value !== null) {
           pairs.push([name, value]);
@@ -481,6 +547,7 @@ export class Relays {
         body,
         height: response.headers.get("x-block-height"),
         retryAfterMs: retryAfterMs(response.headers.get("retry-after")),
+        ...(live ? { live: { response, controller } } : {}),
       };
     } catch (error) {
       if (error instanceof IceRootError) {
@@ -505,6 +572,64 @@ export class Relays {
       this.latestHeight = value;
     }
   }
+}
+
+/** The body of an event stream: the chunks as they arrive, and a way to stop reading. */
+export interface StreamBody {
+  /** The chunks of the body, ending when the connection does; a failure of the connection is thrown. */
+  readonly chunks: AsyncIterable<Uint8Array>;
+  /** Stops the transfer; the chunks end. Safe to call at any time, more than once. */
+  cancel(): void;
+}
+
+/** The body of the live `response` as a {@link StreamBody}. */
+function streamBody(response: Response, controller: AbortController | undefined): StreamBody {
+  const body: unknown = response.body;
+  let cancelled = false;
+  let reader: ReadableStreamDefaultReader<unknown> | undefined;
+  const cancel = (): void => {
+    cancelled = true;
+    if (reader !== undefined) {
+      Promise.resolve(reader.cancel()).catch(() => undefined);
+    } else {
+      discard(body);
+    }
+    controller?.abort();
+  };
+  async function* chunks(): AsyncGenerator<Uint8Array, void, undefined> {
+    try {
+      if (isWebStream(body)) {
+        reader = body.getReader();
+        try {
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done || cancelled) {
+              return;
+            }
+            yield chunkBytes(value);
+          }
+        } finally {
+          Promise.resolve(reader.cancel()).catch(() => undefined);
+        }
+      } else if (isAsyncIterable(body)) {
+        for await (const value of body) {
+          if (cancelled) {
+            return;
+          }
+          yield chunkBytes(value);
+        }
+      } else {
+        // A transport whose answers have no body to read in chunks: the whole of it, at the end.
+        yield new Uint8Array(await response.arrayBuffer());
+      }
+    } catch (error) {
+      if (cancelled) {
+        return;
+      }
+      throw error;
+    }
+  }
+  return { chunks: chunks(), cancel };
 }
 
 /** The wait in milliseconds a rate-limit error names (`details.retryAfterSeconds`), if it names one. */
