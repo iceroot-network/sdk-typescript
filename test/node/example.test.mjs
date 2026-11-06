@@ -4,6 +4,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import http from "node:http";
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -24,4 +25,36 @@ test("the example wallet type-checks and builds, and its build carries both WebA
   const page = readFileSync(join(EXAMPLE, "dist", "index.html"), "utf8");
   assert.match(page, /wasm-unsafe-eval/);
   assert.match(page, /connect-src &#39;self&#39; http:\/\/127\.0\.0\.1:27669/);
+});
+
+test("the example's dev server forwards /relay to the relay, which sends no CORS headers", { timeout: 120_000 }, async () => {
+  const seen = [];
+  const relay = http.createServer((request, response) => {
+    seen.push({ method: request.method, url: request.url });
+    response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ ok: true }));
+  });
+  await new Promise((done) => relay.listen(0, "127.0.0.1", done));
+  const origin = `http://127.0.0.1:${relay.address().port}`;
+  const previous = process.env.VITE_ICEROOT_RELAY;
+  process.env.VITE_ICEROOT_RELAY = `${origin}/api`;
+  const { createServer } = await import("vite");
+  const dev = await createServer({
+    root: EXAMPLE,
+    configFile: join(EXAMPLE, "vite.config.ts"),
+    logLevel: "silent",
+    server: { port: 0, host: "127.0.0.1", strictPort: false },
+  });
+  try {
+    await dev.listen();
+    const address = dev.httpServer.address();
+    const answer = await fetch(`http://127.0.0.1:${address.port}/relay/api/network/list`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    assert.equal(answer.status, 200);
+    assert.deepEqual(await answer.json(), { ok: true });
+    assert.deepEqual(seen, [{ method: "POST", url: "/api/network/list" }], "the relay saw the path under its own base, without /relay");
+  } finally {
+    await dev.close();
+    relay.close();
+    if (previous === undefined) delete process.env.VITE_ICEROOT_RELAY;
+    else process.env.VITE_ICEROOT_RELAY = previous;
+  }
 });

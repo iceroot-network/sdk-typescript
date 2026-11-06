@@ -22,7 +22,9 @@ function savedPin(): { chainId?: string; genesisHash?: string } {
 export async function openSession(): Promise<Session> {
   await init();     // the root module: recovery phrases
   await initId();   // the module of the chain's own formats
-  const url = import.meta.env.VITE_ICEROOT_RELAY ?? "http://127.0.0.1:27669/api";
+  const configured = import.meta.env.VITE_ICEROOT_RELAY ?? "http://127.0.0.1:27669/api";
+  // In development the page asks its own origin, which Vite forwards to the relay (vite.config.ts).
+  const url = import.meta.env.DEV ? `${location.origin}/relay${new URL(configured).pathname}` : configured;
   const profile = profiles.idDevnet({ relays: [url], ...savedPin() });
   const relay = await IdRelay.connect(profile, url);
   const live = relay.configuration;

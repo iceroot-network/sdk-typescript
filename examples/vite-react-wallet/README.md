@@ -18,7 +18,7 @@ Two habits to copy. A draft is built before any key is used, so the review shows
 
 ## Run it
 
-You need Node.js 22 or later and a devnet (see [Devnet](../../docs/devnet.md)); the wallet connects to `VITE_ICEROOT_RELAY`, by default `http://127.0.0.1:27669/api`. A relay sends no CORS headers, so a page on another origin reaches it through a proxy (Vite's `server.proxy`) or through the devnet's app-wiring endpoint.
+You need Node.js 22 or later and a devnet (see [Devnet](../../docs/devnet.md)); the wallet connects to `VITE_ICEROOT_RELAY`, by default `http://127.0.0.1:27669/api`. A relay sends no CORS headers, so a page on another origin reaches it through a proxy or through the devnet's app-wiring endpoint. `npm run example:dev` does the first: the page asks its own origin under `/relay` and the dev server (`server.proxy` in `vite.config.ts`) forwards the request to the relay named by `VITE_ICEROOT_RELAY`. A production build connects to `VITE_ICEROOT_RELAY` directly, so it is for a page served next to the relay or an endpoint that sends CORS headers; its page policy names that relay's origin.
 
 In this repository, after `npm install` and `npm run build` at its root:
 
