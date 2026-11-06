@@ -1,7 +1,7 @@
 /**
  * Ownership proofs of Solar addresses, version 1, through the plugin, exported as
- * `@iceroot-network/sdk/tauri/ownership`: the same format and functions as
- * `@iceroot-network/sdk/ownership`, with the Solar key held by the plugin.
+ * `@iceroot-network/sdk/tauri/legacy`: the same format and functions as
+ * `@iceroot-network/sdk/legacy`, with the Solar key held by the plugin.
  *
  * @module
  */

@@ -311,7 +311,7 @@ export interface SelectRequest {
   readonly mode: Mode;
   /** The voting account's address; part of the seed. */
   readonly account: string;
-  /** The network's vote rules, from {@link VoteRules.of}. */
+  /** The network's vote rules, such as {@link VoteRules.ICEROOT}. */
   readonly rules: VoteRules;
   /** The number of picks, from 20 to 53; {@link DEFAULT_PICKS} by default. */
   readonly count?: number;

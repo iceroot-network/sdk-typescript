@@ -1,5 +1,5 @@
 /**
- * The error of ownership proofs, exported by `@iceroot-network/sdk/ownership`. It is an
+ * The error of ownership proofs, exported by `@iceroot-network/sdk/legacy`. It is an
  * `IceRootError` with the Rust core's stable code and details, as the Rust SDK reports it.
  *
  * @module
