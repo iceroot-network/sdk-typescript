@@ -158,8 +158,10 @@
    * It asks `indexer.ensureIndexed(height)` again every `intervalMs` until `boundMs` has run out. The bound is
    * not chosen here: it is `env.indexerWaitMs`, which environment.mjs derives from the block time of the run
    * (two block times). When it runs out the wait FAILS, naming the case and the step that asked (`where()`
-   * returns { number, name }) and what the indexer had indexed; it is never a pass and never an excuse. Any
-   * other error of the indexer is not waited out: it is thrown at once.
+   * returns { number, name }) and what the indexer had indexed; it is never a pass and never an excuse. An
+   * answer that arrives after the bound has run out is not a pass either, however long the client took to give
+   * it (it waits out a rate limit, for one): the bound is on the whole wait. Any other error of the indexer is
+   * not waited out: it is thrown at once.
    *
    *   options: indexer, boundMs, intervalMs, where, and for the helper's own tests now and sleep
    */
@@ -181,6 +183,10 @@
       for (;;) {
         try {
           await indexer.ensureIndexed(height);
+          var took = now() - started;
+          if (took > boundMs) {
+            fail(who + ": the indexer reached height " + height + " only after " + took + " ms, beyond the bound of " + boundMs + " ms");
+          }
           return;
         } catch (error) {
           if (!isBehind(error)) {

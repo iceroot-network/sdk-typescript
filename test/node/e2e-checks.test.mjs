@@ -35,11 +35,12 @@ function behind(indexed, needed) {
 }
 
 /** An indexer that reaches `reaches` after `after` ms of the fake clock, and a waiter on that clock. */
-function fixture({ reaches, after, boundMs, intervalMs = 1000, where = { number: 7, name: "the declaration is read back" } }) {
+function fixture({ reaches, after, boundMs, intervalMs = 1000, takes = () => 0, where = { number: 7, name: "the declaration is read back" } }) {
   const clock = { time: 0, sleeps: [], asks: 0 };
   const indexer = {
     async ensureIndexed(height) {
       clock.asks += 1;
+      clock.time += takes(clock.asks);
       if (height > reaches || clock.time < after) {
         throw behind(Math.min(height - 1, reaches), height);
       }
@@ -94,6 +95,24 @@ test("an indexer that does not reach the height within the bound fails, naming t
   await assert.rejects(justLate.wait(22), /case 7, step "the declaration is read back": the indexer did not reach height 22/);
   const other = fixture({ reaches: 1, after: 0, boundMs: 2_000, where: { number: 12, name: "the transactions are in the search" } });
   await assert.rejects(other.wait(5), (error) => /^case 12, step "the transactions are in the search": /.test(error.message));
+});
+
+test("an answer that arrives after the bound is a failure, even when the indexer has the height", async () => {
+  // The first ask is slow (the client waited out a rate limit, say) and succeeds after the bound.
+  const slowFirst = fixture({ reaches: 22, after: 0, boundMs: 16_000, takes: () => 16_001 });
+  await assert.rejects(slowFirst.wait(22), (error) => {
+    assert.match(error.message, /^case 7, step "the declaration is read back": the indexer reached height 22 only after 16001 ms, beyond the bound of 16000 ms/);
+    return true;
+  });
+  assert.equal(slowFirst.clock.asks, 1, "it is not asked again after that");
+  // One answer "behind", then a second ask that takes 60 s and succeeds.
+  const slowSecond = fixture({ reaches: 22, after: 500, boundMs: 16_000, takes: (ask) => (ask === 1 ? 0 : 60_000) });
+  await assert.rejects(slowSecond.wait(22), /case 7, step "the declaration is read back": the indexer reached height 22 only after 61000 ms, beyond the bound of 16000 ms/);
+  assert.equal(slowSecond.clock.asks, 2);
+  // An answer that ends exactly at the end of the bound is still in time.
+  const exact = fixture({ reaches: 22, after: 0, boundMs: 16_000, takes: () => 16_000 });
+  await exact.wait(22);
+  assert.equal(exact.clock.asks, 1);
 });
 
 test("the wait never ends in a pass without the indexer: no bound is a failure, and another error is thrown at once", async () => {
