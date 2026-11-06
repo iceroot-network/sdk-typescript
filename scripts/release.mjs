@@ -172,7 +172,8 @@ function checkDirectory(dir, shown, tarball, modules) {
     sums,
     // Each module in the tarball's builds is the one attached on its own.
     module(file) {
-      const inTarball = execFileSync("tar", ["-xOzf", join(dir, tarball), `package/dist/web/${file}`]);
+      // The ID module is larger than execFileSync's default output limit of 1 MiB.
+      const inTarball = execFileSync("tar", ["-xOzf", join(dir, tarball), `package/dist/web/${file}`], { maxBuffer: 64 * 1024 * 1024 });
       const attached = readFileSync(join(dir, file));
       if (!inTarball.equals(attached)) {
         fail(`${file} attached on its own differs from the one in the tarball`);
