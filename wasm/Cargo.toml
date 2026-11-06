@@ -15,12 +15,12 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [features]
-# The package ships three WebAssembly modules, each built from this crate with default features off:
-# the core module (`--no-default-features --features core`: recovery phrases, the keystore, the
-# vote library and the profile), the ID module (`--no-default-features --features id`: the IceRoot
-# chain's own formats, ML-DSA-65 keys and the version 2 node API) and the legacy module
-# (`--no-default-features --features legacy`: the ownership proofs of Solar addresses, the only
-# code of the package with secp256k1). They share no state at run time. All are on by default so
+# The two packages ship three WebAssembly modules, each built from this crate with default features off.
+# @iceroot-network/sdk ships the core module (`--no-default-features --features core`: recovery phrases, the keystore, the
+# vote library and the profile) and the ID module (`--no-default-features --features id`: the IceRoot
+# chain's own formats, ML-DSA-65 keys and the version 2 node API); @iceroot-network/sdk-legacy
+# ships the legacy module (`--no-default-features --features legacy`: the ownership proofs of Solar
+# addresses, the only code with secp256k1). They share no state at run time. All are on by default so
 # that the native tests and examples see the whole crate.
 default = ["core", "id", "legacy"]
 core = []

@@ -52,5 +52,4 @@ impl ProfileHandle {
     pub(crate) fn profile(&self) -> &Profile {
         &self.profile
     }
-
 }

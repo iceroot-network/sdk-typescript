@@ -110,7 +110,7 @@ const WIPED_STACK_BYTES: usize = 256 * 1024;
 
 /// Overwrites with zeros the stack below the caller's frame.
 ///
-/// In WebAssembly the stack of Rust (and of the C code of libsecp256k1) lives in the module's
+/// In WebAssembly the stack of Rust (and of any C code linked into it) lives in the module's
 /// memory, and a function that returns leaves the contents of its frame there until later calls
 /// overwrite them. Hashing a phrase's checksum, deriving a key, signing and decrypting a keystore
 /// leave copies of secrets in such frames: a keystore's entropy, the bytes of a key that
@@ -200,9 +200,6 @@ mod tests {
         assert!(key.address().unwrap().starts_with('S'));
         key.release();
         assert_eq!(key.address().unwrap_err().code(), "KeyReleased");
-        assert_eq!(
-            ownership_call("nonce", "", "", 0.0).unwrap().len(),
-            64
-        );
+        assert_eq!(ownership_call("nonce", "", "", 0.0).unwrap().len(), 64);
     }
 }
