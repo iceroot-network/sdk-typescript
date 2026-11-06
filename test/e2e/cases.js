@@ -297,12 +297,15 @@
 
     async function until(what, read) {
       var deadline = Date.now() + env.txTimeoutMs;
-      for (;;) {
+      for (var attempt = 1; ; attempt += 1) {
         var value = await read();
         if (value) {
           return value;
         }
-        checkBound(await tip());
+        // The node allows 100 requests a minute: the tip is asked for on every fourth poll only.
+        if (attempt % 4 === 0) {
+          checkBound(await tip());
+        }
         if (Date.now() > deadline) {
           fail("timed out after " + env.txTimeoutMs / 1000 + " s waiting for " + what);
         }
@@ -339,11 +342,12 @@
       var builder = id.IdBuilder.create(chain, schedule, address, nonce, options.builder || {});
       var draft = make(builder, nonce);
       var transaction = draft.sign(options.signers || key);
+      var submittedAt = await tip();
       var answer = await relay.request("submit", { transactions: [transaction.hex] });
       var accepted = answer.accepted.some(function (entry) {
         return entry.hash === draft.id;
       });
-      var result = { address: address, nonce: nonce, draft: draft, transaction: transaction, answer: answer, accepted: accepted, key: key };
+      var result = { address: address, nonce: nonce, draft: draft, transaction: transaction, answer: answer, accepted: accepted, key: key, submittedAt: submittedAt };
       if (!accepted && !options.allowRefusal) {
         var why = answer.invalid.length > 0 ? JSON.stringify(answer.invalid[0].error) : JSON.stringify(answer.excess);
         fail("the node did not accept " + draft.id + ": " + why);
@@ -362,6 +366,20 @@
       });
       sent.height = facts.block_identifier.index;
       return facts;
+    }
+
+    /** The transaction `sent` as the node shows it in its block, found by reading the blocks from where it was submitted. */
+    async function findTransaction(sent) {
+      for (var height = Math.max(sent.submittedAt, 1); height <= sent.height; height += 1) {
+        var answer = await relay.request("block", { block: { index: height } });
+        var found = (answer.block.transactions || []).filter(function (entry) {
+          return entry.transaction_identifier.hash === sent.draft.id;
+        })[0];
+        if (found) {
+          return found;
+        }
+      }
+      fail("the transaction " + sent.draft.id + " is in none of the blocks " + sent.submittedAt + " to " + sent.height);
     }
 
     /** Sends a transaction and waits until it is in a block. */
@@ -590,6 +608,37 @@
       return "fee " + result.sent.draft.summary.fee + " base units at height " + result.sent.height;
     });
 
+    // (Case 12's stream step runs here, while the chain still forges; it is recorded under case 12.)
+    await step(12, "the event stream resumes from its cursor after a disconnect, with no gap and no repeat", { chain: true, needs: ["indexer"] }, async function () {
+      // The stream is live: it is read while the chain still forges, so this step runs early.
+      var left = env.maxHeight - (await tip());
+      if (left < 12) {
+        throw new BoundReached(state.tip, env.maxHeight);
+      }
+      var ids = [];
+      var cursor;
+      for (var connection = 0; connection < 2; connection += 1) {
+        var stream = indexer.events(cursor, { signal: AbortSignal.timeout(Math.max(env.txTimeoutMs, 90000)) });
+        var seen = 0;
+        for await (var output of stream) {
+          if (output.kind === "event" && output.id !== null) {
+            ids.push(BigInt(output.id));
+            seen += 1;
+            if (seen === 3) {
+              break;
+            }
+          }
+        }
+        cursor = stream.cursor;
+        expect(cursor !== undefined, "the stream has no cursor after its events");
+      }
+      expectEqual(ids.length, 6, "events read over two connections");
+      for (var k = 1; k < ids.length; k += 1) {
+        expectEqual(ids[k] - ids[k - 1], 1n, "the step between event " + ids[k - 1] + " and " + ids[k]);
+      }
+      return "events " + ids[0] + " to " + ids[ids.length - 1];
+    });
+
     // ============================================================================================
     // Case 4: transfers and fee edges
     // ============================================================================================
@@ -616,17 +665,9 @@
     await step(4, "a transfer to one recipient with a memo", { chain: true, needs: ["alice"], provides: "four-memo" }, async function () {
       var result = await transferFrom(alice, bob.address(hrp), ROOT + ROOT / 2n, { builder: { memo: "e2e memo " + ctx.label } });
       exactMove(result, ROOT + ROOT / 2n, "transfer with a memo");
-      var found = await relay.request("blockTransaction", {
-        block: await blockOf(result.sent.height),
-        transaction: result.sent.draft.id,
-      });
-      expectEqual(found.transaction.metadata.memo, "e2e memo " + ctx.label, "the memo on the chain");
+      var found = await findTransaction(result.sent);
+      expectEqual(found.metadata.memo, "e2e memo " + ctx.label, "the memo on the chain");
     });
-
-    async function blockOf(height) {
-      var block = await relay.request("block", { block: { index: height } });
-      return { index: block.block.block_identifier.index, hash: block.block.block_identifier.hash };
-    }
 
     await step(4, "a transfer to 256 recipients", { chain: true, needs: ["alice"], provides: "four-wide" }, async function () {
       var outputs = [];
@@ -1054,31 +1095,6 @@
       }
       expectEqual(missing.length, 0, "transactions the indexer does not show (" + missing.join(", ") + ")");
       return state.sent.length + " transactions found";
-    });
-
-    await step(12, "the event stream resumes from its cursor after a disconnect, with no gap and no repeat", { chain: true, needs: ["indexer"] }, async function () {
-      var ids = [];
-      var cursor;
-      for (var connection = 0; connection < 2; connection += 1) {
-        var stream = indexer.events(cursor, { signal: AbortSignal.timeout(Math.max(env.txTimeoutMs, 90000)) });
-        var seen = 0;
-        for await (var output of stream) {
-          if (output.kind === "event" && output.id !== null) {
-            ids.push(BigInt(output.id));
-            seen += 1;
-            if (seen === 3) {
-              break;
-            }
-          }
-        }
-        cursor = stream.cursor;
-        expect(cursor !== undefined, "the stream has no cursor after its events");
-      }
-      expectEqual(ids.length, 6, "events read over two connections");
-      for (var k = 1; k < ids.length; k += 1) {
-        expectEqual(ids[k] - ids[k - 1], 1n, "the step between event " + ids[k - 1] + " and " + ids[k]);
-      }
-      return "events " + ids[0] + " to " + ids[ids.length - 1];
     });
 
     // ============================================================================================
