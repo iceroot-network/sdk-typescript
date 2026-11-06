@@ -67,7 +67,8 @@ test("the end-to-end run in Chromium", async ({ page }) => {
     page.on("console", (message) => {
       if (message.type() === "error") {
         const from = message.worker()?.url() ?? "";
-        const aboutProbe = `${message.text()} ${message.location().url}`.includes("/relay/network/list");
+        // The report names the probed address, or only the policy that refused it.
+        const aboutProbe = `${message.text()} ${message.location().url}`.includes("/relay/network/list") || /Content Security Policy|ERR_BLOCKED_BY_CSP/i.test(message.text());
         if (from.endsWith("/sandboxed/test/e2e/signer-worker.js") && aboutProbe) {
           probeRefusals.push(message.text());
         } else {
