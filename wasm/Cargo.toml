@@ -15,26 +15,27 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [features]
-# The package ships two WebAssembly modules, each built from this crate with default features off:
-# the core module (`--no-default-features --features core`: wallets, legacy-format keys and
-# transactions, the node API, the keystore, ownership proofs, the vote library) and the ID module
-# (`--no-default-features --features id`: the IceRoot chain's own formats, ML-DSA-65 keys and the
-# version 2 node API). They share no state at run time. Both are on by default so that the native
-# tests and examples see the whole crate.
-default = ["core", "id"]
+# The package ships three WebAssembly modules, each built from this crate with default features off:
+# the core module (`--no-default-features --features core`: recovery phrases, the keystore, the
+# vote library and the profile), the ID module (`--no-default-features --features id`: the IceRoot
+# chain's own formats, ML-DSA-65 keys and the version 2 node API) and the legacy module
+# (`--no-default-features --features legacy`: the ownership proofs of Solar addresses, the only
+# code of the package with secp256k1). They share no state at run time. All are on by default so
+# that the native tests and examples see the whole crate.
+default = ["core", "id", "legacy"]
 core = []
 id = ["iceroot-sdk-bindings/id"]
+legacy = ["iceroot-sdk-bindings/legacy", "dep:secp256k1"]
 # Test seam: reproducible signatures for the cross-checks against native Rust. Only the test build
 # of the package enables it; the published build never does.
-fixed-aux = ["iceroot-sdk/fixed-aux", "iceroot-sdk-bindings/fixed-aux"]
+fixed-aux = ["iceroot-sdk-bindings/fixed-aux"]
 # Test seam: the keystore vectors' own salts and nonces and their lowered parameter floor, so that
 # every keystore vector runs in WebAssembly. It turns on the keystore's test-only feature, which no
 # build that ships may enable. Only the test build of the package enables it.
 keystore-testing = ["iceroot-sdk-bindings/keystore-testing"]
 
 [dependencies]
-# The SDK's Rust core. Every key, address, signature and transaction comes from it, and through it
-# from heartwood-crypto. Until sdk-rust has a tagged release, the bindings build against a checkout
+# The SDK's Rust crates. Until sdk-rust has a tagged release, the bindings build against a checkout
 # of sdk-rust next to this repository.
 iceroot-sdk = { path = "../../sdk-rust/crates/iceroot-sdk", features = ["serde", "keystore"] }
 # The boundary the SDK's bindings share: arguments read and answers written in the JSON forms of
@@ -46,25 +47,16 @@ serde_json = { version = "1", features = ["preserve_order"] }
 wasm-bindgen = "=0.2.129"
 zeroize = "1.9"
 
-# WebAssembly only: randomness from crypto.getRandomValues, and libsecp256k1's small precomputed
-# tables. Signatures and keys are identical with either table size; native builds keep the default.
+# WebAssembly only: randomness from crypto.getRandomValues, and (legacy module only) libsecp256k1's
+# small precomputed tables. Signatures and keys are identical with either table size; native builds
+# keep the default.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 getrandom = { version = "0.4", features = ["wasm_js"] }
-secp256k1 = { version = "=0.33.1", default-features = false, features = ["std", "lowmemory"] }
+secp256k1 = { version = "=0.33.1", default-features = false, features = ["std", "lowmemory"], optional = true }
 
 [dev-dependencies]
 hex = "0.4"
 sha2 = "0.11"
-
-# Prints the native Rust results that every JavaScript context must reproduce.
-[[example]]
-name = "vectors"
-required-features = ["fixed-aux"]
-
-# The native side of the differential test (scripts/check-differential.mjs).
-[[example]]
-name = "differential"
-required-features = ["core", "fixed-aux"]
 
 # Prints the native results of the IceRoot chain's builders that every JavaScript context must
 # reproduce (scripts/check-vectors.mjs).

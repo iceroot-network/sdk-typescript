@@ -1,4 +1,5 @@
-//! Ownership proofs of Solar addresses, version 1: the SDK core's `ownership` module.
+//! Ownership proofs of Solar addresses, version 1: the legacy proof package (the module of the
+//! package built with the feature `legacy`).
 //!
 //! A holder proves control of a Solar mainnet address by signing a fixed nine-line message that
 //! names the address and an IceRoot account, as the IceRoot Legacy Signer does. These functions
@@ -7,10 +8,10 @@
 //! A Solar key is held in WebAssembly memory like an account's key: JavaScript receives its
 //! address and public key, [`SolarKeyHandle::release`] wipes it, and a passphrase given as bytes
 //! is overwritten with zeros whatever the outcome. The message functions share one export,
-//! [`ownership_call`], which keeps the module small. Refusals are the core's `InvalidProof` with
+//! [`ownership_call`], which keeps the module small. Refusals are the package's `InvalidProof` with
 //! its `reason`; an argument of the wrong shape is `InvalidArgument`.
 
-use iceroot_sdk_bindings::ownership::{self, ProofKey};
+use iceroot_sdk_bindings::legacy::{self, ProofKey};
 use wasm_bindgen::prelude::wasm_bindgen;
 
 use crate::error::Result;
@@ -68,7 +69,7 @@ impl SolarKeyHandle {
     /// As [`SolarKeyHandle::sign_proof`], with these 32 auxiliary bytes.
     #[wasm_bindgen(js_name = signProofWithAux)]
     pub fn sign_proof_with_aux(&self, message: &str, now_ms: f64, aux: &[u8]) -> Result<String> {
-        let aux = iceroot_sdk_bindings::draft::fixed_aux(aux)?;
+        let aux = legacy::fixed_aux(aux)?;
         self.key.sign_proof_with(message, now_ms, aux)
     }
 }
@@ -78,5 +79,5 @@ impl SolarKeyHandle {
 /// `from-signature`, `verify` and `from-json`.
 #[wasm_bindgen(js_name = ownershipCall)]
 pub fn ownership_call(operation: &str, first: &str, second: &str, now_ms: f64) -> Result<String> {
-    ownership::ownership_call(operation, first, second, now_ms)
+    legacy::ownership_call(operation, first, second, now_ms)
 }
