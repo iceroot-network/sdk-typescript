@@ -1275,10 +1275,11 @@
 
     await step(12, "the transactions of the earlier cases are in the indexer's search", { chain: true, needs: ["vote", "indexer"] }, async function () {
       // The search shows a transaction once the indexer has indexed its block: wait for the highest block of any
-      // transaction the earlier cases sent (the tip when one of them has no block recorded).
-      var wanted = 0;
+      // transaction the earlier cases sent (the tip when one of them has no block recorded) and for the tip as it
+      // is now, so an indexer that has stalled behind the node fails here and does not pass.
+      var wanted = await tip();
       for (var h = 0; h < state.sent.length; h += 1) {
-        wanted = Math.max(wanted, state.sent[h].height === undefined ? await tip() : state.sent[h].height);
+        wanted = Math.max(wanted, state.sent[h].height === undefined ? 0 : state.sent[h].height);
       }
       await waitIndexed(wanted);
       var missing = [];

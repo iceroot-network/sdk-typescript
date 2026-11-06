@@ -122,6 +122,17 @@ test("an indexer that never reaches the block fails the steps that need it, nami
   assert.equal(report.cases["12"].status, "FAIL");
 });
 
+test("an indexer that has stalled behind the node's tip fails the search step of case 12, naming the case and the step", async () => {
+  const { report } = await runAgainstModel({ indexerStopsAtLastTransaction: true }, { indexerWaitMs: 150 });
+  const search = report.cases["12"].steps.find((entry) => entry.name.includes("in the indexer's search"));
+  assert.equal(search.status, "FAIL");
+  assert.match(search.detail, /^case 12, step "the transactions of the earlier cases are in the indexer's search": the indexer did not reach height \d+ within 150 ms/);
+  // The steps of case 7 only need the block of their own transaction, which the stalled indexer has indexed.
+  for (const text of ["/validator/declarations", "VoteSnapshot.fromIndexer"]) {
+    assert.equal(report.cases["7"].steps.find((entry) => entry.name.includes(text)).status, "PASS", text);
+  }
+});
+
 test("the steps that submit a transaction to be refused announce themselves to the console check, and the model refuses the submissions two of the table's entries expect", async () => {
   const check = new ConsoleCheck();
   const announced = [];

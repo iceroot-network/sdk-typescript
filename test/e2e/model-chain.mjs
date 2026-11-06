@@ -14,7 +14,7 @@ const ROOT_UNIT = 10n ** 18n;
 const ZERO = "0".repeat(64);
 
 /** The model's transport: a function with the shape of `fetch`, and the state behind it. */
-export function modelChain({ id, phrase, fixtures, seeds, genesisHash, indexerReadsPerBlock }) {
+export function modelChain({ id, phrase, fixtures, seeds, genesisHash, indexerReadsPerBlock, indexerStopsAtLastTransaction }) {
   const read = (name) => JSON.parse(readFileSync(join(fixtures, name), "utf8"));
   const configuration = read("network-configuration.full-milestone.answer.json");
   const feesFixture = read("network-fees.answer.json");
@@ -42,8 +42,11 @@ export function modelChain({ id, phrase, fixtures, seeds, genesisHash, indexerRe
   const model = { requests: 0, streams: 0, accounts, names, blocks, pool, refusals: [] };
   // The indexer follows the node at once, unless `indexerReadsPerBlock` says it takes that many status reads to
   // index one more block (Infinity: it never indexes another block). It then lags behind, as a real one does.
+  // With `indexerStopsAtLastTransaction` it indexes no block after the last one that holds a transaction (it has
+  // stalled there while the node goes on).
   let indexed = 1;
   let statusReads = 0;
+  let lastTransactionBlock = 1;
 
   const hashOf = (index) => (index === 1 ? genesisHash : index.toString(16).padStart(64, "0"));
   const tipIdentifier = () => ({ index: blocks.at(-1).index, hash: blocks.at(-1).hash });
@@ -140,6 +143,9 @@ export function modelChain({ id, phrase, fixtures, seeds, genesisHash, indexerRe
       });
     }
     blocks.push(block);
+    if (block.transactions.length > 0) {
+      lastTransactionBlock = index;
+    }
     const at = { index: block.index, hash: block.hash };
     events.push({ id: events.length + 1, name: "block.applied", data: { network_identifier: network, block_identifier: at, timestamp: 1767225600000 + index * 8000, number_of_transactions: block.transactions.length } });
     block.transactions.forEach((entry, position) => {
@@ -282,6 +288,9 @@ export function modelChain({ id, phrase, fixtures, seeds, genesisHash, indexerRe
           indexed = tip.index;
         } else if (indexed < tip.index && statusReads % indexerReadsPerBlock === 0) {
           indexed += 1;
+        }
+        if (indexerStopsAtLastTransaction) {
+          indexed = Math.min(indexed, lastTransactionBlock);
         }
         const own = { index: indexed, hash: hashOf(indexed) };
         return { body: { ...status, genesis_hash: genesisHash, indexed_block_identifier: own, relay: { tip_index: tip.index, synced: true }, events: { oldest_id: 1, newest_id: tip.index } } };
