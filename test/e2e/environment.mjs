@@ -17,6 +17,9 @@ export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..")
 /** The bound of a short chain: its rounds, and the most a named exception may ask for. */
 export const ROUNDS = Object.freeze({ standard: 2, exceptionMost: 5 });
 
+/** Blocks in a round of the chain. Another value is allowed only with a named exception. */
+export const SLOTS_PER_ROUND = 53;
+
 /** What the recorded answers of the dry run describe (test/fixtures/v2). */
 export const RECORDED = Object.freeze({
   chainId: "27668",
@@ -29,6 +32,7 @@ const PREFIX = "ICEROOT_E2E_";
 export const NAMES = Object.freeze({
   MODE: "live (default) or dry: dry never contacts a chain",
   RELAY: "the relay's URL with its API base path, for example http://127.0.0.1:27669/api (live)",
+  OTHER_RELAYS: "comma-separated URLs of the devnet's other relays; case 1 holds each to the same chain (the gate run names them all)",
   INDEXER: "the indexer's URL with its API base path (live)",
   CHAIN_ID: "the chain id the devnet serves, a decimal number (live)",
   GENESIS_HASH: "the genesis hash of the devnet, 64 lowercase hex digits (live)",
@@ -42,17 +46,18 @@ export const NAMES = Object.freeze({
   ENDPOINT: "the URL of the app-wiring endpoint with its API base path; case 16 repeats the connection through it",
   ENDPOINT_TOKEN: "the bearer token of the endpoint (a secret: an environment file that holds it must not be readable by others)",
   ROUNDS: "the rounds the chain may run, 2 unless a named exception asks for more (at most 5)",
-  ROUNDS_EXCEPTION: "the name of the exception that allows more than 2 rounds",
+  ROUNDS_EXCEPTION: "the name of the exception that allows more than 2 rounds, or another number of slots in a round",
   SLOT_SECONDS: "seconds in a slot (default 8)",
-  SLOTS_PER_ROUND: "blocks in a round (default 53)",
-  MAX_HEIGHT: "the last height the chain may reach (default 1 + rounds * slots per round)",
+  SLOTS_PER_ROUND: "blocks in a round: 53, another number only with a named exception",
+  MAX_HEIGHT: "the last height the run may see; it can lower the bound (default and most: 1 + rounds * slots per round)",
   TX_TIMEOUT_SECONDS: "how long a transaction may wait for its block (default 120)",
   POLL_MS: "milliseconds between two polls of the node (default 2500; the node allows 100 requests a minute)",
   RUST_DIR: "the sdk-rust checkout the native run uses (default ../sdk-rust next to this repository)",
   GO_DIR: "the sdk-go checkout whose sign-in tests run as the Go leg of case 14; without it that leg is NOT RUN",
   ARTIFACTS: "the directory the run writes its results and artifacts to (the Makefile names one)",
   ALLOW_LIST: "the allow-list of cells that may be NOT RUN (default test/e2e/allow-list.json)",
-  STRICT: "1: ignore the allow-list (the gate run)",
+  STRICT: "1: ignore the allow-list (the gate run); refused with MODE=dry",
+  RUN_ID: "set by the run itself, a new one for every run, and stamped on every result; never read from a file",
 });
 
 export class EnvironmentError extends Error {
@@ -85,6 +90,9 @@ export function readEnvironmentFile(file) {
     }
     if (!name.startsWith(PREFIX) || !(name.slice(PREFIX.length) in NAMES)) {
       throw new EnvironmentError(`${file}:${index + 1}: ${name} is not a name of the end-to-end environment`);
+    }
+    if (name === `${PREFIX}RUN_ID`) {
+      throw new EnvironmentError(`${file}:${index + 1}: ${name} is set by the run itself, not by a file`);
     }
     pairs[name] = value;
   });
@@ -166,15 +174,35 @@ export function settingsFrom(source, file = {}, { root = ROOT } = {}) {
   const live = mode === "live";
   const rounds = roundsFrom(get("ROUNDS"), get("ROUNDS_EXCEPTION"));
   const slotSeconds = integer(get("SLOT_SECONDS"), "SLOT_SECONDS", { min: 1, max: 600, fallback: 8 });
-  const slotsPerRound = integer(get("SLOTS_PER_ROUND"), "SLOTS_PER_ROUND", { min: 1, max: 10000, fallback: 53 });
-  const maxHeight = integer(get("MAX_HEIGHT"), "MAX_HEIGHT", { min: 2, fallback: 1 + rounds * slotsPerRound });
+  const excepted = get("ROUNDS_EXCEPTION") !== undefined && get("ROUNDS_EXCEPTION").trim() !== "";
+  const slotsPerRound = integer(get("SLOTS_PER_ROUND"), "SLOTS_PER_ROUND", { min: 1, max: 10000, fallback: SLOTS_PER_ROUND });
+  if (slotsPerRound !== SLOTS_PER_ROUND && !excepted) {
+    throw new EnvironmentError(
+      `${PREFIX}SLOTS_PER_ROUND is ${SLOTS_PER_ROUND}; another value widens the bound of the short run and needs a named exception in ${PREFIX}ROUNDS_EXCEPTION`,
+    );
+  }
+  // The bound of the run. MAX_HEIGHT may only lower it.
+  const boundHeight = 1 + rounds * slotsPerRound;
+  const maxHeight = integer(get("MAX_HEIGHT"), "MAX_HEIGHT", { min: 2, max: boundHeight, fallback: boundHeight });
+  if (get("STRICT") === "1" && !live) {
+    throw new EnvironmentError(`${PREFIX}STRICT=1 is the gate run and needs ${PREFIX}MODE=live; a dry run is never a gate result`);
+  }
 
   let chainId = get("CHAIN_ID");
   let genesisHash = get("GENESIS_HASH");
   let relay;
   let indexer;
+  let otherRelays = [];
   if (live) {
     relay = url(get("RELAY"), "RELAY");
+    if (get("OTHER_RELAYS") !== undefined) {
+      otherRelays = get("OTHER_RELAYS")
+        .split(",")
+        .map((entry) => url(entry.trim(), "OTHER_RELAYS"));
+      if (new Set([relay, ...otherRelays]).size !== otherRelays.length + 1) {
+        throw new EnvironmentError(`${PREFIX}OTHER_RELAYS names a relay twice, or the relay of ${PREFIX}RELAY again`);
+      }
+    }
     indexer = url(get("INDEXER"), "INDEXER");
     if (chainId === undefined || !/^(0|[1-9][0-9]{0,19})$/.test(chainId) || BigInt(chainId) > 0xffff_ffff_ffff_ffffn) {
       throw new EnvironmentError(`${PREFIX}CHAIN_ID is a decimal chain id (at most 2^64 - 1)`);
@@ -226,6 +254,7 @@ export function settingsFrom(source, file = {}, { root = ROOT } = {}) {
     mode,
     live,
     relay,
+    otherRelays,
     indexer,
     chainId,
     genesisHash,
@@ -240,6 +269,8 @@ export function settingsFrom(source, file = {}, { root = ROOT } = {}) {
     slotSeconds,
     slotsPerRound,
     maxHeight,
+    boundHeight,
+    runId: source[`${PREFIX}RUN_ID`] === "" ? undefined : source[`${PREFIX}RUN_ID`],
     txTimeoutMs: integer(get("TX_TIMEOUT_SECONDS"), "TX_TIMEOUT_SECONDS", { min: 10, max: 3600, fallback: 120 }) * 1000,
     pollMs: integer(get("POLL_MS"), "POLL_MS", { min: 500, max: 60000, fallback: 2500 }),
     rustDir: get("RUST_DIR") === undefined ? join(root, "..", "sdk-rust") : resolve(root, get("RUST_DIR")),
@@ -260,7 +291,7 @@ export function settingsFromProcess(env = process.env, options = {}) {
 export function describe(settings) {
   const lines = [
     `mode            ${settings.mode}${settings.live ? "" : " (recorded answers, no chain is contacted)"}`,
-    `relay           ${settings.relay ?? "(not used)"}`,
+    `relay           ${settings.relay ?? "(not used)"}${settings.otherRelays.length > 0 ? `, and ${settings.otherRelays.length} more: ${settings.otherRelays.join(", ")}` : ""}`,
     `indexer         ${settings.indexer ?? "(not used)"}`,
     `chain id        ${settings.chainId}`,
     `genesis hash    ${settings.genesisHash}`,
@@ -268,7 +299,7 @@ export function describe(settings) {
     `funding         node ${settings.funders.node}, chromium ${settings.funders.chromium}, rust ${settings.funders.rust} (address index of account 0)`,
     `validators      node ${settings.validators.node}, chromium ${settings.validators.chromium}`,
     `endpoint        ${settings.endpoint === undefined ? "(not set: the endpoint leg of case 16 is NOT RUN)" : `${settings.endpoint}, token ${settings.endpointToken === undefined ? "not set" : "set"}`}`,
-    `bound           ${settings.rounds} rounds of ${settings.slotsPerRound} slots of ${settings.slotSeconds} s, last height ${settings.maxHeight}${settings.roundsException ? ` (exception: ${settings.roundsException})` : ""}`,
+    `bound           ${settings.rounds} rounds of ${settings.slotsPerRound} slots of ${settings.slotSeconds} s, last height ${settings.maxHeight} of ${settings.boundHeight}${settings.roundsException ? ` (exception: ${settings.roundsException})` : ""}`,
     `waits           a transaction waits at most ${settings.txTimeoutMs / 1000} s, polls every ${settings.pollMs} ms`,
     `native Rust     ${settings.rustDir}`,
     `Go              ${settings.goDir ?? "(GO_DIR not set: the Go leg of case 14 is NOT RUN)"}`,

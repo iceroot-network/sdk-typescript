@@ -16,6 +16,14 @@ import { EnvironmentError, ROOT, settingsFromProcess } from "./environment.mjs";
 
 const MATRIX = JSON.parse(readFileSync(join(ROOT, "test", "e2e", "matrix.json"), "utf8"));
 
+/** Names a run writes into its artifacts directory; a directory holding any of them is not a new directory. */
+export const RUN_FILES = [/^results-.*\.json$/, /^typescript-.*\.json$/, /^summary\./i, /^run\.log$/, /^RUN-ID$/];
+
+/** The names in `names` that an earlier run left behind. */
+export function leftovers(names) {
+  return names.filter((name) => RUN_FILES.some((pattern) => pattern.test(name)));
+}
+
 /** Reads results-<runner>.json for each runner of the matrix from `directory`. */
 export function readResults(directory) {
   const results = {};
@@ -71,13 +79,14 @@ function metaCell(results, settings) {
     steps.push({ name: "the chain stayed within the bound of the short run", status: "NOT RUN", reason: "chain", detail: "the dry run has no chain" });
   } else {
     const tips = ["node", "chromium", "rust"].flatMap((runner) => (results[runner]?.tips ?? []).filter((tip) => tip.height !== undefined).map((tip) => ({ runner, ...tip })));
-    const over = tips.filter((tip) => tip.height > settings.maxHeight);
+    const limit = settings.boundHeight ?? settings.maxHeight;
+    const over = tips.filter((tip) => tip.height > limit);
     steps.push(
       tips.length === 0
         ? { name: "the chain stayed within the bound of the short run", status: "NOT RUN", reason: "chain", detail: "no run recorded a height" }
         : over.length === 0
-          ? { name: "the chain stayed within the bound of the short run", status: "PASS", detail: `highest ${Math.max(...tips.map((tip) => tip.height))} of ${settings.maxHeight} (${settings.rounds} rounds)` }
-          : { name: "the chain stayed within the bound of the short run", status: "FAIL", detail: `${over[0].runner} saw height ${over[0].height}, the last is ${settings.maxHeight}` },
+          ? { name: "the chain stayed within the bound of the short run", status: "PASS", detail: `highest ${Math.max(...tips.map((tip) => tip.height))} of ${limit} (${settings.rounds} rounds)` }
+          : { name: "the chain stayed within the bound of the short run", status: "FAIL", detail: `${over[0].runner} saw height ${over[0].height}, the last is ${limit}` },
     );
   }
   return steps;
@@ -87,7 +96,18 @@ function metaCell(results, settings) {
  * The verdict of a run. `results` is { runner: report }, `allow` the allow-list entries. Returns the
  * cells, the totals and the exit status.
  */
-export function judge({ settings, results, allow }) {
+export function judge({ settings, results: found, allow }) {
+  // A result counts only when it carries the id of this run: a file an earlier run left, or one that
+  // was written by hand, is the same as no result.
+  const results = {};
+  const foreign = {};
+  for (const [runner, report] of Object.entries(found)) {
+    if (typeof settings.runId === "string" && settings.runId !== "" && report?.runId === settings.runId) {
+      results[runner] = report;
+    } else {
+      foreign[runner] = report?.runId === undefined ? "carries no run id" : "belongs to another run";
+    }
+  }
   const cells = [];
   for (const entry of MATRIX.cases) {
     for (const runner of entry.runners) {
@@ -97,7 +117,14 @@ export function judge({ settings, results, allow }) {
       if (runner === "meta" && entry.case === 16) {
         steps = metaCell(results, settings);
       } else if (report === undefined) {
-        steps = [{ name: "the runner produced no result", status: "NOT RUN", reason: "no result", detail: `results-${runner}.json is missing` }];
+        steps = [
+          {
+            name: "the runner produced no result",
+            status: "NOT RUN",
+            reason: "no result",
+            detail: foreign[runner] === undefined ? `results-${runner}.json is missing` : `results-${runner}.json ${foreign[runner]}: it is not a result of this run`,
+          },
+        ];
       } else if (report.error !== undefined) {
         steps = [{ name: "the runner stopped before its cases", status: "FAIL", detail: report.error }];
       } else {
@@ -146,7 +173,7 @@ export function render(verdict) {
   lines.push(`# End-to-end results (${verdict.mode}${verdict.strict ? ", strict" : ""})`, "");
   lines.push("| case | runner | status | steps run | note |", "|---|---|---|---|---|");
   for (const cell of verdict.cells) {
-    const note = cell.status === "PASS" ? "" : cell.status === "FAIL" ? cell.steps.filter((s) => s.status === "FAIL").map((s) => `${s.name}: ${s.detail}`).join("; ") : cell.allowed ? `allowed: ${cell.excuse.join("; ")}` : `not run (${cell.reasons.join(", ")})`;
+    const note = cell.status === "PASS" ? "" : cell.status === "FAIL" ? cell.steps.filter((s) => s.status === "FAIL").map((s) => `${s.name}: ${s.detail}`).join("; ") : cell.allowed ? `allowed: ${cell.excuse.join("; ")}` : `not run (${cell.reasons.join(", ")})${cell.reasons.includes("no result") && cell.steps[0]?.detail ? `: ${cell.steps[0].detail}` : ""}`;
     lines.push(`| ${cell.case} | ${cell.runner} | ${cell.status}${cell.allowed ? " (allowed)" : ""} | ${cell.ran} of ${cell.total} | ${note.replaceAll("|", "/")} |`);
   }
   const t = verdict.totals;
@@ -165,7 +192,13 @@ if (isMain) {
     if (settings.artifacts === undefined) {
       throw new EnvironmentError("ICEROOT_E2E_ARTIFACTS is not set");
     }
-    const verdict = judge({ settings, results: readResults(settings.artifacts), allow: settings.strict ? [] : readAllowList(settings.allowList) });
+    // Run by hand over a finished run: its id is the one run.mjs wrote beside the results.
+    const idFile = join(settings.artifacts, "RUN-ID");
+    const runId = settings.runId ?? (existsSync(idFile) ? readFileSync(idFile, "utf8").trim() : undefined);
+    if (runId === undefined || runId === "") {
+      throw new EnvironmentError(`no run id: ${settings.runId === undefined ? idFile : "ICEROOT_E2E_RUN_ID"} is missing, so no result can be tied to a run`);
+    }
+    const verdict = judge({ settings: { ...settings, runId }, results: readResults(settings.artifacts), allow: settings.strict ? [] : readAllowList(settings.allowList) });
     const text = render(verdict);
     writeFileSync(join(settings.artifacts, "SUMMARY.md"), `${text}\n`);
     writeFileSync(join(settings.artifacts, "summary.json"), `${JSON.stringify(verdict, null, 2)}\n`);

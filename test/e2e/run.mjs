@@ -16,11 +16,12 @@
 // Build the package first (npm run build); Chromium needs Playwright's browser.
 
 import { spawn } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { describe, EnvironmentError, ROOT, settingsFromProcess } from "./environment.mjs";
-import { judge, readAllowList, readResults, render } from "./summary.mjs";
+import { judge, leftovers, readAllowList, readResults, render } from "./summary.mjs";
 
 const RUNNERS = ["node", "chromium", "rust", "go"];
 
@@ -106,7 +107,15 @@ for (const [required, build] of [
     fail(`${required} is missing: run ${build} first`);
   }
 }
+// A directory that holds the results of an earlier run is refused: its files would be read as this run's.
+const earlier = existsSync(settings.artifacts) ? leftovers(readdirSync(settings.artifacts)) : [];
+if (earlier.length > 0) {
+  fail(`${settings.artifacts} already holds the files of an earlier run (${earlier.slice(0, 4).join(", ")}${earlier.length > 4 ? ", ..." : ""}): choose a new directory`);
+}
 mkdirSync(settings.artifacts, { recursive: true });
+// Every result this run writes carries this id; the verdict reads no result without it.
+settings = Object.freeze({ ...settings, runId: randomUUID() });
+writeFileSync(join(settings.artifacts, "RUN-ID"), `${settings.runId}\n`);
 const logFile = join(settings.artifacts, "run.log");
 writeFileSync(logFile, `${new Date().toISOString()} start ${settings.mode}\n`);
 const children = new Map();
@@ -120,6 +129,7 @@ function exportEnvironment() {
   const values = {
     MODE: settings.mode,
     RELAY: settings.relay,
+    OTHER_RELAYS: settings.otherRelays.length > 0 ? settings.otherRelays.join(",") : undefined,
     INDEXER: settings.indexer,
     CHAIN_ID: settings.chainId,
     GENESIS_HASH: settings.genesisHash,
@@ -139,6 +149,7 @@ function exportEnvironment() {
     TX_TIMEOUT_SECONDS: settings.txTimeoutMs / 1000,
     POLL_MS: settings.pollMs,
     ARTIFACTS: settings.artifacts,
+    RUN_ID: settings.runId,
     RUST_DIR: settings.rustDir,
   };
   const env = { ...process.env };
@@ -224,6 +235,7 @@ async function goLeg() {
   const ok = status === 0 && failed === 0 && passed > 0;
   const report = {
     runner: "go",
+    runId: settings.runId,
     mode: settings.mode,
     cases: {
       14: {
@@ -242,7 +254,9 @@ async function rustLegacy() {
   const failed = [...text.matchAll(/(\d+) failed/g)].reduce((sum, match) => sum + Number(match[1]), 0);
   const ok = status === 0 && failed === 0 && passed > 0;
   const file = join(settings.artifacts, "results-rust.json");
-  const report = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : { runner: "rust", mode: settings.mode, cases: {} };
+  // The step is added only to the result this run's Rust job wrote; otherwise it stands alone.
+  const written = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : undefined;
+  const report = written?.runId === settings.runId ? written : { runner: "rust", runId: settings.runId, mode: settings.mode, cases: {} };
   report.cases["15"] ??= { title: "case 15", steps: [] };
   report.cases["15"].steps.push({
     name: "the legacy proof crate's tests replay the stored Solar proofs natively",

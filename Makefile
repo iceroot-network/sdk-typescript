@@ -31,14 +31,15 @@ endif
 
 .PHONY: sdk-3b-e2e sdk-3b-e2e-plan sdk-3b-e2e-dry sdk-3b-e2e-env
 
-# The live run needs an environment: a file, or at least the relay in the variables.
+# The live run needs an environment: a file, or at least the relay in the variables. The target is always
+# live: a mode set to dry in the environment file does not turn it into a dry run.
 sdk-3b-e2e:
 	@if [ -z "$(E2E_ENV)" ] && [ -z "$$ICEROOT_E2E_RELAY" ]; then \
 	  echo "sdk-3b-e2e: no environment. Copy test/e2e/e2e.env.template, fill it in and run" >&2; \
 	  echo "  make sdk-3b-e2e E2E_ENV=<file>      (or set the ICEROOT_E2E_* variables; make sdk-3b-e2e-env lists them)" >&2; \
 	  exit 2; \
 	fi
-	$(NODE) test/e2e/run.mjs
+	ICEROOT_E2E_MODE=live $(NODE) test/e2e/run.mjs
 
 sdk-3b-e2e-plan:
 	@ICEROOT_E2E_MODE=$${ICEROOT_E2E_MODE:-live} $(NODE) test/e2e/run.mjs --print

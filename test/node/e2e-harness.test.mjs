@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -75,6 +75,38 @@ test("the run is bounded to 2 rounds unless a named exception asks for more, and
   assert.match(refusal({ ...LIVE, ICEROOT_E2E_ROUNDS: "6", ICEROOT_E2E_ROUNDS_EXCEPTION: "x" }), /ROUNDS/);
 });
 
+test("the bound cannot be widened without the named exception: not by the height, not by the slots of a round", () => {
+  assert.match(refusal({ ...LIVE, ICEROOT_E2E_MAX_HEIGHT: "100000" }), /MAX_HEIGHT/);
+  assert.match(refusal({ ...LIVE, ICEROOT_E2E_MAX_HEIGHT: "108" }), /MAX_HEIGHT/);
+  assert.match(refusal({ ...LIVE, ICEROOT_E2E_SLOTS_PER_ROUND: "10000" }), /named exception/);
+  assert.match(refusal({ ...LIVE, ICEROOT_E2E_SLOTS_PER_ROUND: "52" }), /named exception/);
+  assert.equal(settingsFrom({ ...LIVE, ICEROOT_E2E_SLOTS_PER_ROUND: "53" }).boundHeight, 107);
+  // The height may lower the bound, never raise it; the verdict still judges against the bound.
+  const lowered = settingsFrom({ ...LIVE, ICEROOT_E2E_MAX_HEIGHT: "60" });
+  assert.equal(lowered.maxHeight, 60);
+  assert.equal(lowered.boundHeight, 107);
+  assert.equal(settingsFrom({ ...LIVE, ICEROOT_E2E_MAX_HEIGHT: "107" }).maxHeight, 107);
+  // A named exception allows another round length, and the bound follows it.
+  const named = settingsFrom({ ...LIVE, ICEROOT_E2E_SLOTS_PER_ROUND: "100", ICEROOT_E2E_ROUNDS_EXCEPTION: "a named exception" });
+  assert.equal(named.boundHeight, 201);
+  assert.match(refusal({ ...LIVE, ICEROOT_E2E_SLOTS_PER_ROUND: "100", ICEROOT_E2E_ROUNDS_EXCEPTION: "a named exception", ICEROOT_E2E_MAX_HEIGHT: "202" }), /MAX_HEIGHT/);
+});
+
+test("the gate run (strict) is refused in a dry run", () => {
+  assert.match(refusal({ ICEROOT_E2E_MODE: "dry", ICEROOT_E2E_PHRASE_FILE: PHRASE_FILE, ICEROOT_E2E_STRICT: "1" }), /STRICT=1.*MODE=live/);
+  assert.equal(settingsFrom({ ...LIVE, ICEROOT_E2E_STRICT: "1" }).strict, true);
+});
+
+test("the other relays are a list of URLs, each different from the others and from the first", () => {
+  assert.deepEqual(settingsFrom(LIVE).otherRelays, []);
+  const several = settingsFrom({ ...LIVE, ICEROOT_E2E_OTHER_RELAYS: "http://127.0.0.1:27679/api, http://127.0.0.1:27689/api" });
+  assert.deepEqual(several.otherRelays, ["http://127.0.0.1:27679/api", "http://127.0.0.1:27689/api"]);
+  assert.match(describe(several).join("\n"), /and 2 more/);
+  assert.match(refusal({ ...LIVE, ICEROOT_E2E_OTHER_RELAYS: LIVE.ICEROOT_E2E_RELAY }), /twice/);
+  assert.match(refusal({ ...LIVE, ICEROOT_E2E_OTHER_RELAYS: "http://127.0.0.1:27679/api,http://127.0.0.1:27679/api" }), /twice/);
+  assert.match(refusal({ ...LIVE, ICEROOT_E2E_OTHER_RELAYS: "not a url" }), /OTHER_RELAYS/);
+});
+
 test("the three runs use three funding accounts and the two TypeScript runs two validators", () => {
   assert.match(refusal({ ...LIVE, ICEROOT_E2E_FUNDER_RUST: "1" }), /different funding accounts/);
   assert.match(refusal({ ...LIVE, ICEROOT_E2E_VALIDATOR_CHROMIUM: "0" }), /different validators/);
@@ -136,13 +168,14 @@ test("the template names only names the environment takes, and with its values f
 
 // ---- the verdict ---------------------------------------------------------------------------------
 
+const RUN = "run-under-test";
 const step = (status, extra = {}) => ({ name: extra.name ?? "a step", status, detail: "", ...extra });
 const fullResults = (override = {}) => {
   const matrix = JSON.parse(readFileSync(join(root, "test", "e2e", "matrix.json"), "utf8"));
   const results = {};
   for (const entry of matrix.cases) {
     for (const runner of entry.runners) {
-      results[runner] ??= { runner, mode: "live", cases: {}, tips: [{ at: "end", height: 90 }] };
+      results[runner] ??= { runner, runId: RUN, mode: "live", cases: {}, tips: [{ at: "end", height: 90 }] };
       results[runner].cases[String(entry.case)] = { steps: [step("PASS")] };
     }
   }
@@ -159,7 +192,7 @@ const fullResults = (override = {}) => {
   }
   return results;
 };
-const live = settingsFrom(LIVE);
+const live = settingsFrom({ ...LIVE, ICEROOT_E2E_RUN_ID: RUN });
 
 test("a live run where every cell passes exits 0; a failed step exits 1 whatever the allow-list says", () => {
   assert.equal(judge({ settings: live, results: fullResults(), allow: [] }).exit, 0);
@@ -181,7 +214,7 @@ test("a NOT RUN step fails a live run unless the allow-list excuses it with a re
   // Another step of the same cell is not excused by an entry for one step.
   const other = fullResults({ node: { 16: { steps: [step("NOT RUN", { name: "another step", reason: "not set" })] } } });
   assert.equal(judge({ settings: live, results: other, allow }).exit, 1);
-  const strict = settingsFrom({ ...LIVE, ICEROOT_E2E_STRICT: "1" });
+  const strict = settingsFrom({ ...LIVE, ICEROOT_E2E_STRICT: "1", ICEROOT_E2E_RUN_ID: RUN });
   assert.equal(judge({ settings: strict, results, allow }).exit, 1);
 });
 
@@ -192,10 +225,74 @@ test("a runner that produced no result, or stopped, fails the run", () => {
   assert.equal(verdict.exit, 1);
   assert.ok(verdict.cells.filter((cell) => cell.runner === "chromium").every((cell) => cell.status === "NOT RUN"));
   const stopped = fullResults();
-  stopped.node = { runner: "node", error: "WasmLoadFailed: the module", cases: {} };
+  stopped.node = { runner: "node", runId: RUN, error: "WasmLoadFailed: the module", cases: {} };
   const crashed = judge({ settings: live, results: stopped, allow: [] });
   assert.equal(crashed.exit, 1);
   assert.ok(crashed.cells.filter((cell) => cell.runner === "node").every((cell) => cell.status === "FAIL"));
+});
+
+test("a result of another run, or one without a run id, is not this run's: the cell is NOT RUN and the run fails", () => {
+  for (const [label, edit] of [
+    ["another run", (report) => ({ ...report, runId: "an-earlier-run" })],
+    ["no run id", ({ runId, ...report }) => report],
+  ]) {
+    const results = fullResults();
+    results.chromium = edit(results.chromium);
+    results.rust = edit(results.rust);
+    const verdict = judge({ settings: live, results, allow: [] });
+    assert.equal(verdict.exit, 1, label);
+    const cells = verdict.cells.filter((cell) => cell.runner === "chromium" || cell.runner === "rust");
+    assert.ok(cells.every((cell) => cell.status === "NOT RUN" && cell.reasons.includes("no result")), label);
+    assert.match(render(verdict), /not a result of this run/, label);
+    // Not in a dry run either, where the cells that wait for a chain are the only excuse.
+    const dry = settingsFrom({ ICEROOT_E2E_MODE: "dry", ICEROOT_E2E_PHRASE_FILE: PHRASE_FILE, ICEROOT_E2E_RUN_ID: RUN });
+    assert.equal(judge({ settings: dry, results, allow: [] }).exit, 1, `${label}, dry`);
+  }
+  // A verdict asked for without a run id accepts nothing.
+  const noId = judge({ settings: settingsFrom(LIVE), results: fullResults(), allow: [] });
+  assert.equal(noId.exit, 1);
+  assert.equal(noId.totals.pass, 0);
+});
+
+test("a run refuses an artifacts directory that holds the files of an earlier run", () => {
+  const directory = mkdtempSync(join(tmpdir(), "e2e-stale-"));
+  try {
+    // The results of a run that passed everything, as an earlier run left them.
+    writeFileSync(join(directory, "results-node.json"), JSON.stringify(fullResults().node));
+    for (const name of ["typescript-node.json", "summary.json"]) {
+      const clean = mkdtempSync(join(tmpdir(), "e2e-stale-one-"));
+      try {
+        writeFileSync(join(clean, name), "{}");
+        const run = spawnSync(process.execPath, ["test/e2e/run.mjs"], {
+          cwd: root,
+          encoding: "utf8",
+          env: { ...withoutRunnerContext(), ...LIVE, ICEROOT_E2E_ARTIFACTS: clean, ICEROOT_E2E_RUNNERS: "go" },
+        });
+        assert.equal(run.status, 2, `${name}: ${run.stdout}${run.stderr}`);
+        assert.match(run.stderr, /choose a new directory/);
+      } finally {
+        rmSync(clean, { recursive: true, force: true });
+      }
+    }
+    const run = spawnSync(process.execPath, ["test/e2e/run.mjs"], {
+      cwd: root,
+      encoding: "utf8",
+      env: { ...withoutRunnerContext(), ...LIVE, ICEROOT_E2E_ARTIFACTS: directory, ICEROOT_E2E_RUNNERS: "go" },
+    });
+    assert.equal(run.status, 2, run.stdout + run.stderr);
+    assert.match(run.stderr, /results-node\.json/);
+    assert.doesNotMatch(run.stdout, /PASS/, "no cell of the old file is printed as this run's");
+    // The summary run by hand over such a directory has no run id to tie the files to.
+    const summary = spawnSync(process.execPath, ["test/e2e/summary.mjs"], {
+      cwd: root,
+      encoding: "utf8",
+      env: { ...withoutRunnerContext(), ...LIVE, ICEROOT_E2E_ARTIFACTS: directory },
+    });
+    assert.equal(summary.status, 2, summary.stdout + summary.stderr);
+    assert.match(summary.stderr, /no run id/);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 test("case 16 needs both TypeScript runs, the native reading of their artifacts, and a chain that stayed within its bound", () => {
@@ -205,10 +302,15 @@ test("case 16 needs both TypeScript runs, the native reading of their artifacts,
   const over = fullResults();
   over.node.tips = [{ at: "end", height: 108 }];
   assert.equal(judge({ settings: live, results: over, allow: [] }).cells.find((cell) => cell.case === 16 && cell.runner === "meta").status, "FAIL");
+  // The meta cell compares the tips with the bound of the rounds (107), not with a lower height the run was asked to stop at.
+  const lowered = settingsFrom({ ...LIVE, ICEROOT_E2E_MAX_HEIGHT: "60", ICEROOT_E2E_RUN_ID: RUN });
+  const between = fullResults();
+  between.node.tips = [{ at: "end", height: 90 }];
+  assert.equal(judge({ settings: lowered, results: between, allow: [] }).cells.find((cell) => cell.case === 16 && cell.runner === "meta").status, "PASS");
 });
 
 test("a dry run exits 0 only when nothing failed and every step that did not run waits for a chain", () => {
-  const dry = settingsFrom({ ICEROOT_E2E_MODE: "dry", ICEROOT_E2E_PHRASE_FILE: PHRASE_FILE });
+  const dry = settingsFrom({ ICEROOT_E2E_MODE: "dry", ICEROOT_E2E_PHRASE_FILE: PHRASE_FILE, ICEROOT_E2E_RUN_ID: RUN });
   const waiting = fullResults({ node: { 5: { steps: [step("PASS"), step("NOT RUN", { reason: "chain" })] } } });
   const verdict = judge({ settings: dry, results: waiting, allow: [] });
   assert.equal(verdict.gate, false);
@@ -250,11 +352,12 @@ test("the dry run of the Node scenario passes every step that needs no chain and
     const run = spawnSync(process.execPath, ["test/e2e/node.e2e.mjs"], {
       cwd: root,
       encoding: "utf8",
-      env: { ...withoutRunnerContext(), ICEROOT_E2E_MODE: "dry", ICEROOT_E2E_PHRASE_FILE: PHRASE_FILE, ICEROOT_E2E_ARTIFACTS: directory },
+      env: { ...withoutRunnerContext(), ICEROOT_E2E_MODE: "dry", ICEROOT_E2E_PHRASE_FILE: PHRASE_FILE, ICEROOT_E2E_ARTIFACTS: directory, ICEROOT_E2E_RUN_ID: RUN },
     });
     assert.equal(run.status, 0, run.stderr);
     const report = JSON.parse(readFileSync(join(directory, "results-node.json"), "utf8"));
     assert.equal(report.mode, "dry");
+    assert.equal(report.runId, RUN, "the result carries the id of the run");
     assert.deepEqual(Object.keys(report.cases).sort((a, b) => a - b), Array.from({ length: 16 }, (_, index) => String(index + 1)));
     const steps = Object.values(report.cases).flatMap((entry) => entry.steps);
     assert.deepEqual(steps.filter((entry) => entry.status === "FAIL"), []);
@@ -269,6 +372,7 @@ test("the dry run of the Node scenario passes every step that needs no chain and
       assert.equal(report.cases[number].status, "NOT RUN", `case ${number} is not a pass without a chain`);
     }
     const artifacts = JSON.parse(readFileSync(join(directory, "typescript-node.json"), "utf8"));
+    assert.equal(artifacts.runId, RUN, "the artifact for native Rust carries the id of the run");
     assert.equal(artifacts.signIn.signature.algorithm, "ml-dsa-65");
     assert.equal(artifacts.network.chainId, 27668);
   } finally {
@@ -350,6 +454,44 @@ test("the Chromium run's server serves files under the page policy and forwards 
   }
 });
 
+test("the Chromium run's server serves only the parts of the repository the run needs, and nothing beside the directory", async () => {
+  const parent = mkdtempSync(join(tmpdir(), "e2e-serve-"));
+  try {
+    const base = join(parent, "package");
+    const sibling = join(parent, "package-other");
+    for (const directory of [join(base, "dist"), join(base, "build"), join(base, "test", "e2e"), join(sibling, "dist")]) {
+      mkdirSync(directory, { recursive: true });
+    }
+    writeFileSync(join(base, "dist", "a.js"), "export {};");
+    writeFileSync(join(base, "build", "e2e.env"), "ICEROOT_E2E_ENDPOINT_TOKEN=secret-token\n");
+    writeFileSync(join(base, "test", "e2e", ".hidden"), "x");
+    writeFileSync(join(base, "package.json"), "{}");
+    writeFileSync(join(sibling, "dist", "b.js"), "export const other = 1;");
+    const web = await serveE2e(base);
+    try {
+      const status = (path) =>
+        new Promise((resolve, reject) => {
+          const { port } = new URL(web.url);
+          http.get({ host: "127.0.0.1", port, path }, (answer) => {
+            answer.resume();
+            resolve(answer.statusCode);
+          }).on("error", reject);
+        });
+      assert.equal(await status("/dist/a.js"), 200);
+      assert.equal(await status("/build/e2e.env"), 404, "the environment file of a gate run is not served");
+      assert.equal(await status("/package.json"), 404, "only the build, the run's files and the fixtures");
+      assert.equal(await status("/test/e2e/.hidden"), 404, "no dot file");
+      // A path that leaves the directory for a sibling whose name starts with the same text.
+      assert.equal(await status("/dist/../../package-other/dist/b.js"), 404, "no sibling directory");
+      assert.equal(await status("/dist/..%2F..%2Fpackage-other%2Fdist%2Fb.js"), 404, "no sibling directory, encoded");
+    } finally {
+      await web.close();
+    }
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+  }
+});
+
 test("a service that cannot be reached is a 502 with its reason", async () => {
   const dead = await upstream();
   const url = dead.url;
@@ -390,6 +532,20 @@ test("the live target refuses to start without an environment and the plan print
     assert.match(plan.stdout, /27668/);
     const names = spawnSync("make", ["sdk-3b-e2e-env"], { cwd: root, encoding: "utf8", env: clean });
     assert.match(names.stdout, /ICEROOT_E2E_GENESIS_HASH/);
+    // The gate target is always live: a mode of dry in the environment file does not make it a dry run.
+    const file = join(directory, "dry.env");
+    writeFileSync(file, `${Object.entries(LIVE).map(([name, value]) => `${name}=${value}`).join("\n")}\nICEROOT_E2E_MODE=dry\n`);
+    const target = spawnSync("make", ["-n", "sdk-3b-e2e", `E2E_ENV=${file}`, `E2E_ARTIFACTS=${directory}`], { cwd: root, encoding: "utf8", env: clean });
+    assert.match(target.stdout, /ICEROOT_E2E_MODE=live .*test\/e2e\/run\.mjs/);
+    // Even then the process wins over the file: the run's settings are live.
+    assert.equal(settingsFrom({ ICEROOT_E2E_MODE: "live" }, { ...readEnvironmentFile(file) }).live, true);
+    const dryStrict = spawnSync(process.execPath, ["test/e2e/run.mjs"], {
+      cwd: root,
+      encoding: "utf8",
+      env: { ...clean, ICEROOT_E2E_MODE: "dry", ICEROOT_E2E_PHRASE_FILE: PHRASE_FILE, ICEROOT_E2E_STRICT: "1", ICEROOT_E2E_ARTIFACTS: directory },
+    });
+    assert.equal(dryStrict.status, 2, dryStrict.stdout + dryStrict.stderr);
+    assert.match(dryStrict.stderr, /MODE=live/);
     const noBuild = spawnSync(process.execPath, ["test/e2e/run.mjs"], { cwd: root, encoding: "utf8", env: { ...clean, ...LIVE, ICEROOT_E2E_ARTIFACTS: directory, ICEROOT_E2E_RUNNERS: "go" } });
     assert.notEqual(noBuild.status, 0);
   } finally {

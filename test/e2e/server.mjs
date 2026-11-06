@@ -14,7 +14,7 @@
 import { createReadStream, existsSync, statSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
-import { extname, join, normalize, resolve } from "node:path";
+import { extname, join, normalize, resolve, sep } from "node:path";
 
 import { PAGE_CSP, SANDBOX_CSP } from "../browser/static-server.mjs";
 
@@ -26,6 +26,9 @@ const TYPES = {
   ".wasm": "application/wasm",
   ".css": "text/css",
 };
+
+/** The only parts of the repository the run serves: the build, the run's own files and the fixtures it reads. */
+export const SERVED_PREFIXES = ["/dist/", "/test/e2e/", "/test/vectors/id/", "/test/fixtures/v2/"];
 
 const FORWARDED_HEADERS = ["content-type", "accept", "last-event-id", "accept-encoding"];
 
@@ -87,8 +90,11 @@ export function serveE2e(directory, { services = {}, config = {} } = {}) {
       path = path.slice("/sandboxed".length);
       policy = SANDBOX_CSP;
     }
+    // Nothing outside the parts the run needs (an environment file with a token sits under /build/), no
+    // dot file, and nothing outside the directory (a sibling whose name starts with the same text).
+    const allowed = SERVED_PREFIXES.some((prefix) => path.startsWith(prefix)) && !path.split("/").some((part) => part.startsWith("."));
     const file = normalize(join(base, path));
-    if (!file.startsWith(base) || !existsSync(file) || !statSync(file).isFile()) {
+    if (!allowed || !(file === base || file.startsWith(base + sep)) || !existsSync(file) || !statSync(file).isFile()) {
       response.writeHead(404).end();
       return;
     }

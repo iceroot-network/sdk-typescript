@@ -13,6 +13,7 @@ import { join } from "node:path";
 
 import * as sdk from "../../dist/node/index.js";
 import * as id from "../../dist/node/id.js";
+import * as vote from "../../dist/node/vote.js";
 import * as webId from "../../dist/web/id.js";
 import { dist, root } from "../node/helpers.mjs";
 import { EnvironmentError, settingsFromProcess } from "./environment.mjs";
@@ -63,6 +64,7 @@ function legacyStep() {
 const env = {
   live: settings.live,
   relay: settings.relay,
+  otherRelays: settings.otherRelays,
   indexer: settings.indexer,
   chainId: settings.chainId,
   genesisHash: settings.genesisHash,
@@ -84,6 +86,7 @@ try {
     env,
     sdk,
     id,
+    vote,
     seeds: readFileSync(join(root, "test", "vectors", "id", "devnet-fixtures", "devnet-seeds.json"), "utf8"),
     recorded: recordedFrom(readFileSync, join(root, "test", "fixtures", "v2")),
     signer: makeSigner(webId),
@@ -96,6 +99,6 @@ try {
   report = { runner: "node", mode: settings.live ? "live" : "dry", error: `${error?.code ?? error?.name ?? "Error"}: ${error?.message ?? error}`, cases: {} };
   console.error(`e2e: the Node run stopped: ${report.error}`);
 }
-writeResults(settings.artifacts, report);
+writeResults(settings.artifacts, report, settings.runId);
 const counts = report.counts ?? {};
 console.log(`[node] ${counts.PASS ?? 0} cases passed, ${counts.FAIL ?? 0} failed, ${counts["NOT RUN"] ?? 0} not run (${report.mode})`);

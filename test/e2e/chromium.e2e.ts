@@ -34,6 +34,9 @@ test("the end-to-end run in Chromium", async ({ page }) => {
   const services: Record<string, { url: string; token?: string }> = {};
   if (settings.live) {
     services["relay"] = { url: settings.relay as string };
+    settings.otherRelays.forEach((url: string, index: number) => {
+      services[`relay${index + 1}`] = { url };
+    });
     services["indexer"] = { url: settings.indexer as string };
   }
   if (settings.endpoint !== undefined) {
@@ -48,6 +51,7 @@ test("the end-to-end run in Chromium", async ({ page }) => {
       phrase: settings.phrase,
       funderIndex: settings.funders.chromium,
       validatorIndex: settings.validators.chromium,
+      otherRelays: settings.otherRelays.length,
       hasEndpoint: settings.endpoint !== undefined,
       pollMs: settings.pollMs,
       txTimeoutMs: settings.txTimeoutMs,
@@ -56,10 +60,19 @@ test("the end-to-end run in Chromium", async ({ page }) => {
   });
   try {
     const errors: string[] = [];
+    // The signing worker's probe fetch is refused by the worker's policy, and the browser may report that
+    // refusal as a console error: that one message, from that worker, is the probe working, not a page error.
+    const probeRefusals: string[] = [];
     page.on("pageerror", (error) => errors.push(String(error)));
     page.on("console", (message) => {
       if (message.type() === "error") {
-        errors.push(`console: ${message.text()}`);
+        const from = message.worker()?.url() ?? "";
+        const aboutProbe = `${message.text()} ${message.location().url}`.includes("/relay/network/list");
+        if (from.endsWith("/sandboxed/test/e2e/signer-worker.js") && aboutProbe) {
+          probeRefusals.push(message.text());
+        } else {
+          errors.push(`console: ${message.text()}`);
+        }
       }
       console.log(`chromium: ${message.text()}`);
     });
@@ -73,6 +86,9 @@ test("the end-to-end run in Chromium", async ({ page }) => {
           ? { name: "the page raised no error", status: "PASS", detail: "" }
           : { name: "the page raised no error", status: "FAIL", detail: errors.slice(0, 3).join("; ") },
       );
+      if (probeRefusals.length > 0) {
+        report.cases["13"].steps.push({ name: "the browser reported the signing worker's probe as refused by the worker's policy", status: "PASS", detail: `${probeRefusals.length} report` });
+      }
       // Case 15: the legacy package's own browser tests, which replay the stored Solar proofs.
       const started = Date.now();
       const legacy = spawnSync("npx", ["playwright", "test", "-c", "legacy/playwright.config.ts", "--project=chromium"], {
@@ -98,7 +114,7 @@ test("the end-to-end run in Chromium", async ({ page }) => {
       }
       report.counts = counts;
     }
-    writeResults(settings.artifacts, report);
+    writeResults(settings.artifacts, report, settings.runId);
     expect(report.error, "the page stopped before its cases").toBeUndefined();
   } finally {
     await server.close();

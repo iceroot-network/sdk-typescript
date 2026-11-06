@@ -11,6 +11,18 @@
       "runner": "node",
       "step": "the connection through the app-wiring endpoint",
       "reason": "the endpoint is set in the gate run only; a local run has none, and the gate run (ICEROOT_E2E_STRICT=1) ignores this entry"
+    },
+    {
+      "case": 1,
+      "runner": "node",
+      "step": "each further relay of the devnet",
+      "reason": "the other relays are named in the gate run only (ICEROOT_E2E_OTHER_RELAYS); a local run has one relay, and the gate run (ICEROOT_E2E_STRICT=1) ignores this entry"
+    },
+    {
+      "case": 1,
+      "runner": "chromium",
+      "step": "each further relay of the devnet",
+      "reason": "the other relays are named in the gate run only (ICEROOT_E2E_OTHER_RELAYS); a local run has one relay, and the gate run (ICEROOT_E2E_STRICT=1) ignores this entry"
     }
   ]
 }

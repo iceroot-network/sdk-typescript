@@ -8,6 +8,7 @@
 
 import * as sdk from "/dist/web/index.js";
 import * as id from "/dist/web/id.js";
+import * as vote from "/dist/web/vote.js";
 
 const output = document.getElementById("report");
 const logArea = document.getElementById("log");
@@ -65,6 +66,7 @@ async function main() {
   const env = {
     ...config,
     relay: config.live ? `${location.origin}/relay` : undefined,
+    otherRelays: Array.from({ length: config.live ? config.otherRelays : 0 }, (_, index) => `${location.origin}/relay${index + 1}`),
     indexer: config.live ? `${location.origin}/indexer` : undefined,
     endpoint: config.hasEndpoint ? `${location.origin}/endpoint` : undefined,
   };
@@ -74,6 +76,7 @@ async function main() {
     env,
     sdk,
     id,
+    vote,
     seeds: await text("/test/vectors/id/devnet-fixtures/devnet-seeds.json"),
     recorded: (name) => text(`/test/fixtures/v2/${name}`),
     signer: worker.sign,
