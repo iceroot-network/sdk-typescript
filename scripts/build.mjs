@@ -605,6 +605,8 @@ function checkPackageContents() {
         /\biceroot[_-]sdk(?:_bg\.wasm|\.js|-bytes)/,
         /\biceroot-sdk(?:_bg\.wasm|\.js|-bytes\.js)/,
         /\bIceRootSdk(?:Id)?(?:WasmBytes)?\b/,
+        // An import of the main package by name; prose may point to it.
+        /(?:from|import|require)\s*\(?\s*["']@iceroot-network\/sdk(?!-legacy)/,
       ]
     : [/secp256k1/i, /iceroot[_-]sdk[_-]legacy/, /sdk-legacy/, /\bIceRootSdkLegacy/];
   const other = isLegacy ? "the main package's" : "the legacy package's";
