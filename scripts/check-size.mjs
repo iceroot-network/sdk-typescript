@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-// Checks the size budgets of the built package. It ships two WebAssembly modules, each with its own
-// budget, measured gzipped at compression level 9: the core module (450 KiB, 460,800 bytes) and
-// the ID module (the IceRoot chain's own formats).
+// Checks the size budgets of the built package. It ships three WebAssembly modules, each with its own
+// budget, measured gzipped at compression level 9: the core module (450 KiB, 460,800 bytes), the
+// ID module (the IceRoot chain's own formats) and the legacy module (the ownership proofs of Solar
+// addresses).
 //
 //   node scripts/check-size.mjs [dist directory]
 //
@@ -24,6 +25,10 @@ const CORE_BUDGET_GZIP_BYTES = 450 * 1024;
 // the id entry never loads this module. Provisional: the final shrink revisits this budget and the
 // core module's.
 const ID_BUDGET_GZIP_BYTES = 576 * 1024;
+// The legacy module carries the classical secp256k1 code for the ownership proofs of Solar
+// addresses and nothing else. Measured need: 101,080 bytes gzipped; budget 112 KiB
+// (114,688 bytes), a margin of 13.5 %.
+const LEGACY_BUDGET_GZIP_BYTES = 112 * 1024;
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const dist = resolve(root, process.argv[2] ?? "dist");
@@ -38,6 +43,11 @@ const modules = [
     name: "id",
     budget: ID_BUDGET_GZIP_BYTES,
     files: ["web/iceroot_sdk_id_bg.wasm", "node/iceroot_sdk_id_bg.wasm", "iife/iceroot-sdk-id_bg.wasm"],
+  },
+  {
+    name: "legacy",
+    budget: LEGACY_BUDGET_GZIP_BYTES,
+    files: ["web/iceroot_sdk_legacy_bg.wasm", "node/iceroot_sdk_legacy_bg.wasm", "iife/iceroot-sdk-legacy_bg.wasm"],
   },
 ];
 let failed = false;
@@ -60,7 +70,7 @@ for (const module of modules) {
     failed = true;
   }
 }
-console.log(`both modules: ${totalGzipped} bytes gzipped`);
+console.log(`all modules: ${totalGzipped} bytes gzipped`);
 
 for (const file of list(dist)) {
   const bytes = readFileSync(join(dist, file));
