@@ -11,13 +11,15 @@
 //     project, with test/samples/context.d.ts declaring the names the text defines before them
 //     (`net`, `account`, `address` and so on).
 // test/samples/modules.d.ts declares the modules an app installs that this repository does not
-// (the Tauri packages). The projects are written to build/samples/.
+// (the Tauri packages). The projects are written to build/samples/. The legacy package
+// (@iceroot-network/sdk-legacy, legacy/) is reached through build/samples/node_modules, as an
+// installed package is, so its samples resolve its exports and its built declarations (legacy/dist/).
 //
 // Samples marked pending or later are skipped and counted: they install the release by its URL or
 // tag, which does not exist before the release, or wait for later milestones.
 
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { markdownFiles, parse, ROOT } from "./check-docs.mjs";
@@ -63,6 +65,8 @@ async function main() {
   }
 
   rmSync(OUT, { recursive: true, force: true });
+  mkdirSync(path.join(OUT, "node_modules", "@iceroot-network"), { recursive: true });
+  symlinkSync(path.join(ROOT, "legacy"), path.join(OUT, "node_modules", "@iceroot-network", "sdk-legacy"), "dir");
   const projects = new Map();
   const project = (name, extra = []) => {
     if (!projects.has(name)) {

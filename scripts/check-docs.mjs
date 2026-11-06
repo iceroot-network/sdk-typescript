@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Checks the Markdown documentation (README.md and docs/**/*.md):
+// Checks the Markdown documentation (README.md, legacy/README.md and docs/**/*.md):
 //   - every fenced code block is preceded by a sample status marker, and every marker by a code block;
 //   - pending and later samples name what they depend on;
 //   - relative links point at files that exist, and their anchors at headings that exist;
@@ -58,7 +58,7 @@ function usage(message) {
 }
 
 export async function markdownFiles() {
-  const files = [path.join(ROOT, "README.md")];
+  const files = [path.join(ROOT, "README.md"), path.join(ROOT, "legacy", "README.md")];
   async function walk(dir) {
     let entries;
     try {
