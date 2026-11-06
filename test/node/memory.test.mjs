@@ -84,10 +84,10 @@ test("a released Solar key leaves no copy of the key", () => {
     issuedAt: Date.now(),
   });
   testLegacy.OwnershipProof.sign(key, message, Date.now());
-  assert.equal(occurrences(secret), 1);
+  assert.equal(occurrences(secret, testLegacy), 1);
   key.release();
-  assert.equal(occurrences(secret), 0);
-  assert.equal(occurrences(encode(passphrase)), 0);
+  assert.equal(occurrences(secret, testLegacy), 0);
+  assert.equal(occurrences(encode(passphrase), testLegacy), 0);
 });
 
 function entropyOf(phrase) {
