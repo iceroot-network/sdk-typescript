@@ -161,25 +161,34 @@ export class IdKey {
    * overwritten with zeros once the key is derived, whatever the outcome.
    */
   static fromPhrase(phrase: string | Uint8Array, source: ProfileSource, options: IdAccountOptions = {}): IdKey {
+    // The phrase and the passphrase cross as byte arrays, which are copied to a block of their own
+    // size and wiped; a string passed to the module is copied into a block that moves to a larger
+    // one at its first character outside ASCII, and the shorter text stays in the block it left.
+    // The arrays made here from strings are overwritten once the key is derived. A JavaScript
+    // string itself cannot be overwritten.
+    let phraseBytes: Uint8Array | undefined;
+    let passphraseBytes: Uint8Array | undefined;
     try {
       if (typeof phrase !== "string" && !(phrase instanceof Uint8Array)) {
         throw new InvalidArgument("a recovery phrase is a string or a Uint8Array of UTF-8");
       }
+      const phraseArray = typeof phrase === "string" ? new TextEncoder().encode(phrase) : phrase;
+      phraseBytes = phraseArray;
       const account = pathNumber(options.account, "account");
       const index = pathNumber(options.index, "index");
       const passphrase = options.passphrase ?? "";
+      if (typeof passphrase !== "string") {
+        throw new InvalidArgument("a passphrase is a string");
+      }
+      const passphraseArray = new TextEncoder().encode(passphrase);
+      passphraseBytes = passphraseArray;
       const profile = idProfileHandle(source);
       return IdKey.of(
-        idCall((module) =>
-          typeof phrase === "string"
-            ? module.IdKeyHandle.fromPhrase(profile, phrase, account, index, passphrase)
-            : module.IdKeyHandle.fromPhraseBytes(profile, phrase, account, index, passphrase),
-        ),
+        idCall((module) => module.IdKeyHandle.fromPhraseBytes(profile, phraseArray, account, index, passphraseArray)),
       );
     } finally {
-      if (phrase instanceof Uint8Array) {
-        phrase.fill(0);
-      }
+      phraseBytes?.fill(0);
+      passphraseBytes?.fill(0);
     }
   }
 

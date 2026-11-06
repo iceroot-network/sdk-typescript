@@ -85,6 +85,17 @@ test("an ID key leaves no copy of its phrase or seed once it is made or released
   assert.equal(fromPhrase.address("tice").startsWith("tice1"), true);
   fromPhrase.release();
 
+  // A phrase with a no-break space and a passphrase with characters outside ASCII: strings that the
+  // module's glue would copy into a block that moves to a larger one, leaving the ASCII part behind.
+  const spaced = phrase.replace(" nice ", "\u00a0nice ");
+  const passphrase = "quokka-vintage-lantern-ünïcode-\u0627\u0644\u0644\u0647";
+  const withPassphrase = id.IdKey.fromPhrase(spaced, idProfile, { account: 0, index: 1, passphrase });
+  assert.equal(withPassphrase.address("tice").startsWith("tice1"), true);
+  withPassphrase.release();
+  assert.equal(idOccurrences(encode(passphrase)), 0, "passphrase");
+  assert.equal(idOccurrences(encode("quokka-vintage-lantern-")), 0, "the ASCII part of the passphrase");
+  assert.equal(idOccurrences(encode(spaced)), 0, "the phrase with a no-break space");
+
   const seed = new Uint8Array(createHash("sha256").update("memory test seed").digest());
   const secret = Uint8Array.from(seed);
   const fromSeed = id.IdKey.fromSeed(seed);

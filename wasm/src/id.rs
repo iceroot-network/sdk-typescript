@@ -53,17 +53,20 @@ impl IdKeyHandle {
             .map(|key| IdKeyHandle { key })
     }
 
-    /// As [`IdKeyHandle::from_phrase`], from the phrase's UTF-8 bytes, which are overwritten with
-    /// zeros in WebAssembly memory and in the caller's array, whatever the outcome.
+    /// As [`IdKeyHandle::from_phrase`], from the phrase's and the passphrase's UTF-8 bytes, which
+    /// are overwritten with zeros in WebAssembly memory and in the caller's arrays, whatever the
+    /// outcome. No string is made of either: a string passed across the boundary is copied into a
+    /// block that grows when it holds a character outside ASCII, and leaves the shorter text in the
+    /// block it left.
     #[wasm_bindgen(js_name = fromPhraseBytes)]
     pub fn from_phrase_bytes(
         profile: &ProfileHandle,
         phrase: &mut [u8],
         account: u32,
         index: u32,
-        passphrase: String,
+        passphrase: &mut [u8],
     ) -> Result<IdKeyHandle> {
-        IdKey::from_phrase_bytes(profile.profile(), phrase, account, index, passphrase)
+        IdKey::from_phrase_secrets(profile.profile(), phrase, account, index, passphrase)
             .map(|key| IdKeyHandle { key })
     }
 
