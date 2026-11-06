@@ -63,7 +63,7 @@ The size check limits the core WebAssembly module to 450 KiB gzipped and the ID 
 
 ## The legacy proof package
 
-The ownership proofs of Solar addresses, for proofs made before the IceRoot chain, are a separate package, [`@iceroot-network/sdk-legacy`](legacy/README.md), built from this repository (`legacy/`). It is the only IceRoot package with secp256k1 and C code; this package, `@iceroot-network/sdk`, holds none of it. Read [the legacy page](docs/legacy.md) before installing it.
+The ownership proofs of Solar addresses, for proofs made before the IceRoot chain, are a separate package, [`@iceroot-network/sdk-legacy`](legacy/README.md), built from this repository (`legacy/`). It is the only IceRoot package with the classical curve code and C code; this package, `@iceroot-network/sdk`, holds none of it. Read [the legacy page](docs/legacy.md) before installing it.
 
 ## Documentation
 

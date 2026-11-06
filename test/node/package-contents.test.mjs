@@ -46,3 +46,12 @@ test("the module of the published build has no libsecp256k1 symbol", () => {
     assert.ok(!text.includes("secp256k1"), `${module} holds secp256k1`);
   }
 });
+
+test("the notice and the readme of the main package say nothing of the curve code it does not hold", () => {
+  const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+  assert.ok(manifest.files.includes("NOTICE"));
+  for (const name of ["NOTICE", "README.md"]) {
+    const text = readFileSync(join(root, name), "utf8");
+    assert.ok(!/secp256k1/i.test(text), `${name} names the curve code`);
+  }
+});
