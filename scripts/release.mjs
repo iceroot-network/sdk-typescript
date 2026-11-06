@@ -99,6 +99,8 @@ function checkAssets(pkg) {
     "iceroot-sdk-bytes.js",
     "iceroot_sdk_id_bg.wasm",
     "iceroot-sdk-id-bytes.js",
+    "iceroot_sdk_legacy_bg.wasm",
+    "iceroot-sdk-legacy-bytes.js",
     "SHA256SUMS",
   ];
   if (!existsSync(packDir)) {
@@ -125,7 +127,7 @@ function checkAssets(pkg) {
     }
   }
   // Each module in the tarball's builds is the one attached on its own.
-  const [module, idModule] = ["iceroot_sdk_bg.wasm", "iceroot_sdk_id_bg.wasm"].map((file) => {
+  const [module, idModule, legacyModule] = ["iceroot_sdk_bg.wasm", "iceroot_sdk_id_bg.wasm", "iceroot_sdk_legacy_bg.wasm"].map((file) => {
     const listing = execFileSync("tar", ["-xOzf", join(packDir, tarball), `package/dist/web/${file}`]);
     const attached = readFileSync(join(packDir, file));
     if (!listing.equals(attached)) {
@@ -133,7 +135,7 @@ function checkAssets(pkg) {
     }
     return attached;
   });
-  return { files: expected, tarball, sums, module, idModule };
+  return { files: expected, tarball, sums, module, idModule, legacyModule };
 }
 
 function releaseNotes(pkg, tag, head, assets) {
@@ -165,6 +167,7 @@ Imports use the package name, \`${pkg.name}\`, so moving to a registry later cha
 - Profiles: ${profiles}
 - WebAssembly core module: ${assets.module.length} bytes, ${gzipSync(assets.module, { level: 9 }).length} bytes gzipped; the web, Node and classic-script builds share it
 - WebAssembly ID module (\`@iceroot-network/sdk/id\`): ${assets.idModule.length} bytes, ${gzipSync(assets.idModule, { level: 9 }).length} bytes gzipped; loaded only by applications that import that entry
+- WebAssembly legacy module (\`@iceroot-network/sdk/legacy\`): ${assets.legacyModule.length} bytes, ${gzipSync(assets.legacyModule, { level: 9 }).length} bytes gzipped; loaded only by applications that import that entry
 - Built with Rust ${rustVersion()} and wasm-bindgen ${bindgen}
 ${written ? `\n## Notes\n\n${written}\n` : ""}
 ## Assets
@@ -176,6 +179,8 @@ ${written ? `\n## Notes\n\n${written}\n` : ""}
 | \`iceroot-sdk-bytes.js\` | The same module as an embedded byte array (global \`IceRootSdkWasmBytes\`) |
 | \`iceroot_sdk_id_bg.wasm\` | The ID WebAssembly module on its own, for hosts that serve it separately |
 | \`iceroot-sdk-id-bytes.js\` | The same module as an embedded byte array (global \`IceRootSdkIdWasmBytes\`) |
+| \`iceroot_sdk_legacy_bg.wasm\` | The legacy WebAssembly module on its own, for hosts that serve it separately |
+| \`iceroot-sdk-legacy-bytes.js\` | The same module as an embedded byte array (global \`IceRootSdkLegacyWasmBytes\`) |
 | \`SHA256SUMS\` | SHA-256 of each asset above |
 
 \`\`\`text

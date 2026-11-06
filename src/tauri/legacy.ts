@@ -13,21 +13,21 @@ import {
   proofWire,
   requestWire,
   stringArg,
-} from "../internal/ownership-args.js";
-import type { OwnershipProof as Proof, ParsedAccount, ProofExpectations, ProofFields, ProofRequest } from "../ownership.js";
+} from "../internal/legacy-args.js";
+import type { OwnershipProof as Proof, ParsedAccount, ProofExpectations, ProofFields, ProofRequest } from "../legacy.js";
 import type { Hex } from "../types.js";
 import { dropWith, invoke, keep, withSecrets } from "./invoke.js";
-import { forgetSolarKey, holdSolarKey, solarKeyHeld, solarKeyOf } from "./solar-keys.js";
+import { forgetSolarKey, holdSolarKey, solarKeyHeld, solarKeyOf } from "./legacy-keys.js";
 
-export * from "../ownership-errors.js";
+export * from "../legacy-errors.js";
 export {
   PROOF_ALGORITHM,
   PROOF_TYPE,
   PROOF_VERSION,
   SOLAR_NETWORK_BYTE,
   SOURCE_NETWORK,
-} from "../internal/ownership-args.js";
-export type { AccountNetwork, ParsedAccount, ProofExpectations, ProofFields, ProofRequest } from "../ownership.js";
+} from "../internal/legacy-args.js";
+export type { AccountNetwork, ParsedAccount, ProofExpectations, ProofFields, ProofRequest } from "../legacy.js";
 
 /** A signed ownership proof. */
 export type OwnershipProof = Proof;

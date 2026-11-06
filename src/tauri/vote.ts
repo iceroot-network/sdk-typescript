@@ -7,9 +7,6 @@
  * @module
  */
 
-import type { VoteEntry } from "../build.js";
-import { InvalidArgument } from "../errors.js";
-import type { ValidatorInfo } from "../client.js";
 import {
   DEFAULT_PICKS,
   RULE_PRESETS,
@@ -19,8 +16,6 @@ import {
   selectionFromWire,
   selectWire,
   snapshotFromWire,
-  snapshotHeight,
-  snapshotInputs,
   toWire,
   type Wire,
 } from "../internal/vote-wire.js";
@@ -32,17 +27,14 @@ import type {
   Problem,
   SelectRequest,
   Selection as SelectionType,
-  SnapshotOptions,
-  ValidatorLookup,
+  VoteEntry,
   Voter,
   VoteRules as VoteRulesType,
   VoteSnapshot as VoteSnapshotType,
 } from "../vote.js";
-import { Chain, chainOf } from "./chain.js";
 import { invoke } from "./invoke.js";
-import type { Network } from "./network.js";
 
-export type { VoteEntry } from "../build.js";
+export type { VoteEntry } from "../vote.js";
 export * from "../vote-errors.js";
 export { DEFAULT_PICKS, LIBRARY_VERSION, MAX_PICKS, MIN_PICKS, MODE_NAMES, MODES } from "../internal/vote-wire.js";
 export type {
@@ -59,9 +51,7 @@ export type {
   Reason,
   SelectRequest,
   Shortfall,
-  SnapshotOptions,
   SnapshotSource,
-  ValidatorLookup,
   ValidatorRecord,
   ValidatorStatus,
   Voter,
@@ -86,61 +76,12 @@ export const VoteRules = Object.freeze({
 
   /** Today's devnet formats: 1 to 53 entries, any share, 1,024 bytes, the devnet's names, and validators may vote. */
   SOLAR_COMPATIBLE: RULE_PRESETS.SOLAR_COMPATIBLE,
-
-  /**
-   * The vote rules in force on a network: at the next block of `net`, or at `height` of `chain`.
-   * Pass these to {@link select} and {@link validateVote} rather than writing rules by hand.
-   */
-  async of(source: Network | Chain, height?: number): Promise<VoteRules> {
-    const isNetwork = !(source instanceof Chain);
-    const chain = isNetwork ? source.chain : source;
-    const at = height ?? (isNetwork ? source.nextHeight : undefined);
-    if (at === undefined || !Number.isInteger(at) || at < 1 || at > 0xffffffff) {
-      throw new InvalidArgument("the vote rules of a chain need a height from 1 to 4294967295", { height: at });
-    }
-    return Object.freeze(JSON.parse(await invoke<string>("vote_rules_at", { chain: chainOf(chain), height: at })) as VoteRules);
-  },
 });
 
 /** Snapshots of validator data. */
 export const VoteSnapshot = Object.freeze({
   /** The window of windowed data, in days. */
   WINDOW_DAYS: 30,
-
-  /**
-   * A snapshot of a node's validators at its last block, marked `relay-approximate`, read through
-   * the plugin (see the WebAssembly entry's `VoteSnapshot.fromNode`).
-   */
-  async fromNode(net: Network, options: SnapshotOptions = {}): Promise<VoteSnapshot> {
-    const inputs = await snapshotInputs(net, options);
-    const text = await invoke<string>("vote_snapshot_from_validators", {
-      chain: chainOf(net.chain),
-      height: inputs.height,
-      validators: inputs.validators,
-      lookups: inputs.lookups,
-    });
-    return snapshotFromWire(JSON.parse(text) as Wire);
-  },
-
-  /**
-   * A snapshot of validators an app read itself at `height` of `chain`, with what it looked up per
-   * validator name (see the WebAssembly entry's `VoteSnapshot.fromValidators`).
-   */
-  async fromValidators(
-    chain: Chain,
-    height: number | bigint,
-    validators: readonly ValidatorInfo[],
-    lookups: Readonly<Record<string, ValidatorLookup>> = {},
-  ): Promise<VoteSnapshot> {
-    const at = snapshotHeight(height);
-    const text = await invoke<string>("vote_snapshot_from_validators", {
-      chain: chainOf(chain),
-      height: at,
-      validators: toWire(validators),
-      lookups: toWire(lookups),
-    });
-    return snapshotFromWire(JSON.parse(text) as Wire);
-  },
 
   /** Checks a snapshot as every function of the library does before using it; rejects with `InvalidSnapshot`. */
   async validate(snapshot: VoteSnapshot): Promise<void> {

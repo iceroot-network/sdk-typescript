@@ -21,7 +21,9 @@
       "#glue/web": ["./build/release/wasm/web/iceroot_sdk.d.ts"],
       "#glue/node": ["./build/release/wasm/node/iceroot_sdk.d.ts"],
       "#glue-id/web": ["./build/release/wasm/web/iceroot_sdk_id.d.ts"],
-      "#glue-id/node": ["./build/release/wasm/node/iceroot_sdk_id.d.ts"]
+      "#glue-id/node": ["./build/release/wasm/node/iceroot_sdk_id.d.ts"],
+      "#glue-legacy/web": ["./build/release/wasm/web/iceroot_sdk_legacy.d.ts"],
+      "#glue-legacy/node": ["./build/release/wasm/node/iceroot_sdk_legacy.d.ts"]
     }
   },
   "include": ["src"]

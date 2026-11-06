@@ -3,11 +3,11 @@
 //
 //   node scripts/build.mjs [--variant release|test] [--pack]
 //
-// The package ships two WebAssembly modules, both built from the crate in wasm/: the core module
-// (wallets, keys and transactions of the legacy formats, the node API, the keystore, ownership
-// proofs, the vote library) behind the root entries, and the ID module (the IceRoot chain's own
-// formats) behind the `id` entry. They share no state, and the build checks that neither entry
-// reaches the other's files.
+// The package ships three WebAssembly modules, all built from the crate in wasm/: the core module
+// (recovery phrases, the keystore, the vote library and the profile) behind the root entries, the
+// ID module (the IceRoot chain's own formats) behind the `id` entry, and the legacy module (the
+// ownership proofs of Solar addresses, the one module with secp256k1) behind the `legacy` entry.
+// They share no state, and the build checks that no entry reaches another module's files.
 //
 // Steps, for each module: compile the bindings for wasm32-unknown-unknown with that module's
 // features; run wasm-bindgen for the web, Node and classic-script targets; optimize the module once
@@ -72,7 +72,7 @@ const outDir = join(root, variant === "release" ? "dist" : "build/test/dist");
 const wasmDir = join(root, "build", variant, "wasm");
 const crateDir = join(root, "wasm");
 
-// The two modules. `features` are the crate's features per variant (default features are always
+// The three modules. `features` are the crate's features per variant (default features are always
 // off); `seams` are the exports of the test seams, which the test module must have and the release
 // module must not; `iifeEntry` is the classic-script entry per variant.
 const MODULES = [
@@ -84,7 +84,7 @@ const MODULES = [
     iifeInner: "__icerootSdk",
     bytesGlobal: "IceRootSdkWasmBytes",
     features: { release: "core", test: "core,fixed-aux,keystore-testing" },
-    seams: ["signMessageWithAux", "keystoreEncryptWithSaltAndNonce", "signProofWithAux", "wasmMemory"],
+    seams: ["keystoreEncryptWithSaltAndNonce", "wasmMemory"],
     iifeEntry: { release: "iife.ts", test: "testing.ts" },
   },
   {
@@ -97,6 +97,17 @@ const MODULES = [
     features: { release: "id", test: "id,fixed-aux" },
     seams: ["wasmMemory"],
     iifeEntry: { release: "iife-id.ts", test: "testing-id.ts" },
+  },
+  {
+    key: "legacy",
+    outName: "iceroot_sdk_legacy",
+    iifeName: "iceroot-sdk-legacy",
+    iifeGlobal: "IceRootSdkLegacy",
+    iifeInner: "__icerootSdkLegacy",
+    bytesGlobal: "IceRootSdkLegacyWasmBytes",
+    features: { release: "legacy", test: "legacy,fixed-aux" },
+    seams: ["signProofWithAux", "wasmMemory"],
+    iifeEntry: { release: "iife-legacy.ts", test: "testing-legacy.ts" },
   },
 ];
 
@@ -277,13 +288,13 @@ function entryPoints() {
     index: join(root, "src", variant === "release" ? "index.ts" : "testing.ts"),
     vote: join(root, "src", "vote.ts"),
     keystore: join(root, "src", "keystore.ts"),
-    ownership: join(root, "src", "ownership.ts"),
     id: join(root, "src", variant === "release" ? "id.ts" : "testing-id.ts"),
+    legacy: join(root, "src", variant === "release" ? "legacy.ts" : "testing-legacy.ts"),
   };
 }
 
-// The classic-script build has one script per module: the root with the vote library, the keystore
-// and the ownership proofs as namespaces (the test entry carries them too), and the ID entry.
+// The classic-script build has one script per module: the root with the vote library and the
+// keystore as namespaces (the test entry carries them too), the ID entry and the legacy entry.
 function classicScriptEntry(module) {
   return join(root, "src", module.iifeEntry[variant]);
 }
@@ -302,13 +313,16 @@ function targetPlugin(target) {
         path: `./${MODULES[1].outName}.js`,
         external: true,
       }));
-      build.onResolve({ filter: /\/internal\/(id-)?loader\.js$/ }, (args) => ({
-        path: join(
-          dirname(args.importer),
-          "internal",
-          `${args.path.includes("id-loader") ? "id-loader" : "loader"}${target === "web" ? "" : `-${target}`}.ts`,
-        ),
+      build.onResolve({ filter: /^#glue-legacy\/(web|node)$/ }, () => ({
+        path: `./${MODULES[2].outName}.js`,
+        external: true,
       }));
+      build.onResolve({ filter: /\/internal\/(id-|legacy-)?loader\.js$/ }, (args) => {
+        const kind = args.path.includes("id-loader") ? "id-loader" : args.path.includes("legacy-loader") ? "legacy-loader" : "loader";
+        return {
+          path: join(dirname(args.importer), "internal", `${kind}${target === "web" ? "" : `-${target}`}.ts`),
+        };
+      });
     },
   };
 }
@@ -377,27 +391,32 @@ function checkIsolation(target, metafile) {
     return { files: [...seen].filter((file) => outputs[file] !== undefined), imports: names };
   };
   const entries = Object.entries(outputs).filter(([, output]) => output.entryPoint !== undefined);
+  const moduleOf = (entryPoint) => {
+    if (entryPoint.endsWith("/id.ts") || entryPoint.endsWith("/testing-id.ts")) {
+      return 1;
+    }
+    if (entryPoint.endsWith("/legacy.ts") || entryPoint.endsWith("/testing-legacy.ts")) {
+      return 2;
+    }
+    return 0;
+  };
+  const names = (module) =>
+    module.key === "core" ? [`${module.outName}.js`, `${module.outName}_bg.wasm`] : [module.outName];
   for (const [file, output] of entries) {
-    const isId = output.entryPoint.endsWith("/id.ts") || output.entryPoint.endsWith("/testing-id.ts");
+    const own = moduleOf(output.entryPoint);
+    const others = MODULES.filter((_, index) => index !== own);
     const { files, imports } = reachable(file);
-    const forbidden = isId ? [MODULES[0].outName] : [MODULES[1].outName];
-    const allowedHere = isId ? MODULES[1].outName : MODULES[0].outName;
     for (const name of imports) {
-      if (!name.includes(allowedHere) && /iceroot_sdk/.test(name)) {
-        fail(`the ${target} entry ${file} imports ${name}`);
-      }
-      if (forbidden.some((other) => name === `./${other}.js`)) {
+      if (others.some((other) => name === `./${other.outName}.js`)) {
         fail(`the ${target} entry ${file} imports the other module's glue ${name}`);
       }
     }
     for (const reached of files) {
       const text = readFileSync(join(root, reached), "utf8");
-      if (isId) {
-        if (text.includes("iceroot_sdk.js") || text.includes("iceroot_sdk_bg.wasm")) {
-          fail(`the ID entry's ${reached} names the core module's files`);
+      for (const other of others) {
+        if (names(other).some((name) => text.includes(name))) {
+          fail(`the ${MODULES[own].key} entry's ${reached} names the ${other.key} module's files`);
         }
-      } else if (text.includes(MODULES[1].outName)) {
-        fail(`the root-side entry ${file} reaches ${reached}, which names the ID module's files`);
       }
     }
   }
@@ -438,20 +457,21 @@ async function bundleClassicScript(module, optimized) {
   cpSync(optimized, join(dir, `${module.iifeName}_bg.wasm`));
 }
 
-// Each classic script holds one module's wrapper and glue: the first names no ID global and the
-// second no global of the first.
+// Each classic script holds one module's wrapper and glue: it names no global and no file of
+// another module's script.
 function checkClassicScriptIsolation() {
-  const core = readFileSync(join(outDir, "iife", `${MODULES[0].iifeName}.js`), "utf8");
-  const id = readFileSync(join(outDir, "iife", `${MODULES[1].iifeName}.js`), "utf8");
-  if (core.includes(MODULES[1].iifeGlobal) || core.includes(MODULES[1].outName) || core.includes(MODULES[1].iifeName)) {
-    fail("the core classic script names the ID module");
-  }
-  if (new RegExp(`\\b${MODULES[0].iifeGlobal}\\b`).test(id.replace(/^\/\*![^\n]*\n/, ""))) {
-    fail("the ID classic script names the core script's global");
-  }
-  if (id.includes(`${MODULES[0].iifeName}_bg.wasm`) || id.includes(`${MODULES[0].outName}_bg.wasm`)) {
-    fail("the ID classic script names the core module's file");
-  }
+  const scripts = MODULES.map((module) => readFileSync(join(outDir, "iife", `${module.iifeName}.js`), "utf8"));
+  MODULES.forEach((module, index) => {
+    const text = (scripts[index] ?? "").replace(/^\/\*![^\n]*\n/, "");
+    MODULES.forEach((other, otherIndex) => {
+      if (otherIndex === index) {
+        return;
+      }
+      if (new RegExp(`\\b${other.iifeGlobal}\\b`).test(text) || text.includes(`${other.iifeName}_bg.wasm`) || text.includes(`${other.outName}_bg.wasm`)) {
+        fail(`the ${module.key} classic script names the ${other.key} module`);
+      }
+    });
+  });
 }
 
 // The Tauri entry: the same interface, backed by the native plugin (tauri-plugin-iceroot). It loads
@@ -465,7 +485,7 @@ async function bundleTauri() {
       index: join(root, "src", "tauri", variant === "release" ? "index.ts" : "testing.ts"),
       vote: join(root, "src", "tauri", "vote.ts"),
       keystore: join(root, "src", "tauri", "keystore.ts"),
-      ownership: join(root, "src", "tauri", "ownership.ts"),
+      legacy: join(root, "src", "tauri", "legacy.ts"),
     },
     outdir: dir,
     format: "esm",
@@ -548,12 +568,12 @@ function emitDeclarations() {
   visit("index.d.ts");
   visit("vote.d.ts");
   visit("keystore.d.ts");
-  visit("ownership.d.ts");
   visit("id.d.ts");
+  visit("legacy.d.ts");
   visit("tauri/index.d.ts");
   visit("tauri/vote.d.ts");
   visit("tauri/keystore.d.ts");
-  visit("tauri/ownership.d.ts");
+  visit("tauri/legacy.d.ts");
   for (const file of reachable) {
     mkdirSync(dirname(join(outDir, "web", file)), { recursive: true });
     cpSync(join(types, file), join(outDir, "web", file));
@@ -599,7 +619,7 @@ function pack() {
   if (tarball === undefined) {
     fail("npm pack wrote no tarball");
   }
-  // The release assets: the tarball, and the two modules and their embedded-bytes files on their
+  // The release assets: the tarball, and the three modules and their embedded-bytes files on their
   // own for hosts that serve them separately. Their checksums go next to them.
   for (const module of MODULES) {
     cpSync(join(outDir, "web", `${module.outName}_bg.wasm`), join(packDir, `${module.outName}_bg.wasm`));

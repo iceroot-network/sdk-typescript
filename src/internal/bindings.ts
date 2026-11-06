@@ -8,22 +8,8 @@ import { errorFromCode } from "./error-codes.js";
 /** The functions and classes of the module, without the loader functions. */
 export type Bindings = Omit<typeof Glue, "default" | "initSync">;
 
-/** A secret key held in WebAssembly memory, with its profile. */
-export type KeyHandle = Glue.KeyHandle;
-/** A Solar key held in WebAssembly memory, for ownership proofs. */
-export type SolarKeyHandle = Glue.SolarKeyHandle;
 /** A network profile of the Rust core. */
 export type ProfileHandle = Glue.ProfileHandle;
-/** A loaded chain of the Rust core. */
-export type ChainHandle = Glue.ChainHandle;
-/** A draft of the Rust core. */
-export type DraftHandle = Glue.DraftHandle;
-/** A signed transaction of the Rust core. */
-export type SignedHandle = Glue.SignedHandle;
-/** A prepared call of the node API client. */
-export type ApiCall = Glue.ApiCall;
-/** A submission planned within the pool's limits. */
-export type SubmitPlanHandle = Glue.SubmitPlanHandle;
 /** The node's request allowance. */
 export type RequestBudgetHandle = Glue.RequestBudgetHandle;
 

@@ -5,19 +5,19 @@
  */
 
 /** Which implementation of the network's formats and API a profile uses. */
-export type Backend = "solar-compat" | "iceroot";
+export type Backend = "iceroot";
 
-/** The transaction and address formats in force, chosen by the chain's milestones. */
-export type FormatStage = "s1" | "pq" | "id";
+/** The transaction and address formats in force. */
+export type FormatStage = "id";
 
-/** How keys are derived from a recovery phrase. Both schemes use hardened steps only. */
-export type KeyScheme = "bip32-secp256k1" | "slip10-mldsa65";
+/** How keys are derived from a recovery phrase. The scheme uses hardened steps only. */
+export type KeyScheme = "slip10-mldsa65";
 
 /** A signature algorithm of account keys. */
-export type Algorithm = "secp256k1-bip340" | "ml-dsa-65";
+export type Algorithm = "ml-dsa-65";
 
 /** The algorithm name of a message signature. */
-export type MessageAlgorithm = "secp256k1-bip340-sha256" | "ml-dsa-65";
+export type MessageAlgorithm = "ml-dsa-65";
 
 /**
  * An optional feature of a network. A backend declares the capabilities it has; an operation it
@@ -46,8 +46,7 @@ export type Capability =
   | "live-events"
   | "transaction-id-before-signing"
   | "message-signing"
-  | "migration-exit"
-  | "legacy-passphrase-import";
+  | "migration-exit";
 
 /** Lowercase hexadecimal text. */
 export type Hex = string;

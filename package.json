@@ -1,7 +1,7 @@
 {
   "name": "@iceroot-network/sdk",
   "version": "0.1.0",
-  "description": "The IceRoot SDK for TypeScript and JavaScript: the Rust core compiled to WebAssembly with a typed wrapper",
+  "description": "The IceRoot SDK for TypeScript and JavaScript: the Rust crates compiled to WebAssembly with a typed wrapper",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -32,15 +32,15 @@
       "node": "./dist/node/keystore.js",
       "default": "./dist/web/keystore.js"
     },
-    "./ownership": {
-      "types": "./dist/web/ownership.d.ts",
-      "node": "./dist/node/ownership.js",
-      "default": "./dist/web/ownership.js"
-    },
     "./id": {
       "types": "./dist/web/id.d.ts",
       "node": "./dist/node/id.js",
       "default": "./dist/web/id.js"
+    },
+    "./legacy": {
+      "types": "./dist/web/legacy.d.ts",
+      "node": "./dist/node/legacy.js",
+      "default": "./dist/web/legacy.js"
     },
     "./tauri": {
       "types": "./dist/web/tauri/index.d.ts",
@@ -54,16 +54,19 @@
       "types": "./dist/web/tauri/keystore.d.ts",
       "default": "./dist/tauri/keystore.js"
     },
-    "./tauri/ownership": {
-      "types": "./dist/web/tauri/ownership.d.ts",
-      "default": "./dist/tauri/ownership.js"
+    "./tauri/legacy": {
+      "types": "./dist/web/tauri/legacy.d.ts",
+      "default": "./dist/tauri/legacy.js"
     },
     "./iife": "./dist/iife/iceroot-sdk.js",
     "./iife/bytes": "./dist/iife/iceroot-sdk-bytes.js",
     "./iife/id": "./dist/iife/iceroot-sdk-id.js",
     "./iife/id-bytes": "./dist/iife/iceroot-sdk-id-bytes.js",
+    "./iife/legacy": "./dist/iife/iceroot-sdk-legacy.js",
+    "./iife/legacy-bytes": "./dist/iife/iceroot-sdk-legacy-bytes.js",
     "./wasm": "./dist/web/iceroot_sdk_bg.wasm",
     "./wasm/id": "./dist/web/iceroot_sdk_id_bg.wasm",
+    "./wasm/legacy": "./dist/web/iceroot_sdk_legacy_bg.wasm",
     "./package.json": "./package.json"
   },
   "types": "./dist/web/index.d.ts",
@@ -92,12 +95,7 @@
     "test:rust": "cargo test --manifest-path wasm/Cargo.toml --all-features",
     "test:node": "node --test \"test/node/*.test.mjs\"",
     "test:browser": "playwright test --project=chromium",
-    "test:webkit": "playwright test --project=webkit",
-    "test:tauri": "node test/contexts/tauri/run.mjs",
-    "test:tauri-plugin": "node test/contexts/tauri-plugin/run.mjs",
-    "test:e2e": "node test/e2e/run.mjs",
-    "example:build": "node scripts/example.mjs build",
-    "example:dev": "node scripts/example.mjs dev"
+    "test:webkit": "playwright test --project=webkit"
   },
   "devDependencies": {
     "@noble/curves": "2.4.0",

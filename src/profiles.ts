@@ -23,12 +23,8 @@ export interface ApiEndpoints {
 
 /** The identity of a chain. Which fields apply depends on the format stage. */
 export interface ChainIdentity {
-  /** S1 and PQ: the address network byte (90 on devnets). */
-  readonly networkByte?: number;
   /** ID: the Bech32m prefix of addresses. */
   readonly hrp?: "ice" | "tice";
-  /** S1 and PQ: the network hash, pinned after first contact on devnets. */
-  readonly nethash?: string;
   /** ID: the chain id, compiled in for the public networks. */
   readonly chainId?: string;
   /** ID: the genesis hash, compiled in for the public networks. */
@@ -54,16 +50,6 @@ export interface NetworkProfile {
 /** A profile, or an object that carries one (such as a loaded chain or a connected network). */
 export type ProfileSource = NetworkProfile | { readonly profile: NetworkProfile };
 
-/** Options of {@link profiles.devnet}. */
-export interface DevnetOptions {
-  /** Relay URLs including the API base path, for example `http://127.0.0.1:4003/api`. */
-  readonly relays: readonly string[];
-  /** A network hash to pin now instead of on first contact. */
-  readonly nethash?: string;
-  /** The address network byte; 90 unless the devnet was generated with another. */
-  readonly networkByte?: number;
-}
-
 /** Options of {@link profiles.idDevnet}. */
 export interface IdDevnetOptions {
   /** Relay URLs including the API base path, for example `http://127.0.0.1:4003/api`. */
@@ -81,9 +67,6 @@ export interface Capabilities {
   /** Every capability the network offers. */
   list(): readonly Capability[];
 }
-
-/** The address network byte of the S1 devnets. */
-export const DEVNET_NETWORK_BYTE = 90;
 
 function checkRelays(relays: readonly string[]): string[] {
   if (relays.length === 0) {
@@ -106,13 +89,6 @@ function checkRelays(relays: readonly string[]): string[] {
   });
 }
 
-function checkNetworkByte(networkByte: number): number {
-  if (!Number.isInteger(networkByte) || networkByte < 0 || networkByte > 255) {
-    throw new InvalidProfile("a network byte is an integer from 0 to 255", { networkByte });
-  }
-  return networkByte;
-}
-
 function checkNethash(nethash: string): string {
   if (!/^[0-9a-f]{64}$/.test(nethash)) {
     throw new InvalidProfile("a network hash is 64 lowercase hex digits", { nethash });
@@ -131,25 +107,6 @@ function freeze(profile: NetworkProfile): NetworkProfile {
 
 /** The built-in profiles. */
 export const profiles = {
-  /**
-   * A local or private devnet with the Solar-compatible formats and API of the reference
-   * implementation. Its network hash is pinned on first contact unless given here.
-   */
-  devnet(options: DevnetOptions): NetworkProfile {
-    const chain: ChainIdentity = {
-      networkByte: checkNetworkByte(options.networkByte ?? DEVNET_NETWORK_BYTE),
-      ...(options.nethash === undefined ? {} : { nethash: checkNethash(options.nethash) }),
-    };
-    return freeze({
-      id: "devnet",
-      backend: "solar-compat",
-      api: { relays: checkRelays(options.relays) },
-      chain,
-      keyScheme: "bip32-secp256k1",
-      coinType: 1,
-    });
-  },
-
   /**
    * A local or private devnet in the IceRoot chain's own formats: ML-DSA-65 keys derived by
    * SLIP-0010, Bech32m addresses with the `tice` prefix, and the node API of version 2 (see

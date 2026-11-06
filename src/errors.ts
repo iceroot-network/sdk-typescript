@@ -10,7 +10,7 @@
  *
  * The classes of the vote library's codes are exported by `@iceroot-network/sdk/vote`, those of
  * the keystore's codes by `@iceroot-network/sdk/keystore`, and `InvalidProof` by
- * `@iceroot-network/sdk/ownership`, with the functions that raise them, and the classes of the
+ * `@iceroot-network/sdk/legacy`, with the functions that raise them, and the classes of the
  * IceRoot chain's own codes (`InvalidSeed`, `ChainMismatch`, `BuildRefused`, `Node` as `NodeError`
  * ...) by `@iceroot-network/sdk/id`. `InvalidLink` is exported with `Link`, which raises it.
  *

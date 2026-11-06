@@ -72,7 +72,7 @@ import {
   SnapshotPages,
   WrongChain,
 } from "../id-errors.js";
-import { InvalidProof } from "../ownership-errors.js";
+import { InvalidProof } from "../legacy-errors.js";
 import {
   BreaksRules,
   DoesNotFit,
