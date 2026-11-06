@@ -4,15 +4,16 @@ The whole package in one page. Names are the TypeScript ones; the Rust crates us
 
 ## The modules
 
-The package holds three WebAssembly modules, loaded separately. An application that never imports an entry never fetches its module.
+The package holds two WebAssembly modules, loaded separately (the ownership proofs of Solar addresses are a package of their own, below). An application that never imports an entry never fetches its module.
 
 | Entry | Module | Holds |
 |---|---|---|
 | `@iceroot-network/sdk` (with `/vote` and `/keystore`) | core | The profile, recovery phrases, the keystore and the vote library |
 | `@iceroot-network/sdk/id` | ID | The IceRoot chain's own formats and its node API: [the ID page](id.md) |
-| `@iceroot-network/sdk/legacy` | legacy | The ownership proofs of Solar addresses: [the legacy page](legacy.md) |
 
 The modules share no memory and no state; a profile crosses between them as a plain object.
+
+The ownership proofs of Solar addresses are the separate package `@iceroot-network/sdk-legacy`, with a WebAssembly module of its own and the only secp256k1 code: [the legacy page](legacy.md). `@iceroot-network/sdk` holds none of it.
 
 ## Loading a module
 
@@ -27,7 +28,7 @@ await init(wasmUrl);          // or from a URL, a Response or the bytes, if you 
 initSync(bytes);              // synchronous, from the bytes: workers and classic scripts
 ```
 
-- `init` and `initSync` are idempotent; calling them again does nothing. The ID entry has `initId` and `initIdSync`, the legacy entry `initLegacy` and `initLegacySync`, with the same rules.
+- `init` and `initSync` are idempotent; calling them again does nothing. The ID entry has `initId` and `initIdSync`, and the legacy package `initLegacy` and `initLegacySync`, with the same rules.
 - In Node the package loads each module itself when its entry is imported. Calling `await init()` there is harmless, so shared code can always call it.
 - `init` rejects with `WasmLoadFailed` when the module cannot be fetched or compiled, most often because the page's Content Security Policy lacks `'wasm-unsafe-eval'`.
 - Any call before loading throws `SdkNotInitialized`.
@@ -72,7 +73,7 @@ A message is the SDK's own text, never a node's: `Refused` names the HTTP status
 | Crypto | `RandomnessUnavailable`, `SigningFailed`, `KeyReleased` |
 | The chain's formats | The codes and classes of `@iceroot-network/sdk/id`, listed on [the ID page](id.md#errors) |
 | Vote selection | `InvalidPickCount`, `ValidatorCannotVote`, `InvalidSnapshot`, `NotEnoughValidators`, `DoesNotFit`, `BreaksRules`; classes in `@iceroot-network/sdk/vote` ([Vote selection](vote.md#errors)) |
-| Ownership proofs | `InvalidProof` (with `reason`); class in `@iceroot-network/sdk/legacy` ([the legacy page](legacy.md#errors)) |
+| Ownership proofs | `InvalidProof` (with `reason`); class in `@iceroot-network/sdk-legacy` ([the legacy page](legacy.md#errors)) |
 | Keystore | `WrongPasswordOrCorrupt`, `Malformed`, `UnsupportedVersion`, `UnsupportedKdf`, `UnsupportedPayload`, `ParamsOutOfRange`, `InvalidPayload`, `InvalidPassword`, `OutOfMemory`; classes in `@iceroot-network/sdk/keystore` ([Keystore](keystore.md#errors)) |
 
 <!-- sample: verified 0.1.0 -->

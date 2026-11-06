@@ -1,11 +1,34 @@
 # The legacy proof package: ownership proofs of Solar addresses
 
-The Solar network no longer runs, but its holders still hold their keys. An ownership proof lets a holder show that they control a Solar mainnet address and name the IceRoot account its holding should be bound to, without any transaction: a fixed text message signed with the Solar key. `@iceroot-network/sdk/legacy` builds, signs, checks and reads these proofs with the SDK's Rust core, in exactly the format the IceRoot Legacy Signer signs (version 1). The Rust module is `iceroot_sdk::ownership`, specified in sdk-rust's `docs/ownership-proofs.md`.
+The Solar network no longer runs, but its holders still hold their keys. An ownership proof lets a holder show that they control a Solar mainnet address and name the IceRoot account its holding should be bound to, without any transaction: a fixed text message signed with the Solar key. `@iceroot-network/sdk-legacy` builds, signs, checks and reads these proofs with the SDK's Rust crate `iceroot-sdk-legacy`, in exactly the format the IceRoot Legacy Signer signs (version 1). The Rust side is specified in sdk-rust's `docs/ownership-proofs.md`.
+
+## What this package is
+
+- **A package of its own.** `@iceroot-network/sdk-legacy` is separate from `@iceroot-network/sdk`. It is the only IceRoot package with secp256k1 and the only one with C code (libsecp256k1, compiled into its WebAssembly module). `@iceroot-network/sdk` holds none of it: no module, no entry and no byte of this package's code.
+- **Only for proofs made before the IceRoot chain.** It is built against the last classical release of Heartwood Core, `crypto-v0.1.0`, which is what the proofs made so far were made with. It does not follow the IceRoot chain's formats and is not part of an IceRoot wallet.
 
 - **What a proof does.** Nothing on its own: it moves nothing and authorizes no transaction. What it is accepted for, and how old it may be, is the rule of the process that asks for it.
 - **Who uses it.** The Legacy Signer, a separate extension that holds Solar keys (a Solar key is never imported into an IceRoot wallet), and the services that check its proofs. An IceRoot wallet has no use for these functions.
-- **A module of its own.** The proofs run in the legacy module, the third WebAssembly module of the package, which carries the classical secp256k1 code that no other part of the SDK has. Call `await initLegacy()` once before them (the Node build loads the module when the entry is imported; `initLegacySync(bytes)` serves workers that cannot fetch it). An application that never imports this entry never fetches the module. The module is built against the last classical release of Heartwood Core (`crypto-v0.1.0`), which is what the proofs made so far were made with.
+- **A module of its own.** The proofs run in the package's one WebAssembly module. Call `await initLegacy()` once before them (the Node build loads the module when the entry is imported; `initLegacySync(bytes)` serves workers that cannot fetch it). The module shares no memory and no state with the modules of `@iceroot-network/sdk`, and the package needs none of them.
 - **No network.** The functions need no profile and no connection: the source network is always Solar mainnet (addresses of network byte 63, starting with `S`), and the IceRoot account is written as `ice1...` (mainnet) or `tice1...` (the public testnet).
+
+## Installing it
+
+Until the packages are published to a registry, install the tarball attached to a GitHub release of [sdk-typescript](https://github.com/iceroot-network/sdk-typescript/releases), with no registry account or token. Each release has two tarballs, one for each package; take `iceroot-network-sdk-legacy-<version>.tgz`:
+
+<!-- sample: plain -->
+```sh
+npm install https://github.com/iceroot-network/sdk-typescript/releases/download/v0.1.0/iceroot-network-sdk-legacy-0.1.0.tgz
+```
+
+Imports use the package name, so moving to a registry later changes only the dependency line. The package is built with the main package and has its version.
+
+| Import | Use it for |
+|---|---|
+| `@iceroot-network/sdk-legacy` | The proofs and the errors, in Node (loaded when imported), browsers and bundlers (`await initLegacy()`) |
+| `@iceroot-network/sdk-legacy/tauri` | The same interface through the Tauri plugin, which holds the Solar key; the calls return promises |
+| `@iceroot-network/sdk-legacy/iife`, `@iceroot-network/sdk-legacy/iife/bytes` | The classic script (global `IceRootSdkLegacy`) and its module as bytes (global `IceRootSdkLegacyWasmBytes`) |
+| `@iceroot-network/sdk-legacy/wasm` | The `.wasm` file, for hosts that serve it from their own location and pass its URL to `initLegacy` |
 
 ## The message
 
@@ -28,7 +51,7 @@ No transaction or transfer is authorized.
 
 <!-- sample: verified 0.1.0 -->
 ```ts
-import { IceRootAccount, OwnershipProof, SolarKey } from "@iceroot-network/sdk/legacy";
+import { IceRootAccount, OwnershipProof, SolarKey } from "@iceroot-network/sdk-legacy";
 
 const key = SolarKey.fromPassphrase(solarPassphrase);    // the Solar wallet's 12-word phrase, words joined by single spaces
 try {
@@ -57,7 +80,7 @@ The device signs the message in its own app; the SDK checks what comes back befo
 
 <!-- sample: verified 0.1.0 -->
 ```ts
-import { OwnershipProof, sourceAddress } from "@iceroot-network/sdk/legacy";
+import { OwnershipProof, sourceAddress } from "@iceroot-network/sdk-legacy";
 
 const address = sourceAddress(ledgerPublicKey);           // the address the device's key proves
 const proof = OwnershipProof.fromSignature(message, ledgerPublicKey, ledgerSignature, new Date());
@@ -70,7 +93,7 @@ void [address, proof];
 
 <!-- sample: verified 0.1.0 -->
 ```ts
-import { InvalidProof, OwnershipProof } from "@iceroot-network/sdk/legacy";
+import { InvalidProof, OwnershipProof } from "@iceroot-network/sdk-legacy";
 
 try {
   const fields = OwnershipProof.verify(pastedProof, new Date());   // the JSON text, or a proof object
@@ -98,7 +121,7 @@ The SDK refuses a few messages the Legacy Signer's own checks accept, where no c
 
 ## Errors
 
-Every refusal is an `InvalidProof`, exported by `@iceroot-network/sdk/legacy`, with `reason`:
+Every refusal is an `InvalidProof`, exported by `@iceroot-network/sdk-legacy`, with `reason`:
 
 | `reason` | The check that fails |
 |---|---|
@@ -116,6 +139,8 @@ Every refusal is an `InvalidProof`, exported by `@iceroot-network/sdk/legacy`, w
 
 Arguments of the wrong shape throw `InvalidArgument`; signing with a released key throws `KeyReleased`.
 
+The package carries its own copies of the SDK's common error classes (`IceRootError`, `InvalidArgument`, `KeyReleased`, `SdkNotInitialized`, `WasmLoadFailed`, `RandomnessUnavailable` and `SigningFailed`), because it loads no code of `@iceroot-network/sdk`. An application that uses both packages tells their errors by `error.code`: an `InvalidArgument` of this package is not an `instanceof` the other package's class.
+
 ## In a classic script
 
-The classic-script build is its own script, `iceroot-sdk-legacy.js`, with its own global, `IceRootSdkLegacy`, and its own bytes file: `IceRootSdkLegacy.initLegacySync(IceRootSdkLegacyWasmBytes)`, then `IceRootSdkLegacy.OwnershipProof.verify(text, new Date())` and so on.
+The classic-script build is a script, `iceroot-sdk-legacy.js` (`@iceroot-network/sdk-legacy/iife`), with its own global, `IceRootSdkLegacy`, and its own bytes file (`@iceroot-network/sdk-legacy/iife/bytes`): `IceRootSdkLegacy.initLegacySync(IceRootSdkLegacyWasmBytes)`, then `IceRootSdkLegacy.OwnershipProof.verify(text, new Date())` and so on.

@@ -50,17 +50,20 @@ try {
 |---|---|---|
 | `@iceroot-network/sdk` in Node 22 | `dist/node` | Synchronously, when imported |
 | `@iceroot-network/sdk` in browsers and bundlers | `dist/web` | `await init()` fetches `iceroot_sdk_bg.wasm` next to the build; `init(source)` takes a URL, a `Response` or bytes instead |
-| `@iceroot-network/sdk/vote`, `@iceroot-network/sdk/keystore`, `@iceroot-network/sdk/id`, `@iceroot-network/sdk/legacy` | `dist/node`, `dist/web` | The vote library and the keystore load the core module; the ID entry loads the ID module (`initId()`); the legacy entry loads the legacy module (`initLegacy()`) |
+| `@iceroot-network/sdk/vote`, `@iceroot-network/sdk/keystore`, `@iceroot-network/sdk/id` | `dist/node`, `dist/web` | The vote library and the keystore load the core module; the ID entry loads the ID module (`initId()`) |
 | `@iceroot-network/sdk/iife` | `dist/iife/iceroot-sdk.js` | A classic script that defines one global, `IceRootSdk`, with the vote library and the keystore as `IceRootSdk.vote` and `IceRootSdk.keystore` |
 | `@iceroot-network/sdk/iife/bytes` | `dist/iife/iceroot-sdk-bytes.js` | A classic script that defines `IceRootSdkWasmBytes`, the module as bytes, for `IceRootSdk.initSync(IceRootSdkWasmBytes)` where fetching is not possible |
 | `@iceroot-network/sdk/iife/id`, `@iceroot-network/sdk/iife/id-bytes` | `dist/iife/iceroot-sdk-id.js`, `dist/iife/iceroot-sdk-id-bytes.js` | The classic script of the IceRoot chain's formats, which defines the global `IceRootSdkId` (`IceRootSdkId.initId()` fetches `iceroot-sdk-id_bg.wasm` next to the script), and its module as bytes (`IceRootSdkIdWasmBytes`) |
-| `@iceroot-network/sdk/iife/legacy`, `@iceroot-network/sdk/iife/legacy-bytes` | `dist/iife/iceroot-sdk-legacy.js`, `dist/iife/iceroot-sdk-legacy-bytes.js` | The classic script of the legacy module (global `IceRootSdkLegacy`) and its bytes (global `IceRootSdkLegacyWasmBytes`) |
-| `@iceroot-network/sdk/wasm`, `@iceroot-network/sdk/wasm/id`, `@iceroot-network/sdk/wasm/legacy` | `dist/web/iceroot_sdk_bg.wasm`, `dist/web/iceroot_sdk_id_bg.wasm`, `dist/web/iceroot_sdk_legacy_bg.wasm` | The modules themselves, for hosts that serve them elsewhere |
-| `@iceroot-network/sdk/tauri`, `/tauri/vote`, `/tauri/keystore`, `/tauri/legacy` | `dist/tauri` | No module: every call goes to the Tauri plugin through Tauri's IPC; `await init()` checks that the plugin is registered and allowed |
+| `@iceroot-network/sdk/wasm`, `@iceroot-network/sdk/wasm/id` | `dist/web/iceroot_sdk_bg.wasm`, `dist/web/iceroot_sdk_id_bg.wasm` | The modules themselves, for hosts that serve them elsewhere |
+| `@iceroot-network/sdk/tauri`, `/tauri/vote`, `/tauri/keystore` | `dist/tauri` | No module: every call goes to the Tauri plugin through Tauri's IPC; `await init()` checks that the plugin is registered and allowed |
 
 Each WebAssembly module is the same in all the builds (web, Node, classic script); `dist/SHA256SUMS` lists every file.
 
-The size check limits the core WebAssembly module to 450 KiB gzipped and the ID and legacy modules to budgets of their own, set in `scripts/check-size.mjs`.
+The size check limits the core WebAssembly module to 450 KiB gzipped and the ID module to a budget of its own, set in `scripts/check-size.mjs`.
+
+## The legacy proof package
+
+The ownership proofs of Solar addresses, for proofs made before the IceRoot chain, are a separate package, [`@iceroot-network/sdk-legacy`](legacy/README.md), built from this repository (`legacy/`). It is the only IceRoot package with secp256k1 and C code; this package, `@iceroot-network/sdk`, holds none of it. Read [the legacy page](docs/legacy.md) before installing it.
 
 ## Documentation
 

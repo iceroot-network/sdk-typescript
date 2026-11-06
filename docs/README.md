@@ -6,7 +6,7 @@ This package compiles the SDK's Rust crates to WebAssembly with a typed wrapper.
 
 ## Status of these pages
 
-The package is pre-release and speaks the IceRoot network's own chain: the one profile is `id-devnet`. The earlier, classical devnet formats and the Solar-compatible backend are gone; the ownership proofs of Solar addresses are the separate legacy proof package. Samples keep their verification markers (see [Sample status](#sample-status)). `verified 0.1.0` names the package version used for checking, not a published release.
+The package is pre-release and speaks the IceRoot network's own chain: the one profile is `id-devnet`. The earlier, classical devnet formats and the Solar-compatible backend are gone; the ownership proofs of Solar addresses are the separate package `@iceroot-network/sdk-legacy`. Samples keep their verification markers (see [Sample status](#sample-status)). `verified 0.1.0` names the package version used for checking, not a published release.
 
 ## Reading order
 
@@ -14,7 +14,7 @@ The package is pre-release and speaks the IceRoot network's own chain: the one p
 2. [Concepts](concepts.md): the package in one page, from loading the modules to errors.
 3. [The IceRoot chain's formats](id.md): ML-DSA-65 keys, Bech32m addresses, ROOT amounts, its transactions, its node API and its indexer.
 4. [Vote selection](vote.md) and the [keystore](keystore.md), for wallets.
-5. [The legacy proof package](legacy.md): ownership proofs of Solar addresses, for the Legacy Signer and the services that check its proofs.
+5. [The legacy proof package](legacy.md) (`@iceroot-network/sdk-legacy`, a separate package): ownership proofs of Solar addresses, for the Legacy Signer and the services that check its proofs.
 6. [Development](development.md): building, testing and releasing the package.
 
 ## What version 0.1.0 covers
@@ -26,8 +26,8 @@ The package is pre-release and speaks the IceRoot network's own chain: the one p
 | The IceRoot chain's own formats (`@iceroot-network/sdk/id`): ML-DSA-65 keys, Bech32m addresses, ROOT with 18 decimals, builders for transfers, burns, votes, second keys, key rotation, multisig, names and reward sharing, message signatures, the sign-in message of version 2, the node API and the indexer | Yes, in a WebAssembly module of its own |
 | Vote selection library (Diversity, Reliability, Maximum Rewards, Support Newcomers), `check`, manual votes | Yes |
 | Keystore format: a recovery phrase encrypted under a password | Yes, in WebAssembly and natively in the Tauri plugin |
-| Ownership proofs of Solar addresses (version 1, the Legacy Signer's format) | Yes, in the legacy module (`@iceroot-network/sdk/legacy`), pinned to the last classical release of Heartwood Core |
-| Tauri apps on the native plugin (`@iceroot-network/sdk/tauri`): the recovery phrase, the keystore, the vote library and the legacy proofs in Rust | Yes; the chain's own formats are not in the plugin yet |
+| Ownership proofs of Solar addresses (version 1, the Legacy Signer's format) | Yes, in the separate package `@iceroot-network/sdk-legacy`, with a WebAssembly module of its own, pinned to the last classical release of Heartwood Core |
+| Tauri apps on the native plugin (`@iceroot-network/sdk/tauri`): the recovery phrase, the keystore, and the vote library in Rust (the legacy proofs: `@iceroot-network/sdk-legacy/tauri`) | Yes; the chain's own formats are not in the plugin yet |
 
 See [Development](development.md) for build, test and release instructions.
 
