@@ -14,8 +14,9 @@ The package is pre-release and speaks the IceRoot network's own chain: the one p
 2. [Concepts](concepts.md): the package in one page, from loading the modules to errors.
 3. [The IceRoot chain's formats](id.md): ML-DSA-65 keys, Bech32m addresses, ROOT amounts, its transactions, its node API and its indexer.
 4. [Vote selection](vote.md) and the [keystore](keystore.md), for wallets.
-5. [The legacy proof package](legacy.md) (`@iceroot-network/sdk-legacy`, a separate package): ownership proofs of Solar addresses, for the Legacy Signer and the services that check its proofs.
-6. [Development](development.md): building, testing and releasing the package.
+5. [Devnet](devnet.md) and the quickstarts: [Node](quickstart/node.md), [Vite and React](quickstart/vite-react.md), [Next.js](quickstart/nextjs.md), [Manifest V3 extension](quickstart/mv3-extension.md), [Tauri](quickstart/tauri.md) and [Rust backend](quickstart/rust-backend.md).
+6. [The legacy proof package](legacy.md) (`@iceroot-network/sdk-legacy`, a separate package): ownership proofs of Solar addresses, for the Legacy Signer and the services that check its proofs.
+7. [The end-to-end run](e2e.md) and [Development](development.md): testing against a devnet, building, testing and releasing the package.
 
 ## What version 0.1.0 covers
 

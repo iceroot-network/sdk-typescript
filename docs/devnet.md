@@ -1,0 +1,61 @@
+# Devnet
+
+A devnet is a private chain of the IceRoot network's own formats, started to develop against. The SDK has one profile, `id-devnet`. See the public [run-a-node guide](https://docs.iceroot.com/network/run-a-node/) for how a devnet is started; this page says what an application sees of one.
+
+## What a devnet is
+
+| Fact | Value | Read it from |
+|---|---|---|
+| Addresses | Bech32m, prefix `tice` (the main network's is `ice`) | `chain.hrp` |
+| Token | ROOT, 18 decimals (1 ROOT is `1000000000000000000n` base units) | `Root.parse`, `Root.format` |
+| Keys | ML-DSA-65; accounts from a recovery phrase, validator keys from 32-byte seeds | `IdKey` |
+| Blocks | 8 seconds, 53 validator seats | `networkConfiguration`, `networkStatus` |
+| Votes | 20 to 53 entries, at most 500 basis points each, summing to 10,000; an empty vote withdraws | `IdBuilder.vote` |
+| Names | 1 to 20 lowercase letters; a registration costs a surcharge | `checkName`, `IdBuilder.nameRegister` |
+| Fees | A floor that follows the size and the signatures, set by the milestone in force | `FeeSchedule`, `networkFees` |
+| Message signatures | ML-DSA-65 over the chain id, the genesis hash and the text | `IdMessages.sign` |
+
+These values are for orientation. An application reads them from the SDK and from the node, because the milestones change them.
+
+## The profile and the pin
+
+<!-- sample: verified 0.1.0 -->
+```ts
+import { profiles } from "@iceroot-network/sdk/id";
+
+// The relay URL is the node's origin plus the base path /api; the indexer has its own URL.
+const profile = profiles.idDevnet({
+  relays: [process.env["ICEROOT_RELAY"] ?? "http://127.0.0.1:27669/api"],
+  chainId: process.env["ICEROOT_CHAIN_ID"],           // undefined on first contact
+  genesisHash: process.env["ICEROOT_GENESIS_HASH"],   // undefined on first contact
+});
+console.log(profile.id, profile.chain);
+```
+
+A profile that carries the chain id and the genesis hash holds every relay and indexer to that chain: one of another chain is refused with `WrongChain` before anything it says is used. A profile without them pins the first relay it checks; keep what it pinned (`relay.session.pin`) and pass it back next time. A devnet that is reset has a new genesis, so the pinned profile refuses it: tell the holder the network changed, and pin again only with their consent.
+
+## The development genesis and its public phrase
+
+A devnet started from the development genesis funds three accounts and registers 53 validators, all derived from one public recovery phrase, `test/vectors/id/devnet-fixtures/devnet-phrase.txt` of the SDK repository. The accounts of that phrase are at `m/44'/1'/0'/0'/N'`:
+
+| Index | Label | Holds |
+|---|---|---|
+| 0 | `team-placeholder-1` | a funded account |
+| 1 | `genesis-1` | a funded account |
+| 2 | `genesis-2` | a funded account |
+| 3 to 55 | the accounts of the 53 validators | the validators' own accounts; their consensus and node keys are the seeds in `devnet-seeds.json` |
+
+The phrase is public: it protects nothing, on any network. Use it for tests and nowhere else. The [end-to-end run](e2e.md) drives a devnet with it.
+
+## Check that a node answers
+
+<!-- sample: plain -->
+```sh
+curl -s -X POST http://127.0.0.1:27669/api/network/list -H 'content-type: application/json' -d '{}'
+```
+
+The answer names the network (`iceroot-devnet`); the next call, `/network/configuration`, gives the chain id and the genesis hash to pin.
+
+## Reading and writing
+
+Reads go to the relay (`IdRelay`) and, for history and measurements, to the indexer (`IdIndexer`). A transaction is built with `IdBuilder`, signed, and sent with the relay's `submit` operation; it is in a block when the account's confirmed nonce has passed its nonce. The pages [The IceRoot chain's formats](id.md) and the [Node quickstart](quickstart/node.md) show each step.

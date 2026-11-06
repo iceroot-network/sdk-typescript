@@ -1,0 +1,83 @@
+# The end-to-end run
+
+`make sdk-3b-e2e` runs the SDK against a devnet of the IceRoot chain's own formats: sixteen cases, in Node and in Chromium from this repository and in native Rust from [sdk-rust](https://github.com/iceroot-network/sdk-rust), and one verdict over all of them. It is the test that the builders, the node API client and the indexer client do what the chain does, with real accounts and real blocks. Without a chain there is a dry run, which runs what needs no chain and says plainly what it did not run.
+
+## Running it
+
+<!-- sample: plain -->
+```sh
+npm install && npm run build                      # the package the runs load
+cp test/e2e/e2e.env.template build/e2e.env        # fill in the devnet's addresses, chain id and genesis hash
+make sdk-3b-e2e-plan E2E_ENV=build/e2e.env        # print what a run would do, run nothing
+make sdk-3b-e2e E2E_ENV=build/e2e.env             # the live run
+make sdk-3b-e2e-dry                               # the dry run: recorded answers, no chain
+```
+
+The live target refuses to start without an environment, prints what it will run, starts the Node and Chromium runs together (each funded by its own account of the development genesis), then the native Rust run, which also reads the signed messages the two TypeScript runs left, then the Go sign-in tests when a Go checkout is named, and judges the results. It exits 0 only when no case failed and nothing was left out without an excuse. `E2E_STRICT=1` ignores every excuse: that is the run to quote.
+
+Where the checkouts are: the native part needs sdk-rust (`SDK_RUST_DIR`, default `../sdk-rust`), whose `make sdk-3b-e2e` calls this target in turn (`SDK_TYPESCRIPT_DIR`). Chromium needs Playwright's browser (`npx playwright install chromium`) and a machine that can run it. The Go leg needs `ICEROOT_E2E_GO_DIR` and a Go toolchain; `ICEROOT_E2E_CARGO` and `ICEROOT_E2E_GO` name the commands if they need a prefix.
+
+## The environment
+
+One file and/or variables; a variable set in the process wins over the file. `make sdk-3b-e2e-env` lists every name.
+
+| Name (`ICEROOT_E2E_...`) | Meaning |
+|---|---|
+| `RELAY`, `INDEXER` | The node API and the indexer, each with its API base path (live) |
+| `CHAIN_ID`, `GENESIS_HASH` | The chain the run is held to (live); the dry run uses the recorded chain |
+| `PHRASE_FILE` or `PHRASE` | The fixture recovery phrase of the development genesis (24 words) |
+| `FUNDER_NODE`, `FUNDER_CHROMIUM`, `FUNDER_RUST` | The address index of the account that funds each run (defaults 1, 2, 0: three different accounts, so their nonces never meet) |
+| `VALIDATOR_NODE`, `VALIDATOR_CHROMIUM` | The fixture validator each TypeScript run declares terms from (defaults 0 and 1) |
+| `ENDPOINT`, `ENDPOINT_TOKEN` | The app-wiring endpoint, and its bearer token (a secret: a file that holds it must not be readable by others) |
+| `ROUNDS`, `ROUNDS_EXCEPTION`, `SLOT_SECONDS`, `SLOTS_PER_ROUND`, `MAX_HEIGHT` | The bound of the short run |
+| `TX_TIMEOUT_SECONDS`, `POLL_MS` | How long a transaction may wait for its block, and the pause between polls |
+| `RUST_DIR`, `GO_DIR` | The sdk-rust and sdk-go checkouts |
+| `ARTIFACTS`, `ALLOW_LIST`, `STRICT`, `MODE` | Where results go (the Makefile names a directory), the list of excuses, strict, and `live` or `dry` |
+
+The bound: a test chain runs 2 rounds of 53 blocks of 8 seconds, about 14 minutes. The run refuses a larger `ROUNDS` unless `ROUNDS_EXCEPTION` names why, and never more than 5. A step that finds the chain at its last height does not run, and says `bound`.
+
+## The sixteen cases
+
+Each case is a list of steps. A step is PASS, FAIL, or NOT RUN with a reason: `chain` (the dry run has none), `dependency` (an earlier step it needs did not pass), `bound` (the chain reached its last height), `not set` (a setting is missing) or `no result` (a runner produced nothing). A case is PASS when all its steps are, FAIL when one failed, NOT RUN otherwise. Nothing counts a step as passed that did not run.
+
+| # | Case | Runs in | Needs a chain |
+|---|---|---|---|
+| 1 | Connect with `idDevnet`: both services held to the chain, a relay of another chain refused | Node, Chromium, Rust | the pin steps (the recorded answers cover the refusal without one) |
+| 2 | Import the funded accounts by the fixture phrase, equal to the seed fixture | Node, Chromium, Rust | the balance step |
+| 3 | A new 24-word account funded by an SDK-built transfer; the fee equals the floor; balances and nonces move exactly | Node, Chromium, Rust | the funding |
+| 4 | One recipient with a memo, 256 recipients, a fee at the floor accepted and one unit below refused (`fee_too_low`) | Node, Chromium | the sending |
+| 5 | Names: register, resolve, authorize, claim into a fresh account, a stale authorization | Node, Chromium | the sending |
+| 6 | `SHARE_DECLARE` from a validator account | Node, Chromium | the sending |
+| 7 | A declaration memo from a validator account, read back by the indexer | Node, Chromium | the sending and the indexer |
+| 8 | Register a validator with consensus and node keys and their proofs | Node, Chromium | the sending |
+| 9 | Replace the node key and the consensus key of that validator | Node, Chromium | the sending |
+| 10 | A 2-of-3 multisig: register, pay with two member keys, one signature refused | Node, Chromium | the sending |
+| 11 | A vote of 20 validators at 500 basis points; a validator's own vote refused | Node, Chromium | the sending |
+| 12 | The earlier transactions are in the indexer's search; the event stream resumes from its cursor with no gap | Node, Chromium | the indexer |
+| 13 | Build in one WebAssembly instance, sign in a second that has no transport (a worker with no network in Chromium), submit from the first | Node, Chromium | the submission |
+| 14 | Sign-in version 2: accepted on the checked path, refused on the plain path; the signatures verify natively; the Go suite | Node, Chromium, Rust, Go | none |
+| 15 | The legacy proof package still produces the stored Solar proofs (its own Node, Chromium and native tests) | Node, Chromium, Rust | none |
+| 16 | The same scenario in Node and Chromium, a reduced one in Rust, the artifacts read natively, the bound kept, and the connection repeated through the endpoint | Node (the endpoint), Rust, and the whole run | the bound and the endpoint |
+
+Cases 13 to 15 and the offline half of the others run in the dry run. The rule tests in them use plain values (a name, a count), and the refusals they expect are the refusals of well-formed input: a fee one unit below the floor, a payment with one valid signature of a 2-of-3 account, a validator that votes, a sign-in message for another origin. Nothing in the run alters a byte of a signature, proof or message.
+
+## Results
+
+Under `E2E_ARTIFACTS` (by default `build/e2e/<UTC time>`):
+
+| File | Holds |
+|---|---|
+| `results-node.json`, `results-chromium.json`, `results-rust.json`, `results-go.json` | The steps of each runner, with status, reason, detail and time |
+| `typescript-node.json`, `typescript-chromium.json` | The sign-in message and the message signature each TypeScript run made, for the native run to verify |
+| `SUMMARY.md`, `summary.json` | The verdict: one cell for each case and runner, the totals, the excuses used |
+| `run.log` | When each job started and ended, and with what status |
+
+A cell is NOT RUN-and-excused only when `test/e2e/allow-list.json` names it with a reason (and a step, to excuse that step alone). The list ships with two entries: the Go leg of case 14 when no Go checkout is named, and the endpoint step of case 16 when no endpoint is set. A dry run is never a result of the gate, and its summary says so.
+
+## Browsers and the services
+
+The node API and the indexer send no CORS headers, so a page cannot fetch them from another origin. The Chromium run therefore serves its page from a small server of its own (`test/e2e/server.mjs`) that forwards `/relay`, `/indexer` and `/endpoint` to the services, streams the event stream through, and adds the endpoint's token itself; the page never sees it. The signing worker is served with no network access at all.
+
+## The checks of the harness
+
+`test/node/e2e-harness.test.mjs` (part of `npm run test:node`) tests the harness without a chain: the environment and its refusals, the verdict and its excuses, the server and its forwarding, the Makefile, and a dry run of the Node scenario. The chain steps themselves have run against recorded answers only; the first live run is their test.

@@ -44,6 +44,8 @@ npm run check:size     # the core module at most 450 KiB gzipped, the ID module 
 npm run check:notice   # NOTICE and legacy/NOTICE match wasm/Cargo.lock and package-lock.json
 npm run test:node      # Node: the Node, browser and classic-script builds; the two modules; the chain's formats; the vote library and the keystore (`npm --prefix legacy run test:node` for the legacy proofs)
 npm run test:browser   # Chromium: the core and ID modules in pages (`npm --prefix legacy run test:browser` for the legacy module)
+npm run example:build  # the example wallet: the packed package installed into it, type-checked with TypeScript 7.0 and 5.7, built by Vite
+npm run test:e2e:dry   # the end-to-end run against recorded answers, no chain (docs/e2e.md); npm run test:e2e is the live run
 npm run test:webkit    # WebKit (install WebKit first: npx playwright install webkit)
 ```
 
@@ -51,6 +53,7 @@ npm run test:webkit    # WebKit (install WebKit first: npx playwright install we
 |---|---|
 | Node 22 | The Node build; the browser build with `init(bytes)`; the classic-script builds and embedded bytes in an isolated scope with `initSync`; the two modules, each loaded alone; the chain's formats, sign-in and indexer; the vote library and the keystore; no secret left in the modules' memory |
 | Chromium and macOS WebKit | The browser build fetched by URL under `script-src 'self' 'wasm-unsafe-eval'`: the core module and the ID module, each alone, and the core page refused without `'wasm-unsafe-eval'` |
+| The end-to-end run | `make sdk-3b-e2e` against a devnet, or `make sdk-3b-e2e-dry` against recorded answers: sixteen cases in Node, Chromium and native Rust, one verdict ([the end-to-end run](e2e.md)); `npm run test:node` tests the harness itself without a chain |
 | Signatures made in WebAssembly | `check:signatures`: ten transactions signed in the module (the three transactions of the vectors check, one by a key the module generated, five carrying a proof of possession for each role, one in the genesis block) are read by Heartwood's decoder and every signature and proof is verified by Heartwood's verifier in native Rust |
 
 ### Continuous integration
