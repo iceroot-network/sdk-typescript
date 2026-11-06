@@ -93,9 +93,17 @@ if (process.argv.includes("--print")) {
   process.exit(0);
 }
 
-for (const required of ["dist/node/index.js", "dist/node/id.js", "dist/web/id.js", "dist/web/iceroot_sdk_id_bg.wasm"]) {
+// What the runs load: the package, and the legacy package with its test build (case 15 runs its own tests).
+for (const [required, build] of [
+  ["dist/node/index.js", "npm run build"],
+  ["dist/node/id.js", "npm run build"],
+  ["dist/web/id.js", "npm run build"],
+  ["dist/web/iceroot_sdk_id_bg.wasm", "npm run build"],
+  ["legacy/dist/node/index.js", "npm run build:legacy"],
+  ["legacy/build/test/dist/node/index.js", "npm run build:legacy:test"],
+]) {
   if (!existsSync(join(ROOT, required))) {
-    fail(`${required} is missing: run npm run build first`);
+    fail(`${required} is missing: run ${build} first`);
   }
 }
 mkdirSync(settings.artifacts, { recursive: true });

@@ -73,6 +73,11 @@ export function serveE2e(directory, { services = {}, config = {} } = {}) {
         return;
       }
     }
+    if (path === "/favicon.ico") {
+      // The browser asks for it; an empty answer keeps a 404 out of the page's console.
+      response.writeHead(204).end();
+      return;
+    }
     if (path === "/config.json") {
       response.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" }).end(JSON.stringify(config));
       return;

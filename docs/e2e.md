@@ -6,7 +6,7 @@
 
 <!-- sample: plain -->
 ```sh
-npm install && npm run build                      # the package the runs load
+npm install && npm run build && npm run build:legacy && npm run build:legacy:test   # the packages the runs load
 cp test/e2e/e2e.env.template build/e2e.env        # fill in the devnet's addresses, chain id and genesis hash
 make sdk-3b-e2e-plan E2E_ENV=build/e2e.env        # print what a run would do, run nothing
 make sdk-3b-e2e E2E_ENV=build/e2e.env             # the live run
@@ -15,7 +15,7 @@ make sdk-3b-e2e-dry                               # the dry run: recorded answer
 
 The live target refuses to start without an environment, prints what it will run, starts the Node and Chromium runs together (each funded by its own account of the development genesis), then the native Rust run, which also reads the signed messages the two TypeScript runs left, then the Go sign-in tests when a Go checkout is named, and judges the results. It exits 0 only when no case failed and nothing was left out without an excuse. `E2E_STRICT=1` ignores every excuse: that is the run to quote.
 
-Where the checkouts are: the native part needs sdk-rust (`SDK_RUST_DIR`, default `../sdk-rust`), whose `make sdk-3b-e2e` calls this target in turn (`SDK_TYPESCRIPT_DIR`). Chromium needs Playwright's browser (`npx playwright install chromium`) and a machine that can run it. The Go leg needs `ICEROOT_E2E_GO_DIR` and a Go toolchain; `ICEROOT_E2E_CARGO` and `ICEROOT_E2E_GO` name the commands if they need a prefix.
+Where the checkouts are: the native part needs sdk-rust (`SDK_RUST_DIR`, default `../sdk-rust`), whose `make sdk-3b-e2e` calls this target in turn (`SDK_TYPESCRIPT_DIR`). Chromium needs Playwright's browser (`npx playwright install chromium`) and a machine that can run it. The Go leg needs `ICEROOT_E2E_GO_DIR` and a Go toolchain; `ICEROOT_E2E_CARGO` and `ICEROOT_E2E_GO` name the commands if they need a prefix. `E2E_RUNNERS` (default `node,chromium,rust,go`) names the runners to start; one left out has its cells NOT RUN, which the verdict does not excuse. The runs load the packages as built: `npm run build`, `npm run build:legacy` and `npm run build:legacy:test`, which the target checks for before it starts.
 
 ## The environment
 
