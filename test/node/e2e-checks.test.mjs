@@ -220,6 +220,18 @@ test("a console error that is not listed fails the check, naming the case and st
     assert.equal(step.status, "FAIL", text);
     assert.match(step.detail, new RegExp(`^1 error\\(s\\) not expected by their case: case 7, step "a step of case 7": console: ${text.replace(/[()]/g, "\\$&")}`));
   }
+  // In the right case and step of each entry, at the right address, another status or another text is not
+  // the listed one: the entry is the whole text, not a prefix of it.
+  for (const entry of EXPECTED_CONSOLE_ERRORS) {
+    for (const text of [
+      "Failed to load resource: the server responded with a status of 400 (Bad Request)",
+      "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "Failed to load resource: the server responded with a status of 500 (Internal Server Error)",
+      `${REFUSED_422} and more`,
+    ]) {
+      assert.equal(verdict([started(entry.case, entry.step), refused(SUBMIT, text)]).step.status, "FAIL", `case ${entry.case}: ${text}`);
+    }
+  }
   // The same 422, from another address, is not the listed one either.
   assert.equal(verdict([started(4, FEE.step), refused(`${ORIGIN}/indexer/search/transactions`)]).step.status, "FAIL");
   assert.equal(verdict([started(4, FEE.step), refused(`${ORIGIN}/relay1/transaction/submit`)]).step.status, "FAIL");
