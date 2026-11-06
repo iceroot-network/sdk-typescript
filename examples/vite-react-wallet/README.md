@@ -1,0 +1,39 @@
+# Example wallet: Vite and React
+
+A small wallet for a devnet of the IceRoot chain's own formats, built on the IceRoot SDK. Devnet tokens have no value.
+
+What it does, and where:
+
+| Screen | What it shows | File |
+|---|---|---|
+| Create | A new 24-word recovery phrase | `src/App.tsx` |
+| Restore | An 18-, 21- or 24-word phrase; a phrase that is not valid is refused with the reason | `src/App.tsx` |
+| Account | The address and the ROOT balance, refreshed every few seconds | `src/Overview.tsx` |
+| Send | One transfer with a memo, through a review screen that shows the fee before anything is signed | `src/Send.tsx` |
+| Sign in | A website's sign-in message (version 2), checked for the website's origin, this account, the chain and the times, then signed | `src/SignIn.tsx` |
+
+The connection is `src/chain.ts`: it loads the two WebAssembly modules, connects to the relay held to the chain pinned last time (kept in the browser, a public value) and loads the chain's description from the relay's configuration. The key lives in WebAssembly memory while the wallet is open and is wiped on lock; the wallet keeps no phrase. A wallet app keeps its phrase in the [keystore](../../docs/keystore.md).
+
+Two habits to copy. A draft is built before any key is used, so the review shows what will be signed and the key signs only when the holder confirms. Text that comes from the chain, such as a memo or a name, must be shown as text and never as markup.
+
+## Run it
+
+You need Node.js 22 or later and a devnet (see [Devnet](../../docs/devnet.md)); the wallet connects to `VITE_ICEROOT_RELAY`, by default `http://127.0.0.1:27669/api`. A relay sends no CORS headers, so a page on another origin reaches it through a proxy (Vite's `server.proxy`) or through the devnet's app-wiring endpoint.
+
+In this repository, after `npm install` and `npm run build` at its root:
+
+<!-- sample: plain -->
+```sh
+VITE_ICEROOT_RELAY=http://127.0.0.1:27669/api npm run example:dev     # installs the built package into the example and starts Vite
+VITE_ICEROOT_RELAY=http://127.0.0.1:27669/api npm run example:build   # type-checks with TypeScript 7 and 5.7 and builds into examples/vite-react-wallet/dist
+```
+
+As a project of its own, copy this directory, point the `@iceroot-network/sdk` dependency of `package.json` at the release tarball (see [Installation](../../docs/installation.md)), then `npm install` and `npm run dev`.
+
+The production build sets the page policy `script-src 'self' 'wasm-unsafe-eval'` and allows connections to the page's own origin and the relay only (`vite.config.ts`). Vite's pre-bundling is turned off for the SDK, which would separate its JavaScript from its `.wasm` files.
+
+To try a transfer, restore a devnet account that holds some ROOT: the public development phrase of [Devnet](../../docs/devnet.md#the-development-genesis-and-its-public-phrase) funds three accounts.
+
+## Tested
+
+`test/node/example.test.mjs` builds it (the packed package installed, both compilers, Vite) and checks the build holds both modules and the page policy. [The end-to-end run](../../docs/e2e.md) drives the same calls against a devnet.
