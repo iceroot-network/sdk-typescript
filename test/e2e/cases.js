@@ -611,6 +611,49 @@
     });
 
     // (Case 12's stream step runs here, while the chain still forges; it is recorded under case 12.)
+    await step(12, "recorded events: the stream resumes from its cursor with no gap and no repeat", {}, async function () {
+      var recordedProfile = id.profiles.idDevnet({
+        relays: ["http://127.0.0.1:4003/api"],
+        chainId: "27668",
+        genesisHash: "745c690eeb2919b8eb82643a220ac49d880e8765d9bc134aa88ca69e0c7d30eb",
+      });
+      var frames = (await ctx.recorded("indexer-events.stream.txt")).split("\n\n").filter(function (frame) {
+        return frame.indexOf("id: ") === 0;
+      });
+      var opened = [];
+      var inner = recordedTransport();
+      var transport = async function (url, init) {
+        if (new URL(url).pathname.endsWith("/events")) {
+          var headers = {};
+          Object.keys(init.headers || {}).forEach(function (name) {
+            headers[name.toLowerCase()] = init.headers[name];
+          });
+          opened.push(headers["last-event-id"]);
+          var wanted = opened.length === 1 ? frames.slice(0, 3) : frames.slice(3, 6);
+          // A first connection that names no event starts after the newest one: the log of this stream is empty.
+          var range = opened.length === 1 ? '"oldest_id":0,"newest_id":0' : '"oldest_id":1,"newest_id":9';
+          var hello = 'event: hello\ndata: {"epoch":"0123456789abcdef",' + range + '}\n\n';
+          return new Response(hello + wanted.join("\n\n") + "\n\n", { status: 200, headers: { "Content-Type": "text/event-stream" } });
+        }
+        return inner(url, init);
+      };
+      var recordedIndexer = await id.IdIndexer.connect(recordedProfile, "http://127.0.0.1:4004/api", { transport: transport });
+      var ids = [];
+      var cursor;
+      for (var connection = 0; connection < 2; connection += 1) {
+        var stream = recordedIndexer.events(cursor);
+        for await (var output of stream) {
+          if (output.kind === "event" && output.id !== null) {
+            ids.push(BigInt(output.id));
+          }
+        }
+        cursor = stream.cursor;
+      }
+      expect(same(ids.map(String), ["1", "2", "3", "4", "5", "6"]), "events read over two connections: " + ids.join(", "));
+      expectEqual(opened[1], "3", "the Last-Event-ID of the second connection");
+      return "recorded frames of the specification, two connections";
+    });
+
     await step(12, "the event stream resumes from its cursor after a disconnect, with no gap and no repeat", { chain: true, needs: ["indexer"] }, async function () {
       // The stream is live: it is read while the chain still forges, so this step runs early.
       var left = env.maxHeight - (await tip());
