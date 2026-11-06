@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Publishes a GitHub release of the package: the tarball that `npm pack` makes, the WebAssembly
-// modules and their embedded-bytes files on their own, and SHA256SUMS, with release notes.
+// Publishes a GitHub release of the two packages, @iceroot-network/sdk and @iceroot-network/sdk-legacy
+// (legacy/): the tarball that `npm pack` makes for each, the WebAssembly modules and their
+// embedded-bytes files on their own, and one SHA256SUMS, with release notes.
 //
 //   node scripts/release.mjs [--tag vX.Y.Z] [--no-build] [--require-on BRANCH] [--dry-run]
 //
@@ -21,7 +22,7 @@
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -30,6 +31,7 @@ import { gzipSync } from "node:zlib";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const packDir = join(root, "build", "pack");
+const legacyPackDir = join(root, "legacy", "build", "pack");
 const repository = "iceroot-network/sdk-typescript";
 
 const { values: options } = parseArgs({
@@ -69,6 +71,7 @@ function main() {
 
   if (!options["no-build"]) {
     run(process.execPath, [join(root, "scripts", "build.mjs"), "--pack"], root);
+    run(process.execPath, [join(root, "scripts", "build.mjs"), "--package", "legacy", "--pack"], root);
   }
   const assets = checkAssets(pkg);
   const notes = releaseNotes(pkg, tag, head, assets);
@@ -79,9 +82,19 @@ function main() {
     process.stdout.write(`\n${notes}`);
     return;
   }
-  const notesFile = join(mkdtempSync(join(tmpdir(), "release-")), "notes.md");
+  const work = mkdtempSync(join(tmpdir(), "release-"));
+  const notesFile = join(work, "notes.md");
   writeFileSync(notesFile, notes);
-  const args = ["release", "create", tag, ...assets.files.map((file) => join(packDir, file))];
+  // One directory holds every asset of both packages, with one SHA256SUMS.
+  const upload = join(work, "assets");
+  mkdirSync(upload);
+  for (const file of assets.files) {
+    if (file !== "SHA256SUMS") {
+      copyFileSync(join(assets.directoryOf.get(file), file), join(upload, file));
+    }
+  }
+  writeFileSync(join(upload, "SHA256SUMS"), assets.allSums);
+  const args = ["release", "create", tag, ...assets.files.map((file) => join(upload, file))];
   args.push("--repo", repository, "--title", `${pkg.name} ${pkg.version}`, "--notes-file", notesFile, "--verify-tag");
   if (pkg.version.includes("-")) {
     args.push("--prerelease");
@@ -90,29 +103,56 @@ function main() {
   process.stdout.write(`release: published ${tag}\n`);
 }
 
-// The assets in build/pack/, each checked against SHA256SUMS.
+// The assets in build/pack/ (the main package) and legacy/build/pack/ (the legacy package), each
+// checked against the SHA256SUMS next to it. The release has them all, with one SHA256SUMS.
 function checkAssets(pkg) {
-  const tarball = `${pkg.name.replace(/^@/, "").replace("/", "-")}-${pkg.version}.tgz`;
-  const expected = [
-    tarball,
+  const tarballOf = (name) => `${name.replace(/^@/, "").replace("/", "-")}-${pkg.version}.tgz`;
+  const legacyName = "@iceroot-network/sdk-legacy";
+  const main = checkDirectory(packDir, "build/pack/", tarballOf(pkg.name), [
     "iceroot_sdk_bg.wasm",
     "iceroot-sdk-bytes.js",
     "iceroot_sdk_id_bg.wasm",
     "iceroot-sdk-id-bytes.js",
+  ]);
+  const legacy = checkDirectory(legacyPackDir, "legacy/build/pack/", tarballOf(legacyName), [
     "iceroot_sdk_legacy_bg.wasm",
     "iceroot-sdk-legacy-bytes.js",
-    "SHA256SUMS",
-  ];
-  if (!existsSync(packDir)) {
-    fail("build/pack/ is missing: run npm run pack, or leave out --no-build");
+  ]);
+  const [module, idModule] = ["iceroot_sdk_bg.wasm", "iceroot_sdk_id_bg.wasm"].map((file) => main.module(file));
+  const [legacyModule] = ["iceroot_sdk_legacy_bg.wasm"].map((file) => legacy.module(file));
+  const allSums = `${main.sums.trim()}\n${legacy.sums.trim()}\n`;
+  const directoryOf = new Map([
+    ...main.expected.map((file) => [file, packDir]),
+    ...legacy.expected.map((file) => [file, legacyPackDir]),
+  ]);
+  return {
+    directoryOf,
+    files: [...main.expected.filter((file) => file !== "SHA256SUMS"), ...legacy.expected.filter((file) => file !== "SHA256SUMS"), "SHA256SUMS"],
+    tarball: main.tarball,
+    legacyTarball: legacy.tarball,
+    sums: allSums,
+    allSums,
+    module,
+    idModule,
+    legacyModule,
+  };
+}
+
+// One pack directory: exactly the tarball, the modules, their bytes files and SHA256SUMS, each file
+// matching its checksum; `module(file)` is the module that the tarball holds, which must be the
+// one attached on its own.
+function checkDirectory(dir, shown, tarball, modules) {
+  const expected = [tarball, ...modules, "SHA256SUMS"];
+  if (!existsSync(dir)) {
+    fail(`${shown} is missing: run npm run pack and npm run pack:legacy, or leave out --no-build`);
   }
-  const present = readdirSync(packDir).sort();
+  const present = readdirSync(dir).sort();
   const missing = expected.filter((file) => !present.includes(file));
   const extra = present.filter((file) => !expected.includes(file));
   if (missing.length > 0 || extra.length > 0) {
-    fail(`build/pack/ should hold exactly ${expected.join(", ")} (missing: ${missing.join(", ") || "none"}; extra: ${extra.join(", ") || "none"})`);
+    fail(`${shown} should hold exactly ${expected.join(", ")} (missing: ${missing.join(", ") || "none"}; extra: ${extra.join(", ") || "none"})`);
   }
-  const sums = readFileSync(join(packDir, "SHA256SUMS"), "utf8");
+  const sums = readFileSync(join(dir, "SHA256SUMS"), "utf8");
   const listed = new Map(
     sums
       .trim()
@@ -121,21 +161,25 @@ function checkAssets(pkg) {
       .map(([digest, file]) => [file, digest]),
   );
   for (const file of expected.filter((f) => f !== "SHA256SUMS")) {
-    const digest = sha256(readFileSync(join(packDir, file)));
+    const digest = sha256(readFileSync(join(dir, file)));
     if (listed.get(file) !== digest) {
       fail(`${file} does not match SHA256SUMS`);
     }
   }
-  // Each module in the tarball's builds is the one attached on its own.
-  const [module, idModule, legacyModule] = ["iceroot_sdk_bg.wasm", "iceroot_sdk_id_bg.wasm", "iceroot_sdk_legacy_bg.wasm"].map((file) => {
-    const listing = execFileSync("tar", ["-xOzf", join(packDir, tarball), `package/dist/web/${file}`]);
-    const attached = readFileSync(join(packDir, file));
-    if (!listing.equals(attached)) {
-      fail(`${file} attached on its own differs from the one in the tarball`);
-    }
-    return attached;
-  });
-  return { files: expected, tarball, sums, module, idModule, legacyModule };
+  return {
+    expected,
+    tarball,
+    sums,
+    // Each module in the tarball's builds is the one attached on its own.
+    module(file) {
+      const inTarball = execFileSync("tar", ["-xOzf", join(dir, tarball), `package/dist/web/${file}`]);
+      const attached = readFileSync(join(dir, file));
+      if (!inTarball.equals(attached)) {
+        fail(`${file} attached on its own differs from the one in the tarball`);
+      }
+      return attached;
+    },
+  };
 }
 
 function releaseNotes(pkg, tag, head, assets) {
@@ -158,6 +202,12 @@ function releaseNotes(pkg, tag, head, assets) {
 npm install ${url}
 \`\`\`
 
+The legacy proofs are the separate package \`@iceroot-network/sdk-legacy\`, for proofs made before the IceRoot chain:
+
+\`\`\`sh
+npm install ${url.replace(assets.tarball, assets.legacyTarball)}
+\`\`\`
+
 Imports use the package name, \`${pkg.name}\`, so moving to a registry later changes only the dependency line.
 
 ## Contents
@@ -167,21 +217,22 @@ Imports use the package name, \`${pkg.name}\`, so moving to a registry later cha
 - Profiles: ${profiles}
 - WebAssembly core module: ${assets.module.length} bytes, ${gzipSync(assets.module, { level: 9 }).length} bytes gzipped; the web, Node and classic-script builds share it
 - WebAssembly ID module (\`@iceroot-network/sdk/id\`): ${assets.idModule.length} bytes, ${gzipSync(assets.idModule, { level: 9 }).length} bytes gzipped; loaded only by applications that import that entry
-- WebAssembly legacy module (\`@iceroot-network/sdk/legacy\`): ${assets.legacyModule.length} bytes, ${gzipSync(assets.legacyModule, { level: 9 }).length} bytes gzipped; loaded only by applications that import that entry
+- WebAssembly legacy module (the separate package \`@iceroot-network/sdk-legacy\`, the only one with secp256k1): ${assets.legacyModule.length} bytes, ${gzipSync(assets.legacyModule, { level: 9 }).length} bytes gzipped; \`@iceroot-network/sdk\` holds no part of it
 - Built with Rust ${rustVersion()} and wasm-bindgen ${bindgen}
 ${written ? `\n## Notes\n\n${written}\n` : ""}
 ## Assets
 
 | Asset | What it is |
 |---|---|
-| \`${assets.tarball}\` | The npm package, with the WebAssembly module built |
+| \`${assets.tarball}\` | The npm package, with the WebAssembly modules built |
+| \`${assets.legacyTarball}\` | The legacy npm package (ownership proofs of Solar addresses), with its WebAssembly module built |
 | \`iceroot_sdk_bg.wasm\` | The core WebAssembly module on its own, for hosts that serve it separately |
 | \`iceroot-sdk-bytes.js\` | The same module as an embedded byte array (global \`IceRootSdkWasmBytes\`) |
 | \`iceroot_sdk_id_bg.wasm\` | The ID WebAssembly module on its own, for hosts that serve it separately |
 | \`iceroot-sdk-id-bytes.js\` | The same module as an embedded byte array (global \`IceRootSdkIdWasmBytes\`) |
 | \`iceroot_sdk_legacy_bg.wasm\` | The legacy WebAssembly module on its own, for hosts that serve it separately |
 | \`iceroot-sdk-legacy-bytes.js\` | The same module as an embedded byte array (global \`IceRootSdkLegacyWasmBytes\`) |
-| \`SHA256SUMS\` | SHA-256 of each asset above |
+| \`SHA256SUMS\` | SHA-256 of each asset above except itself |
 
 \`\`\`text
 ${assets.sums.trim()}

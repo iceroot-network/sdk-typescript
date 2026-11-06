@@ -2,7 +2,8 @@ name: SDK release
 
 # A pushed tag vX.Y.Z (on prod, equal to the version in package.json) builds the package from this
 # repository and from sdk-rust at the same tag, runs the checks and tests, and publishes a GitHub
-# release with the package tarball, the two WebAssembly modules, their embedded-bytes files and SHA256SUMS.
+# release with the tarballs of the two packages (@iceroot-network/sdk and @iceroot-network/sdk-legacy),
+# the three WebAssembly modules, their embedded-bytes files and SHA256SUMS.
 on:
   push:
     tags: ['v*']
@@ -67,16 +68,16 @@ jobs:
         run: npm run check:rust
       - name: Bindings unit tests
         run: npm run test:rust
-      - name: Build the package and pack the release assets
-        run: npm run pack
-      - name: Build the test variant
-        run: npm run build:test
-      - name: Documentation, types, size budget, vectors and NOTICE
+      - name: Build the packages and pack the release assets
+        run: npm run pack && npm run pack:legacy
+      - name: Build the test variants
+        run: npm run build:test && npm run build:legacy:test
+      - name: Documentation, types, size budgets, vectors and NOTICE
         run: npm run check
       - name: Node tests
-        run: npm run test:node
+        run: npm run test:node && npm --prefix legacy run test:node
       - name: Browser tests (Chromium, Vite and React, Manifest V3)
-        run: npm run test:browser
+        run: npm run test:browser && npm --prefix legacy run test:browser
       - name: Publish the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}

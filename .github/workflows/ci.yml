@@ -46,7 +46,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
-      # libsecp256k1 is C: the WebAssembly build compiles it with clang.
+      # libsecp256k1 is C: the WebAssembly build of the legacy package compiles it with clang.
       CC_wasm32_unknown_unknown: clang-18
       AR_wasm32_unknown_unknown: llvm-ar-18
     defaults:
@@ -97,28 +97,35 @@ jobs:
         run: npm run check:rust
       - name: Bindings unit tests
         run: npm run test:rust
-      - name: Build the package
-        run: npm run build
-      - name: Build the test variant
-        run: npm run build:test
-      - name: Documentation, types, size budget, vectors and NOTICE
+      - name: Build the packages
+        run: npm run build && npm run build:legacy
+      - name: Build the test variants
+        run: npm run build:test && npm run build:legacy:test
+      - name: Documentation, types, size budgets, vectors and NOTICE
         run: npm run check
       - name: Node tests
-        run: npm run test:node
+        run: npm run test:node && npm --prefix legacy run test:node
       - name: Browser tests (Chromium)
-        run: npm run test:browser
-      - name: Pack the release tarball
-        run: npm run pack
+        run: npm run test:browser && npm --prefix legacy run test:browser
+      - name: Pack the release tarballs
+        run: npm run pack && npm run pack:legacy
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: package
           path: sdk-typescript/build/pack/
           retention-days: 7
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: package-legacy
+          path: sdk-typescript/legacy/build/pack/
+          retention-days: 7
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: failure()
         with:
           name: browser-traces
-          path: sdk-typescript/test-results/
+          path: |
+            sdk-typescript/test-results/
+            sdk-typescript/legacy/test-results/
           retention-days: 7
 
   # The browser tests of a page and of a Vite and React app in Playwright's WebKit on macOS. The
@@ -154,7 +161,7 @@ jobs:
           node-version: '22.21.1'
           cache: npm
           cache-dependency-path: sdk-typescript/package-lock.json
-      # libsecp256k1 is C, and Apple's clang has no wasm32 target: the build uses Homebrew's LLVM 18,
+      # libsecp256k1 is C (the legacy package's), and Apple's clang has no wasm32 target: the build uses Homebrew's LLVM 18,
       # the version the Linux jobs use, installed if the runner image lacks it.
       - name: Select clang and llvm-ar for the WebAssembly build
         run: |
@@ -181,10 +188,10 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - name: Install WebKit for the browser tests
         run: npx playwright install webkit
-      - name: Build the package and the test variant
-        run: npm run build && npm run build:test
+      - name: Build the packages and the test variants
+        run: npm run build && npm run build:test && npm run build:legacy && npm run build:legacy:test
       - name: Browser tests (WebKit, Vite and React)
-        run: npm run test:webkit
+        run: npm run test:webkit && npm --prefix legacy run test:webkit
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: failure()
         with:
