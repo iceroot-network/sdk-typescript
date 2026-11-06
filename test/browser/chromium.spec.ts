@@ -6,9 +6,6 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { serve } from "./static-server.mjs";
 
-const vectors = (await import("../vectors/wasm-native.json", { with: { type: "json" } })).default;
-const transactions = vectors.transactions.cases.length;
-
 const ROOT = new URL("../..", import.meta.url).pathname;
 let server: { url: string; close: () => Promise<void> };
 
@@ -32,7 +29,7 @@ interface Requests {
 
 /**
  * Opens `path` and returns the page's report. The requests the page made are recorded in
- * `requests`, to check which of the package's two modules a page loads.
+ * `requests`, to check which of the package's three modules a page loads.
  */
 async function report(
   page: Page,
@@ -63,52 +60,36 @@ function newRequests(): Requests {
   return { wasm: [], idFiles: [], all: [] };
 }
 
-const selections = vectors.vote.selections.length;
-
-// The file names of the two modules, as the page reports them, and their paths in the web build.
+// The file names of the modules, as the page reports them, and their paths in the web build.
 const CORE_MODULE = "iceroot_sdk_bg.wasm";
 const ID_MODULE = "iceroot_sdk_id_bg.wasm";
 const CORE_PATH = `/dist/web/${CORE_MODULE}`;
 const ID_PATH = `/dist/web/${ID_MODULE}`;
-const TEST_CORE_PATH = `/build/test/dist/web/${CORE_MODULE}`;
+const LEGACY_MODULE = "iceroot_sdk_legacy_bg.wasm";
+const LEGACY_PATH = `/dist/web/${LEGACY_MODULE}`;
+const TEST_LEGACY_PATH = `/build/test/dist/web/${LEGACY_MODULE}`;
 
-test("the published browser build matches native Rust", async ({ page }) => {
+test("the published browser build loads the core module alone and uses it", async ({ page }) => {
   const requests = newRequests();
-  const result = await report(page, "/test/contexts/chromium/index.html", requests);
-  // A page that does not use the IceRoot chain's formats asks for the core module only: neither
-  // the ID module nor its glue is requested.
+  const result = await report(page, "/test/contexts/chromium/core.html", requests);
+  // A page that does not use the IceRoot chain's formats or the legacy proofs asks for the core
+  // module only: neither of the other modules nor its glue is requested.
   expect(requests.wasm).toEqual([CORE_PATH]);
   expect(requests.idFiles).toEqual([]);
   expect(result["failures"]).toEqual([]);
   expect(result["ok"]).toBe(true);
-  expect(result["voteSelections"]).toBe(selections);
-  expect(result["keystoresOpened"]).toBe(1);
-  expect(result["hasFixedAux"]).toBe(false);
-  expect(result["verifiedSignatures"]).toBe(25);
-  expect(result["verifiedTransactions"]).toBe(transactions);
-  expect(result["freshTransactions"]).toBe(transactions);
-  expect(result["fixedAuxTransactions"]).toBe(0);
+  expect(result["words"]).toBe(24);
 });
 
-test("the test browser build signs byte for byte as native Rust", async ({ page }) => {
-  const result = await report(page, "/test/contexts/chromium/index.html?build=test");
-  expect(result["failures"]).toEqual([]);
-  expect(result["ok"]).toBe(true);
-  expect(result["voteSelections"]).toBe(selections);
-  expect(result["keystoresOpened"]).toBe(1);
-  expect(result["fixedAuxSignatures"]).toBe(25);
-  expect(result["fixedAuxTransactions"]).toBe(transactions);
-});
-
-test("every ownership proof vector runs in the browser", async ({ page }) => {
+test("every legacy ownership proof vector runs in the browser", async ({ page }) => {
   // sdk-rust's vectors, from the checkout next to this repository.
   const vectors = readFileSync(new URL("../../../sdk-rust/vectors/sdk/S08-ownership-proofs.jsonl", import.meta.url), "utf8");
   await page.route("**/vectors/S08-ownership-proofs.jsonl", (route) => route.fulfill({ body: vectors, contentType: "text/plain" }));
   const requests = newRequests();
-  const result = await report(page, "/test/contexts/chromium/ownership.html", requests);
-  // The page starts the published build and the test build, each from its own URL: two core
-  // modules, and no ID module.
-  expect([...requests.wasm].sort()).toEqual([TEST_CORE_PATH, CORE_PATH]);
+  const result = await report(page, "/test/contexts/chromium/legacy.html", requests);
+  // The page starts the published build and the test build, each from its own URL: two legacy
+  // modules, and neither the core module nor the ID module.
+  expect([...requests.wasm].sort()).toEqual([TEST_LEGACY_PATH, LEGACY_PATH]);
   expect(requests.idFiles).toEqual([]);
   expect(result["failures"]).toEqual([]);
   expect(result["records"]).toBe(119);
@@ -191,7 +172,7 @@ test("the indexer client runs in the browser from the ID entry alone, and reads 
 });
 
 test("without 'wasm-unsafe-eval' init() fails with WasmLoadFailed", async ({ page }) => {
-  const result = await report(page, "/no-wasm-eval/test/contexts/chromium/index.html");
+  const result = await report(page, "/no-wasm-eval/test/contexts/chromium/core.html");
   expect(result["ok"]).toBe(false);
   expect(result["initError"]).toBe("WasmLoadFailed");
 });

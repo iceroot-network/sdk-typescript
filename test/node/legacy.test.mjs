@@ -1,9 +1,9 @@
-// Ownership proofs (test/suites/ownership.js) through the WebAssembly builds.
+// Ownership proofs (test/suites/legacy.js) through the WebAssembly builds.
 
 import { test } from "node:test";
 
-import "../shared/ownership-checks.js";
-import suite from "../suites/ownership.js";
+import "../shared/legacy-checks.js";
+import suite from "../suites/legacy.js";
 import { nodeEnv } from "./env.mjs";
 
 suite(test, { ...(await nodeEnv()), ownershipChecks: globalThis.IceRootOwnershipChecks });

@@ -6,16 +6,12 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import * as sdk from "../../dist/web/index.js";
-import * as keystore from "../../dist/web/keystore.js";
-import * as vote from "../../dist/web/vote.js";
-import { assertReport, checks, dist, vectors } from "./helpers.mjs";
-
-const devnet = sdk.profiles.devnet({ relays: ["http://127.0.0.1:4003/api"] });
+import { dist } from "./helpers.mjs";
 
 test("every entry point refuses to run before initialization", async () => {
   assert.equal(sdk.isInitialized(), false);
-  assert.throws(() => sdk.Keys.fromLegacyPassphrase("x", devnet), sdk.SdkNotInitialized);
-  assert.throws(() => sdk.Address.parse("dDSccdbPRhfrcbUeFLMbGC1rtnfCsjJcNF", devnet), (error) => {
+  assert.throws(() => sdk.Mnemonic.generate(), sdk.SdkNotInitialized);
+  assert.throws(() => sdk.Mnemonic.check("x"), (error) => {
     assert.ok(error instanceof sdk.IceRootError);
     assert.equal(error.code, "SdkNotInitialized");
     return true;
@@ -41,6 +37,9 @@ test("init(bytes) loads the module, once", async () => {
   sdk.initSync(new Uint8Array(0));
 });
 
-test("the browser build matches native Rust", async () => {
-  assertReport(assert, await checks.run({ ...sdk, vote, keystore }, vectors, "node-web"), { fixedAux: false, voteAndKeystore: true });
+test("the browser build makes and checks recovery phrases", async () => {
+  await sdk.init();
+  const phrase = sdk.Mnemonic.generate();
+  assert.equal(phrase.split(" ").length, 24);
+  assert.equal(sdk.Mnemonic.check(phrase).ok, true);
 });

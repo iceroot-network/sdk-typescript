@@ -167,25 +167,28 @@ test("the checked path refuses a well-formed message that breaks a rule, with th
 test("the plain path refuses sign-in text of version 2 and of version 1, and signs other text", async () => {
   const chain = chainOf("iceroot-devnet");
   const key = keyOf("signer");
-  // A sign-in message of version 1, built as the Solar-compatible profile's sign-in builds it.
-  const solar = sdk.profiles.devnet({ relays: ["http://127.0.0.1:4003/api"] });
-  const wallet = await sdk.Keys.fromLegacyPassphrase("probe passphrase", solar);
+  // A sign-in message of version 1, the format the SDK no longer makes, as a website that still
+  // asks for it would send it (one text for each origin).
+  const version1Text = (origin) =>
+    [
+      "IceRoot Validator Portal sign-in",
+      "Version: 1",
+      `Origin: ${origin}`,
+      `URI: ${origin}/login`,
+      "Network: heartwood-devnet-v90",
+      "Public key: 034151a3ec46b5670a682b0a63394f863587d1bc97483b1b6c70eb58e7f0aed192",
+      "Address: dEHxjxZybRiykTqqZUgfQoMqZZ3RxVj1dt",
+      `Nonce: ${NONCE}`,
+      "Issued at: 2026-09-27T10:00:00Z",
+      "Expires at: 2026-09-27T10:05:00Z",
+      "Intent: Sign in to manage your validator proposal and contributions.",
+      "No transaction or transfer is authorized.",
+    ].join("\n");
   try {
     const message = id.IdSignIn.build(chain, request(key));
-    const version1 = [ORIGIN, "https://other.example"].map((origin) =>
-      sdk.SignIn.build(
-        {
-          origin,
-          publicKey: wallet.publicKey,
-          nonce: NONCE,
-          issuedAt: new Date("2026-09-27T10:00:00Z"),
-          expiresAt: new Date("2026-09-27T10:05:00Z"),
-        },
-        solar,
-      ),
-    );
+    const version1 = [ORIGIN, "https://other.example"].map(version1Text);
     const texts = [
-      ...(await Promise.all(version1)),
+      ...version1,
       message,
       id.IdSignIn.build(chain, request(key, { origin: "https://other.example" })),
       id.IdSignIn.build(chainOf("iceroot-testnet"), request(key)),
@@ -211,45 +214,6 @@ test("the plain path refuses sign-in text of version 2 and of version 1, and sig
     // Bytes that are not UTF-8 text are no message: they could be a transaction's.
     assert.throws(() => id.IdMessages.sign(key, chain, new Uint8Array([0xff, 0x03, 0x5a, 0x01])), sdk.InvalidArgument);
   } finally {
-    await wallet.release();
-    key.release();
-  }
-});
-
-test("the plain path of the Solar-compatible profile refuses a version 2 message as well", async () => {
-  const chain = chainOf("iceroot-devnet");
-  const key = keyOf("signer");
-  const solar = sdk.profiles.devnet({ relays: ["http://127.0.0.1:4003/api"] });
-  const account = await sdk.Keys.fromLegacyPassphrase("probe passphrase", solar);
-  try {
-    const v2 = id.IdSignIn.build(chain, request(key));
-    const v1 = await sdk.SignIn.build(
-      {
-        origin: ORIGIN,
-        publicKey: account.publicKey,
-        nonce: NONCE,
-        issuedAt: new Date("2026-09-27T10:00:00Z"),
-        expiresAt: new Date("2026-09-27T10:05:00Z"),
-      },
-      solar,
-    );
-    for (const text of [v1, v2]) {
-      for (const input of [text, new TextEncoder().encode(text)]) {
-        await assert.rejects(
-          async () => sdk.Messages.sign(account, input),
-          (error) => error instanceof sdk.InvalidArgument && error.details.reason === PLAIN_REFUSED,
-        );
-      }
-    }
-    // The Solar-compatible checked path is version 1 only: a version 2 message is no message of it.
-    await assert.rejects(
-      async () => sdk.SignIn.sign(account, v2, { origin: ORIGIN, now: NOW }),
-      sdk.InvalidSignIn,
-    );
-    const signed = await sdk.Messages.sign(account, "hello");
-    assert.equal(await sdk.Messages.verify({ ...signed, message: "hello" }, solar), true);
-  } finally {
-    await account.release();
     key.release();
   }
 });

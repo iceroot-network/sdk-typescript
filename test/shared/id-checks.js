@@ -2,7 +2,7 @@
 // I07, I09, I10 and I14 under test/vectors/id) through `@iceroot-network/sdk/id`, and builds,
 // signs and decodes three transactions in any JavaScript context.
 //
-// A classic script with no imports, like ownership-checks.js. It defines one global,
+// A classic script with no imports, like legacy-checks.js. It defines one global,
 // IceRootIdChecks, whose run(ctx) resolves to a report instead of throwing:
 //
 //   ctx.sdk     the package's root (for profiles)

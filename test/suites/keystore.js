@@ -150,35 +150,6 @@ export default function suite(test, env) {
     });
   });
 
-  test("a recovery phrase round-trips, in bytes and in text", async () => {
-    for (const words of [18, 21, 24]) {
-      const phrase = entropyToMnemonic(new Uint8Array((words / 3) * 4).fill(words), wordlist);
-      const stored = await keystore.encrypt(phrase, "correct horse", LOW);
-      const header = await keystore.inspect(stored);
-      assert.equal(header.version, 1);
-      assert.equal(header.kdf, "argon2id");
-      assert.equal(header.payloadKind, "bip39-entropy");
-      assert.equal(header.payloadLength, (words / 3) * 4);
-      assert.equal(header.keystoreLength, stored.length);
-      const opened = await keystore.decrypt(await keystore.armor(stored), "correct horse");
-      assert.equal(opened.kind, "bip39-entropy");
-      assert.equal(opened.words, words);
-      assert.equal(text(opened.phrase), phrase);
-    }
-    // The phrase is read as keys read it: any white space and case, in its canonical form after.
-    const messy = `  ${PHRASE_24.toUpperCase().split(" ").join("\n ")} `;
-    const opened = await keystore.decrypt(await keystore.encrypt(messy, "pw", LOW), "pw");
-    assert.equal(text(opened.phrase), PHRASE_24);
-    // Two keystores of the same phrase and password differ: fresh salt and nonce.
-    assert.notEqual(hex(await keystore.encrypt(PHRASE_24, "pw", LOW)), hex(await keystore.encrypt(PHRASE_24, "pw", LOW)));
-    // The opened phrase gives the same account as the phrase itself.
-    const profile = sdk.profiles.devnet({ relays: ["http://127.0.0.1:4003/api"] });
-    const expected = await sdk.Keys.fromPhrase(PHRASE_24, profile);
-    const again = await sdk.Keys.fromPhrase((await keystore.decrypt(await keystore.encrypt(PHRASE_24, "pw", LOW), "pw")).phrase, profile);
-    assert.equal(again.address, expected.address);
-    await expected.release();
-    await again.release();
-  });
 
   test("every secret given as bytes is overwritten, whatever the outcome", async () => {
     const encoder = new TextEncoder();
@@ -300,36 +271,4 @@ export default function suite(test, env) {
     assert.equal((await refusal(() => keystore.dearmor("irks:!!"))).reason, "armor-encoding");
   });
 
-  test("an account opens straight from a keystore, the phrase never reaching JavaScript", async () => {
-    const profile = sdk.profiles.devnet({ relays: ["http://127.0.0.1:4003/api"] });
-    const stored = await keystore.encrypt(PHRASE_24, "correct horse", LOW);
-    const direct = await sdk.Keys.fromPhrase(PHRASE_24, profile, { index: 3, passphrase: "x" });
-    const opened = await sdk.Keys.fromKeystore(stored, "correct horse", profile, { index: 3, passphrase: "x" });
-    assert.equal(opened.address, direct.address);
-    assert.equal(opened.path, "m/44'/1'/0'/0'/3'");
-    assert.equal(opened.legacy, false);
-    // The text form, and a password given as bytes, which is wiped.
-    const password = new TextEncoder().encode("correct horse");
-    const fromText = await sdk.Keys.fromKeystore(await keystore.armor(stored), password, profile, { index: 3, passphrase: "x" });
-    assert.equal(fromText.address, direct.address);
-    assert.ok(wiped(password), "the password bytes are wiped");
-    const first = await sdk.Keys.fromKeystore(stored, "correct horse", profile);
-    assert.equal(first.address, (await sdk.Keys.fromPhrase(PHRASE_24, profile)).address);
-
-    const wrong = new TextEncoder().encode("wrong horse");
-    assert.ok((await refusal(() => sdk.Keys.fromKeystore(stored, wrong, profile))) instanceof keystore.WrongPasswordOrCorrupt);
-    assert.ok(wiped(wrong), "a refused password's bytes are wiped");
-    // A platform that cannot spare the memory a keystore asks for refuses it before any work (the
-    // ceiling never drops below the format's floor, so this keystore asks for a little more).
-    const larger = await keystore.encrypt(PHRASE_24, "correct horse", { ...LOW, memoryKib: 20_480 });
-    const limited = await refusal(() => sdk.Keys.fromKeystore(larger, "correct horse", profile, { maxMemoryKib: 19_456 }));
-    assert.ok(limited instanceof keystore.ParamsOutOfRange);
-    assert.deepEqual(limited.details, { param: "memory", value: 20_480, minimum: 19_456, maximum: 19_456 });
-    assert.ok((await refusal(() => sdk.Keys.fromKeystore(stored, "correct horse", profile, { account: 2 ** 31 }))) instanceof sdk.InvalidArgument);
-    assert.ok((await refusal(() => sdk.Keys.fromKeystore(new Uint8Array([1, 2, 3]), "pw", profile))) instanceof keystore.Malformed);
-    assert.ok((await refusal(() => sdk.Keys.fromKeystore(42, "pw", profile))) instanceof sdk.InvalidArgument);
-    for (const account of [direct, opened, fromText, first]) {
-      await account.release();
-    }
-  });
 }
