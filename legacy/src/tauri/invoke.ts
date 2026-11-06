@@ -134,9 +134,9 @@ const collector =
       })
     : undefined;
 
-/** Drops the plugin's handle with `command` and `args` when `owner` is collected. */
-export function dropWith(owner: object, command: string, args: Record<string, unknown>, token?: object): void {
-  collector?.register(owner, { command, args }, token);
+/** Drops the plugin's handle with `command` and `args` when `target` is collected. */
+export function dropWith(target: object, command: string, args: Record<string, unknown>, token?: object): void {
+  collector?.register(target, { command, args }, token);
 }
 
 /** Stops dropping the handle registered with `token`: it was released explicitly. */
