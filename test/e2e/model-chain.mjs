@@ -280,6 +280,42 @@ export function modelChain({ id, phrase, fixtures, seeds, genesisHash }) {
         const list = found ? declarations.get(found.address) ?? [] : [];
         return { body: { ...stamp(), ...(list.length > 0 ? { current: list.at(-1) } : {}), declarations: list, total_count: list.length } };
       }
+      case "/validator/snapshot": {
+        // The snapshot at the block asked for (the tip without one), ordered by name, a page at a time.
+        const at = body.block_identifier?.index ?? blocks.at(-1).index;
+        const ordered = [...validators].sort((a, b) => (a.name < b.name ? -1 : 1));
+        const offset = body.offset ?? body.page?.offset ?? 0;
+        const limit = body.limit ?? body.page?.limit ?? 100;
+        const page = ordered.slice(offset, offset + limit).map((validator) => {
+          const stated = (declarations.get(validator.address) ?? []).filter((entry) => entry.parsed).at(-1);
+          return {
+            name: validator.name,
+            address: validator.address,
+            status: validator.status,
+            registration_height: validator.registration_height,
+            rank: validator.ranking.rank,
+            seated: validator.ranking.seated,
+            seated_seconds: 0,
+            vote_weight: "0",
+            voters: 0,
+            production: { forged: 0, assigned: 0 },
+            ...(stated ? { declarations: { operator: stated.operator, host: stated.host, country: stated.country, complete: stated.complete === true } } : {}),
+            self_funded_bp: 0,
+          };
+        });
+        const answer = {
+          block_identifier: { index: at, hash: hashOf(at) },
+          timestamp: 1767225600000 + at * 8000,
+          window_days: 30,
+          seats: validators.length,
+          block_time_seconds: 8,
+          source: "indexer",
+          validators: page,
+          total_count: ordered.length,
+        };
+        if (offset + page.length < ordered.length) answer.next_offset = offset + page.length;
+        return { body: answer };
+      }
       case "/search/transactions": {
         const hits = blocks.flatMap((block) => block.transactions.filter((entry) => entry.transaction_identifier.hash === body.transaction_identifier?.hash).map((entry) => ({ block_identifier: { index: block.index, hash: block.hash }, transaction: entry })));
         return { body: { ...stamp(), transactions: hits, total_count: hits.length } };

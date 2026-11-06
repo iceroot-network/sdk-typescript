@@ -16,10 +16,11 @@
 // ctx:
 //   runner     "node" or "chromium"
 //   label      names this run's accounts and artifacts ("node", "web")
-//   env        the settings (test/e2e/environment.mjs): live, relay, indexer, chainId, genesisHash,
+//   env        the settings (test/e2e/environment.mjs): live, relay, otherRelays, indexer, chainId, genesisHash,
 //              phrase, funderIndex, validatorIndex, endpoint, endpointHeaders, pollMs, txTimeoutMs,
 //              maxHeight
 //   sdk, id    the package's root entry and its id entry
+//   vote       the vote entry (VoteSnapshot), which reads the snapshot case 7 builds from the indexer
 //   seeds      the text of the development seed fixture (devnet-seeds.json)
 //   recorded   async (name) => text of a recorded answer of test/fixtures/v2 (the dry run's chain)
 //   signer     async (request) => the answer of a second WebAssembly instance (case 13)
@@ -47,7 +48,7 @@
     4: "Transfers: one recipient with a memo, 256 recipients, fee edges",
     5: "Names: register, resolve, authorize, claim, a stale authorization",
     6: "SHARE_DECLARE from a validator account",
-    7: "A declaration memo sent from a validator account and read back from the indexer",
+    7: "A declaration memo sent from a validator account and read back from the indexer (declarations and the vote snapshot)",
     8: "Register a validator with consensus and node keys and their proofs",
     9: "Update the node key and the consensus key of that validator",
     10: "2-of-3 multisig: register, pay with two local keys, one signature refused",
@@ -407,6 +408,7 @@
 
     function exactMove(result, amount, label) {
       var fee = result.sent.draft.summary.fee;
+      expectEqual(fee, result.sent.draft.summary.feeFloor, label + ": the fee paid is the floor of the live schedule");
       expectEqual(result.before[0] - result.after[0], amount + fee, label + ": the sender's balance moved by");
       expectEqual(result.after[1] - result.before[1], amount, label + ": the recipient's balance moved by");
     }
@@ -493,6 +495,19 @@
       var height = await tip();
       report.tips.push({ at: "start", height: height });
       return "network " + live.network + ", tip " + height;
+    });
+
+    await step(1, "each further relay of the devnet is pinned to this chain", { chain: true, needs: ["relay"] }, async function () {
+      var others = env.otherRelays || [];
+      if (others.length === 0) {
+        throw new Skip("not set", "ICEROOT_E2E_OTHER_RELAYS is not set: only the first relay was checked");
+      }
+      for (var i = 0; i < others.length; i += 1) {
+        var other = await id.IdRelay.connect(profile, others[i], Object.assign({}, ctx.connect));
+        expectEqual(String(other.configuration.chain_id), env.chainId, "the chain id of relay " + (i + 2));
+        expectEqual(other.configuration.genesis_hash, env.genesisHash, "the genesis hash of relay " + (i + 2));
+      }
+      return others.length + 1 + " relays, all held to the pinned chain";
     });
 
     await step(1, "the indexer is held to the same chain through /indexer/status", { chain: true, needs: ["relay"], provides: "indexer" }, async function () {
@@ -800,7 +815,10 @@
         var error = await refused(function () {
           id.checkName(1, verdicts[i][0]);
         });
-        expect(error !== undefined, JSON.stringify(verdicts[i][0]) + " was accepted as a name");
+        expect(
+          error !== undefined && error.code === "InvalidName" && error.details && error.details.reason === verdicts[i][1],
+          JSON.stringify(verdicts[i][0]) + " should be refused as " + verdicts[i][1] + ", got " + (error === undefined ? "no refusal" : describeError(error)),
+        );
       }
       return verdicts.length + " refused names, one accepted";
     });
@@ -925,10 +943,13 @@
       expectEqual(id.IdTransaction.decode(draft.sign(key).bytes).summary(hrp).memo, memo, "the memo read back");
     });
 
-    await step(7, "the declaration is read back from the indexer's /validator/declarations", { chain: true, needs: ["terms", "indexer"] }, async function () {
+    var declaredAt;
+
+    await step(7, "the declaration is read back from the indexer's /validator/declarations", { chain: true, needs: ["terms", "indexer"], provides: "declared" }, async function () {
       var sent = await sendAndWait(validatorKey, function (builder) {
         return builder.transfer([{ address: alice.address(hrp), amount: 1n }]);
       }, { builder: { memo: memo } });
+      declaredAt = sent.height;
       await indexer.ensureIndexed(sent.height);
       var found;
       for await (var page of indexer.pages("validatorDeclarations", { validator: { name: validatorEntry.name } })) {
@@ -941,6 +962,32 @@
       expect(found !== undefined, "the memo is not among the validator's declarations");
       expectEqual(found.parsed, true, "the record is parsed");
       expectEqual(id.IdDeclaration.parse(found.memo).operator, "E2E Operator " + ctx.label, "the operator read back");
+    });
+
+    await step(7, "the declaration is read back by VoteSnapshot.fromIndexer from /validator/snapshot", { chain: true, needs: ["declared", "indexer"] }, async function () {
+      await indexer.ensureIndexed(declaredAt);
+      // Every page of one read, all at the block of the first (the vote library refuses pages of two blocks).
+      var first = await indexer.request("validatorSnapshot", { page: { offset: 0, limit: 100 } });
+      expect(first.block_identifier.index >= declaredAt, "the snapshot is at block " + first.block_identifier.index + ", before the declaration's block " + declaredAt);
+      var pages = [first];
+      var last = first;
+      while (last.next_offset !== undefined && last.next_offset !== null) {
+        last = await indexer.request("validatorSnapshot", { block: { index: first.block_identifier.index }, page: { offset: last.next_offset, limit: 100 } });
+        pages.push(last);
+      }
+      var snapshot = ctx.vote.VoteSnapshot.deserialize(id.voteSnapshotFromIndexer(pages));
+      ctx.vote.VoteSnapshot.validate(snapshot);
+      expectEqual(snapshot.source, "indexer", "the source of the snapshot");
+      var record = snapshot.records.filter(function (entry) {
+        return entry.name === validatorEntry.name;
+      })[0];
+      expect(record !== undefined, "the validator " + validatorEntry.name + " is not in the snapshot");
+      expect(record.declarations !== null && record.declarations !== undefined, "the snapshot shows no declaration for " + validatorEntry.name);
+      var declared = id.IdDeclaration.parse(memo);
+      expectEqual(record.declarations.operator, declared.operator, "the declared operator in the snapshot");
+      expectEqual(record.declarations.hosting, declared.host, "the declared host in the snapshot");
+      expectEqual(record.declarations.country, declared.country, "the declared country in the snapshot");
+      return snapshot.records.length + " validators at block " + snapshot.height;
     });
 
     // ============================================================================================
@@ -1085,7 +1132,17 @@
       var tooMuch = await refused(function () {
         builder.vote(entries(20, 501));
       });
-      expect(tooFew !== undefined && tooMany !== undefined && tooMuch !== undefined, "a vote outside the chain's rules was built");
+      [
+        ["19 entries (too few)", tooFew, "count_out_of_range"],
+        ["54 entries (too many)", tooMany, "count_out_of_range"],
+        ["20 entries of 501 basis points (a share over 500)", tooMuch, "vote_share_range"],
+      ].forEach(function (verdict) {
+        var error = verdict[1];
+        expect(
+          error !== undefined && error.code === "BuildRefused" && error.details && error.details.reason === verdict[2],
+          "a vote of " + verdict[0] + " should be refused as " + verdict[2] + ", got " + (error === undefined ? "no refusal" : describeError(error)),
+        );
+      });
     });
 
     var voted;

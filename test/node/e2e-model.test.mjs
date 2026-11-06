@@ -10,6 +10,7 @@ import { test } from "node:test";
 
 import * as sdk from "../../dist/node/index.js";
 import * as id from "../../dist/node/id.js";
+import * as vote from "../../dist/node/vote.js";
 import * as webId from "../../dist/web/id.js";
 import { modelChain } from "../e2e/model-chain.mjs";
 import { makeSigner } from "../e2e/signer.mjs";
@@ -30,6 +31,7 @@ test("the live steps of cases 1 to 4, 6, 7, 11, 12 and 13 pass against the model
     env: {
       live: true,
       relay: "http://relay.model/api",
+      otherRelays: ["http://relay2.model/api"],
       indexer: "http://indexer.model/api",
       chainId: "27668",
       genesisHash: GENESIS,
@@ -43,6 +45,7 @@ test("the live steps of cases 1 to 4, 6, 7, 11, 12 and 13 pass against the model
     connect: { transport: model.transport, rateLimit: false },
     sdk,
     id,
+    vote,
     seeds: SEEDS,
     recorded: async (name) => readFileSync(join(FIXTURES, name), "utf8"),
     signer: makeSigner(webId),
@@ -54,6 +57,7 @@ test("the live steps of cases 1 to 4, 6, 7, 11, 12 and 13 pass against the model
   for (const [number, text] of [
     [1, "held to the pinned chain on first contact"],
     [1, "held to the same chain"],
+    [1, "each further relay"],
     [1, "relay pinned to another genesis"],
     [2, "funded accounts hold ROOT"],
     [3, "funder pays the new account"],
@@ -63,7 +67,8 @@ test("the live steps of cases 1 to 4, 6, 7, 11, 12 and 13 pass against the model
     [4, "one unit below the floor is refused"],
     [5, "registers a name"],
     [6, "validator declares its terms"],
-    [7, "declaration is read back"],
+    [7, "declaration is read back from the indexer's /validator/declarations"],
+    [7, "VoteSnapshot.fromIndexer"],
     [12, "event stream resumes"],
     [11, "twenty validators"],
     [11, "validator account's vote is refused"],
