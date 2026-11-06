@@ -102,11 +102,12 @@ pub fn bindings_version() -> String {
     env!("CARGO_PKG_VERSION").to_owned()
 }
 
-/// How much of the stack [`wipe_stack`] overwrites: more than any call into the module reaches.
-/// A keystore's key derivation uses about 11 KiB, but ML-DSA-65 key generation and signing work
-/// deeper: with 64 KiB a copy of a key's seed was found left below the wiped region, with 256 KiB
-/// none is.
-const WIPED_STACK_BYTES: usize = 256 * 1024;
+/// How much of the stack [`wipe_stack`] overwrites: more than a call into the module reaches,
+/// except the ML-DSA-65 signer's. Hashing, the keystore's key derivation (about 11 KiB) and the
+/// bindings' own frames stay within it. Key generation and signing work far deeper (a frame of
+/// about 146 KiB), and the ID crate clears that part of the stack itself after each use of the
+/// signer, so a copy of a key's seed is not found below this range.
+const WIPED_STACK_BYTES: usize = 64 * 1024;
 
 /// Overwrites with zeros the stack below the caller's frame.
 ///
