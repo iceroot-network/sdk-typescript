@@ -1,0 +1,53 @@
+{
+  "name": "@iceroot-network/sdk-legacy",
+  "version": "0.1.0",
+  "description": "Ownership proofs of Solar addresses, made and checked in WebAssembly built from the IceRoot SDK's Rust crate; for proofs made before the IceRoot chain, and the only IceRoot package with secp256k1",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/iceroot-network/sdk-typescript.git",
+    "directory": "legacy"
+  },
+  "homepage": "https://docs.iceroot.com/developers/sdk",
+  "bugs": {
+    "url": "https://github.com/iceroot-network/sdk-typescript/issues"
+  },
+  "keywords": ["iceroot", "sdk", "solar", "ownership-proof", "webassembly", "secp256k1"],
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/web/legacy/src/index.d.ts",
+      "node": "./dist/node/index.js",
+      "default": "./dist/web/index.js"
+    },
+    "./tauri": {
+      "types": "./dist/web/legacy/src/tauri/index.d.ts",
+      "default": "./dist/tauri/index.js"
+    },
+    "./iife": "./dist/iife/iceroot-sdk-legacy.js",
+    "./iife/bytes": "./dist/iife/iceroot-sdk-legacy-bytes.js",
+    "./wasm": "./dist/web/iceroot_sdk_legacy_bg.wasm",
+    "./package.json": "./package.json"
+  },
+  "types": "./dist/web/legacy/src/index.d.ts",
+  "files": [
+    "dist",
+    "NOTICE"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "build": "node ../scripts/build.mjs --package legacy",
+    "build:test": "node ../scripts/build.mjs --package legacy --variant test",
+    "pack": "node ../scripts/build.mjs --package legacy --pack",
+    "check": "npm run check:types && npm run check:size",
+    "check:types": "node ../node_modules/typescript/bin/tsc -p tsconfig.json && node ../node_modules/typescript-5/bin/tsc -p tsconfig.json && node ../node_modules/typescript/bin/tsc -p test/types/tsconfig.json && node ../node_modules/typescript-5/bin/tsc -p test/types/tsconfig.json && node ../node_modules/typescript/bin/tsc -p test/types/tsconfig.node.json && node ../node_modules/typescript-5/bin/tsc -p test/types/tsconfig.node.json",
+    "check:size": "node scripts/check-size.mjs",
+    "test": "npm run test:node && npm run test:browser",
+    "test:node": "node --test \"test/node/*.test.mjs\"",
+    "test:browser": "playwright test --project=chromium",
+    "test:webkit": "playwright test --project=webkit"
+  }
+}

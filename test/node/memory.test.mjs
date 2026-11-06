@@ -15,15 +15,14 @@ import { wordlist } from "@scure/bip39/wordlists/english.js";
 
 import * as testSdk from "../../build/test/dist/node/index.js";
 import * as testId from "../../build/test/dist/node/id.js";
-import * as testLegacy from "../../build/test/dist/node/legacy.js";
 
 const PHRASE = "legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth useful legal will";
 const LOW = { memoryKib: 19_456, iterations: 2, parallelism: 1 };
 const encode = (text) => new TextEncoder().encode(text);
 
 /**
- * How many times `needle` occurs in a module's memory: the core module's, or the ID module's or the legacy
- * module's when `entry` is the test build of that entry (each module has a memory of its own).
+ * How many times `needle` occurs in a module's memory: the core module's, or the ID module's when
+ * `entry` is the test build of that entry (each module has a memory of its own).
  */
 function occurrences(needle, entry = testSdk) {
   const memory = new Uint8Array(entry.testing.wasmMemory().buffer);
@@ -71,24 +70,6 @@ test("an opened keystore leaves no copy of its password, phrase or entropy", () 
 });
 
 
-
-test("a released Solar key leaves no copy of the key", () => {
-  const passphrase = "a solar passphrase for proofs 8e41";
-  const secret = createHash("sha256").update(passphrase).digest();
-  const key = testLegacy.SolarKey.fromPassphrase(encode(passphrase));
-  assert.equal(occurrences(secret, testLegacy), 1, "held once, in its handle");
-  const message = testLegacy.OwnershipProof.build({
-    address: key.address,
-    account: "ice1q8y55x5z8dr5uepshat727uvt328lfkklzwvvmt4p42qlcrggxtsk8zw2r",
-    nonce: "ab".repeat(32),
-    issuedAt: Date.now(),
-  });
-  testLegacy.OwnershipProof.sign(key, message, Date.now());
-  assert.equal(occurrences(secret, testLegacy), 1);
-  key.release();
-  assert.equal(occurrences(secret, testLegacy), 0);
-  assert.equal(occurrences(encode(passphrase), testLegacy), 0);
-});
 
 function entropyOf(phrase) {
   return mnemonicToEntropy(phrase, wordlist);

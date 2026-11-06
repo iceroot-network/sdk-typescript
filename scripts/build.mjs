@@ -1,18 +1,22 @@
 #!/usr/bin/env node
 // Builds the package from the Rust bindings in wasm/ and the TypeScript wrapper in src/.
 //
-//   node scripts/build.mjs [--variant release|test] [--pack]
+//   node scripts/build.mjs [--package main|legacy] [--variant release|test] [--pack]
 //
-// The package ships three WebAssembly modules, all built from the crate in wasm/: the core module
-// (recovery phrases, the keystore, the vote library and the profile) behind the root entries, the
-// ID module (the IceRoot chain's own formats) behind the `id` entry, and the legacy module (the
-// ownership proofs of Solar addresses, the one module with secp256k1) behind the `legacy` entry.
-// They share no state, and the build checks that no entry reaches another module's files.
+// There are two packages, both built from the crate in wasm/. The main package,
+// @iceroot-network/sdk (the default), ships two WebAssembly modules: the core module (recovery
+// phrases, the keystore, the vote library and the profile) behind the root entries, and the ID
+// module (the IceRoot chain's own formats) behind the `id` entry. The legacy package,
+// @iceroot-network/sdk-legacy (--package legacy, in legacy/), ships the legacy module (the
+// ownership proofs of Solar addresses, the one module with secp256k1). The packages share no
+// state; the build checks that no entry of the main package reaches the other module's files,
+// that the main package holds no legacy file and no secp256k1, and that the legacy package names
+// none of the main package's files.
 //
 // Steps, for each module: compile the bindings for wasm32-unknown-unknown with that module's
 // features; run wasm-bindgen for the web, Node and classic-script targets; optimize the module once
 // with wasm-opt -Oz (the three targets share one .wasm). Then bundle the wrapper for each target
-// with esbuild; check the isolation of the two modules; emit the type declarations; write the
+// with esbuild; check the isolation of the modules; emit the type declarations; write the
 // embedded-bytes file of each module for contexts that cannot fetch it; write SHA256SUMS.
 //
 // The compile uses its own compiler flags (rustFlags below) and ignores RUSTFLAGS, so that every
@@ -52,9 +56,12 @@ import * as esbuild from "esbuild";
 
 import { wasmCompilerEnv } from "./wasm-env.mjs";
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+// The repository: the Rust crate, the toolchain in node_modules and the shared sources. `root` is
+// the package being built: the repository itself, or its legacy/ directory.
+const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const { values: options } = parseArgs({
   options: {
+    package: { type: "string", default: "main" },
     variant: { type: "string", default: "release" },
     pack: { type: "boolean", default: false },
   },
@@ -63,19 +70,28 @@ const variant = options.variant;
 if (variant !== "release" && variant !== "test") {
   fail(`unknown variant ${variant}: use release or test`);
 }
+if (options.package !== "main" && options.package !== "legacy") {
+  fail(`unknown package ${options.package}: use main or legacy`);
+}
 if (options.pack && variant !== "release") {
   fail("only the release variant is packed");
 }
+const isLegacy = options.package === "legacy";
+const root = isLegacy ? join(repo, "legacy") : repo;
 
 const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+const mainPkg = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"));
+if (pkg.version !== mainPkg.version) {
+  fail(`${pkg.name} is version ${pkg.version} and ${mainPkg.name} ${mainPkg.version}: the two packages have one version`);
+}
 const outDir = join(root, variant === "release" ? "dist" : "build/test/dist");
 const wasmDir = join(root, "build", variant, "wasm");
-const crateDir = join(root, "wasm");
+const crateDir = join(repo, "wasm");
 
-// The three modules. `features` are the crate's features per variant (default features are always
+// The modules of both packages. `features` are the crate's features per variant (default features are always
 // off); `seams` are the exports of the test seams, which the test module must have and the release
 // module must not; `iifeEntry` is the classic-script entry per variant.
-const MODULES = [
+const ALL_MODULES = [
   {
     key: "core",
     outName: "iceroot_sdk",
@@ -107,9 +123,11 @@ const MODULES = [
     bytesGlobal: "IceRootSdkLegacyWasmBytes",
     features: { release: "legacy", test: "legacy,fixed-aux" },
     seams: ["signProofWithAux", "wasmMemory"],
-    iifeEntry: { release: "iife-legacy.ts", test: "testing-legacy.ts" },
+    iifeEntry: { release: "iife.ts", test: "testing.ts" },
   },
 ];
+// The modules of the package being built.
+const MODULES = ALL_MODULES.filter((module) => (module.key === "legacy") === isLegacy);
 
 // The features rustc enables by default for wasm32-unknown-unknown. wasm-bindgen drops the
 // target_features section, so wasm-opt is told the same set explicitly and never adds others.
@@ -148,6 +166,7 @@ async function main() {
   if (variant === "release") {
     emitDeclarations();
   }
+  checkPackageContents();
   writeChecksums(outDir, listFiles(outDir), join(outDir, "SHA256SUMS"));
   report(optimized);
 
@@ -185,7 +204,7 @@ function findTools() {
     fail(error.message);
   }
 
-  const wasmOpt = join(root, "node_modules", ".bin", "wasm-opt");
+  const wasmOpt = join(repo, "node_modules", ".bin", "wasm-opt");
   if (!existsSync(wasmOpt)) {
     fail("wasm-opt is missing: run npm install");
   }
@@ -211,8 +230,8 @@ function rustFlags() {
     }
   };
   remap(process.env.CARGO_HOME ?? join(homedir(), ".cargo"), "/cargo");
-  remap(join(root, "..", "sdk-rust"), "/sdk-rust");
-  remap(root, "/sdk-typescript");
+  remap(join(repo, "..", "sdk-rust"), "/sdk-rust");
+  remap(repo, "/sdk-typescript");
   return [
     "--cfg",
     'sha2_backend_soft="compact"',
@@ -284,17 +303,20 @@ function checkTestSeam(module) {
 // Bundles ------------------------------------------------------------------------------------
 
 function entryPoints() {
+  if (isLegacy) {
+    return { index: join(root, "src", variant === "release" ? "index.ts" : "testing.ts") };
+  }
   return {
     index: join(root, "src", variant === "release" ? "index.ts" : "testing.ts"),
     vote: join(root, "src", "vote.ts"),
     keystore: join(root, "src", "keystore.ts"),
     id: join(root, "src", variant === "release" ? "id.ts" : "testing-id.ts"),
-    legacy: join(root, "src", variant === "release" ? "legacy.ts" : "testing-legacy.ts"),
   };
 }
 
 // The classic-script build has one script per module: the root with the vote library and the
-// keystore as namespaces (the test entry carries them too), the ID entry and the legacy entry.
+// keystore as namespaces (the test entry carries them too) and the ID entry; the legacy package's
+// one script is its own entry.
 function classicScriptEntry(module) {
   return join(root, "src", module.iifeEntry[variant]);
 }
@@ -305,20 +327,12 @@ function targetPlugin(target) {
   return {
     name: `iceroot-${target}`,
     setup(build) {
-      build.onResolve({ filter: /^#glue\/(web|node)$/ }, () => ({
-        path: `./${MODULES[0].outName}.js`,
-        external: true,
-      }));
-      build.onResolve({ filter: /^#glue-id\/(web|node)$/ }, () => ({
-        path: `./${MODULES[1].outName}.js`,
-        external: true,
-      }));
-      build.onResolve({ filter: /^#glue-legacy\/(web|node)$/ }, () => ({
-        path: `./${MODULES[2].outName}.js`,
-        external: true,
-      }));
-      build.onResolve({ filter: /\/internal\/(id-|legacy-)?loader\.js$/ }, (args) => {
-        const kind = args.path.includes("id-loader") ? "id-loader" : args.path.includes("legacy-loader") ? "legacy-loader" : "loader";
+      const glueOf = (key) => `./${ALL_MODULES.find((module) => module.key === key).outName}.js`;
+      build.onResolve({ filter: /^#glue\/(web|node)$/ }, () => ({ path: glueOf("core"), external: true }));
+      build.onResolve({ filter: /^#glue-id\/(web|node)$/ }, () => ({ path: glueOf("id"), external: true }));
+      build.onResolve({ filter: /^#glue-legacy\/(web|node)$/ }, () => ({ path: glueOf("legacy"), external: true }));
+      build.onResolve({ filter: /\/internal\/(id-)?loader\.js$/ }, (args) => {
+        const kind = args.path.includes("id-loader") ? "id-loader" : "loader";
         return {
           path: join(dirname(args.importer), "internal", `${kind}${target === "web" ? "" : `-${target}`}.ts`),
         };
@@ -360,11 +374,15 @@ async function bundle(target, optimized) {
   checkIsolation(target, result.metafile);
 }
 
-// The two modules share nothing, and an application that does not import the ID entry must not
-// even name the ID module's files (a bundler would emit the file it finds named). Reachability is
-// read from the bundler's metafile: the files a root-side entry can import, statically, through
-// its chunks, against the files of the ID entry.
+// The two modules of the main package share nothing, and an application that does not import the
+// ID entry must not even name the ID module's files (a bundler would emit the file it finds named).
+// Reachability is read from the bundler's metafile: the files a root-side entry can import,
+// statically, through its chunks, against the files of the ID entry. The legacy package has one
+// module; checkPackageContents covers its isolation from the main package.
 function checkIsolation(target, metafile) {
+  if (MODULES.length < 2) {
+    return;
+  }
   const outputs = metafile.outputs;
   const reachable = (entry) => {
     const seen = new Set();
@@ -394,9 +412,6 @@ function checkIsolation(target, metafile) {
   const moduleOf = (entryPoint) => {
     if (entryPoint.endsWith("/id.ts") || entryPoint.endsWith("/testing-id.ts")) {
       return 1;
-    }
-    if (entryPoint.endsWith("/legacy.ts") || entryPoint.endsWith("/testing-legacy.ts")) {
-      return 2;
     }
     return 0;
   };
@@ -483,9 +498,7 @@ async function bundleTauri() {
     ...common(),
     entryPoints: {
       index: join(root, "src", "tauri", variant === "release" ? "index.ts" : "testing.ts"),
-      vote: join(root, "src", "tauri", "vote.ts"),
-      keystore: join(root, "src", "tauri", "keystore.ts"),
-      legacy: join(root, "src", "tauri", "legacy.ts"),
+      ...(isLegacy ? {} : { vote: join(root, "src", "tauri", "vote.ts"), keystore: join(root, "src", "tauri", "keystore.ts") }),
     },
     outdir: dir,
     format: "esm",
@@ -543,7 +556,7 @@ function emitDeclarations() {
   step("emitting type declarations");
   const types = join(root, "build", "types");
   rmSync(types, { recursive: true, force: true });
-  run(process.execPath, [join(root, "node_modules", "typescript", "bin", "tsc"), "-p", "tsconfig.build.json"], {
+  run(process.execPath, [join(repo, "node_modules", "typescript", "bin", "tsc"), "-p", "tsconfig.build.json"], {
     cwd: root,
   });
   // Ship the declarations reachable from the entry points, and check that none of them refers to
@@ -565,18 +578,50 @@ function emitDeclarations() {
       }
     }
   };
-  visit("index.d.ts");
-  visit("vote.d.ts");
-  visit("keystore.d.ts");
-  visit("id.d.ts");
-  visit("legacy.d.ts");
-  visit("tauri/index.d.ts");
-  visit("tauri/vote.d.ts");
-  visit("tauri/keystore.d.ts");
-  visit("tauri/legacy.d.ts");
+  // The declarations are copied with the layout tsc wrote them in: the main package's start at the
+  // root of dist/web; the legacy package's sources and the shared files they import keep their
+  // places in the repository (legacy/src/..., src/...).
+  for (const entry of isLegacy
+    ? ["legacy/src/index.d.ts", "legacy/src/tauri/index.d.ts"]
+    : ["index.d.ts", "vote.d.ts", "keystore.d.ts", "id.d.ts", "tauri/index.d.ts", "tauri/vote.d.ts", "tauri/keystore.d.ts"]) {
+    visit(entry);
+  }
   for (const file of reachable) {
     mkdirSync(dirname(join(outDir, "web", file)), { recursive: true });
     cpSync(join(types, file), join(outDir, "web", file));
+  }
+}
+
+// What each package holds -------------------------------------------------------------------
+
+// The main package holds no legacy file, no mention of the legacy package and no secp256k1, in any
+// file or module; the legacy package names none of the main package's modules, scripts or globals.
+// Nothing here reads input: the files of dist/ are read as the build wrote them.
+function checkPackageContents() {
+  step("checking what the package holds");
+  const forbidden = isLegacy
+    ? [
+        /iceroot[_-]sdk[_-]id\b/,
+        /\biceroot[_-]sdk(?:_bg\.wasm|\.js|-bytes)/,
+        /\biceroot-sdk(?:_bg\.wasm|\.js|-bytes\.js)/,
+        /\bIceRootSdk(?:Id)?(?:WasmBytes)?\b/,
+      ]
+    : [/secp256k1/i, /iceroot[_-]sdk[_-]legacy/, /sdk-legacy/, /\bIceRootSdkLegacy/];
+  const other = isLegacy ? "the main package's" : "the legacy package's";
+  for (const file of listFiles(outDir)) {
+    if (!isLegacy && /legacy/i.test(file)) {
+      fail(`the main package's ${file} is a legacy file`);
+    }
+    // The checksum file lists the file names, which the checks above cover.
+    if (file === "SHA256SUMS") {
+      continue;
+    }
+    const text = readFileSync(join(outDir, file)).toString("latin1");
+    for (const pattern of forbidden) {
+      if (pattern.test(text)) {
+        fail(`${file} names or holds ${other} files or code (${pattern})`);
+      }
+    }
   }
 }
 
@@ -619,7 +664,7 @@ function pack() {
   if (tarball === undefined) {
     fail("npm pack wrote no tarball");
   }
-  // The release assets: the tarball, and the three modules and their embedded-bytes files on their
+  // The release assets: the tarball, and the modules and their embedded-bytes files on their
   // own for hosts that serve them separately. Their checksums go next to them.
   for (const module of MODULES) {
     cpSync(join(outDir, "web", `${module.outName}_bg.wasm`), join(packDir, `${module.outName}_bg.wasm`));

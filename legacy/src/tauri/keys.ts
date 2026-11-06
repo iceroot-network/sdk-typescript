@@ -1,4 +1,4 @@
-// The plugin's numbers of the Solar keys the page holds, shared by the ownership entry (which
+// The plugin's numbers of the Solar keys the page holds, shared by the Tauri entry (which
 // makes and releases the keys) and the test entry (which signs with them through a seam). No
 // public entry exports this module.
 

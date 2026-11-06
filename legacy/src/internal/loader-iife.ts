@@ -6,8 +6,8 @@
 
 import type * as Glue from "#glue-legacy/web";
 
-import type { LegacyBindings } from "./legacy-bindings.js";
-import type { WasmModuleBytes, WasmSource } from "./source.js";
+import type { LegacyBindings } from "./bindings.js";
+import type { WasmModuleBytes, WasmSource } from "../../../src/internal/source.js";
 
 type NoModulesGlue = LegacyBindings & {
   (input?: { module_or_path: WasmSource }): Promise<unknown>;

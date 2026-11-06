@@ -1,11 +1,25 @@
 /**
- * The error of ownership proofs, exported by `@iceroot-network/sdk/legacy`. It is an
+ * The error of ownership proofs, exported by `@iceroot-network/sdk-legacy`. It is an
  * `IceRootError` with the Rust core's stable code and details, as the Rust SDK reports it.
  *
  * @module
  */
 
-import { IceRootError, type ErrorDetails } from "./errors.js";
+import { IceRootError, type ErrorDetails } from "../../src/errors.js";
+
+// The other errors the proofs raise are the SDK's common ones. This package carries its own copies
+// of their classes (it loads no code of the main package), so an error of this package is told from
+// one of the main package by its `code`, not by `instanceof`.
+export {
+  IceRootError,
+  InvalidArgument,
+  KeyReleased,
+  RandomnessUnavailable,
+  SdkNotInitialized,
+  SigningFailed,
+  WasmLoadFailed,
+} from "../../src/errors.js";
+export type { ErrorCode, ErrorDetails } from "../../src/errors.js";
 
 /** The check an ownership proof, its message or an IceRoot account fails. */
 export type ProofProblem =

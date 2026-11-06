@@ -1,10 +1,9 @@
 /**
- * Loading the legacy module, the second WebAssembly module of the package.
+ * Loading the legacy module, the one WebAssembly module of this package.
  *
- * The root entry's `init()` loads the first module only; an application that makes or checks the
- * ownership proofs of Solar addresses (`@iceroot-network/sdk/legacy`) also calls
- * `await initLegacy()` once at start-up. The modules share no memory and no state, and an
- * application that never imports the legacy entry never fetches or compiles the legacy module. Contexts that cannot fetch it pass its bytes to
+ * An application that makes or checks the ownership proofs of Solar addresses calls
+ * `await initLegacy()` once at start-up. The module shares no memory and no state with the modules
+ * of `@iceroot-network/sdk`, which this package does not need and does not load. Contexts that cannot fetch it pass its bytes to
  * `initLegacySync` (the classic-script build ships them in `iceroot-sdk-legacy-bytes.js`). The Node build
  * loads the module when the legacy entry is imported, so both calls return at once there. Both are
  * idempotent.
@@ -13,11 +12,11 @@
  */
 
 import { WasmLoadFailed } from "./errors.js";
-import { isLegacyReady, setLegacyBindings } from "./internal/legacy-bindings.js";
-import { loadLegacyModule, loadLegacyModuleSync, preloadedLegacyModule } from "./internal/legacy-loader.js";
-import type { WasmModuleBytes, WasmSource } from "./internal/source.js";
+import { isLegacyReady, setLegacyBindings } from "./internal/bindings.js";
+import { loadLegacyModule, loadLegacyModuleSync, preloadedLegacyModule } from "./internal/loader.js";
+import type { WasmModuleBytes, WasmSource } from "../../src/internal/source.js";
 
-export type { WasmModuleBytes, WasmSource } from "./internal/source.js";
+export type { WasmModuleBytes, WasmSource } from "../../src/internal/source.js";
 
 let pending: Promise<void> | undefined;
 

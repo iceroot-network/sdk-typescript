@@ -28,7 +28,6 @@ import {
   Selection,
 } from "@iceroot-network/sdk/tauri/vote";
 import * as keystore from "@iceroot-network/sdk/tauri/keystore";
-import * as legacy from "@iceroot-network/sdk/tauri/legacy";
 
 export async function example(): Promise<string> {
   await init();
@@ -81,26 +80,4 @@ export async function keys(phrase: string, password: Uint8Array, stored: Uint8Ar
     }
   }
   return `${opened.words} ${upgrade} ${text.length} ${changed.length}`;
-}
-
-export async function proofs(passphrase: string, typedAccount: string, now: Date): Promise<string> {
-  const key: legacy.SolarKey = await legacy.SolarKey.fromPassphrase(passphrase);
-  const account: legacy.ParsedAccount = await legacy.IceRootAccount.parse(typedAccount);
-  const message: string = await legacy.OwnershipProof.build({
-    address: key.address,
-    account: account.account,
-    nonce: await legacy.OwnershipProof.randomNonce(),
-    issuedAt: now,
-  });
-  const proof: legacy.OwnershipProof = await legacy.OwnershipProof.sign(key, message, now.getTime());
-  await key.release();
-  try {
-    await legacy.OwnershipProof.verify(proof, now);
-  } catch (error) {
-    if (error instanceof legacy.InvalidProof) {
-      const reason: legacy.ProofProblem = error.reason;
-      return reason;
-    }
-  }
-  return `${await legacy.OwnershipProof.toJson(proof)} ${legacy.SOLAR_NETWORK_BYTE}`;
 }

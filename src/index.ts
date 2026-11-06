@@ -6,8 +6,7 @@
  * The IceRoot chain's own formats (ML-DSA-65 keys, Bech32m addresses, the builders of the chain's
  * transactions and the client of its node API) are `@iceroot-network/sdk/id`, with a WebAssembly
  * module of its own; the vote library and the keystore are `@iceroot-network/sdk/vote` and
- * `@iceroot-network/sdk/keystore`; the ownership proofs of Solar addresses are the legacy proof
- * package, `@iceroot-network/sdk/legacy`. Every error is an `IceRootError` with a stable code.
+ * `@iceroot-network/sdk/keystore`. Every error is an `IceRootError` with a stable code.
  *
  * @module
  */

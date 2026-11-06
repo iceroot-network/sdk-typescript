@@ -1,12 +1,12 @@
 // Runs the ownership proof vectors in the browser: every record through the published browser
-// build's legacy entry point, and the signing records through the test build's seam for fixed
+// build's entry point, and the signing records through the test build's seam for fixed
 // auxiliary bytes. The test serves the vectors at /vectors/S08-ownership-proofs.jsonl.
 
 const output = document.getElementById("report");
 
 async function main() {
-  const ownership = await import("/dist/web/legacy.js");
-  const testLegacy = await import("/build/test/dist/web/legacy.js");
+  const ownership = await import("/dist/web/index.js");
+  const testLegacy = await import("/build/test/dist/web/index.js");
   await ownership.initLegacy();
   await testLegacy.initLegacy();
   const text = await (await fetch("/vectors/S08-ownership-proofs.jsonl")).text();

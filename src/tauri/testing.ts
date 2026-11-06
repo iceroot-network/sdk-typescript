@@ -1,21 +1,17 @@
 // Entry of the test build of the Tauri entry only: the published package never contains this
-// file. It carries the vote library, the keystore and the ownership proofs as the namespaces
-// `vote`, `keystore` and `legacy`, and the seams of the plugin's test build
-// (`tauri-plugin-iceroot` with the feature `test-seams`): proofs with fixed auxiliary bytes, the
-// keystore vectors' salts and nonces, and the constants of the vote library and the keystore.
+// file. It carries the vote library and the keystore as the namespaces `vote` and `keystore`,
+// and the seams of the plugin's test build (`tauri-plugin-iceroot` with the feature
+// `test-seams`): the keystore vectors' salts and nonces, and the constants of the vote library and
+// the keystore.
 
 import { InvalidArgument } from "../errors.js";
 import { messageBytes, toHex } from "../internal/hex.js";
 import { pluginHasTestSeams } from "./init.js";
 import { bytesOf, hex, invoke } from "./invoke.js";
-import type { OwnershipProof, SolarKey } from "./legacy.js";
-import { solarKeyOf } from "./legacy-keys.js";
-import { proofOf } from "../internal/legacy-args.js";
 
 export * from "./index.js";
 export * as vote from "./vote.js";
 export * as keystore from "./keystore.js";
-export * as legacy from "./legacy.js";
 
 /** Keystore parameters, as the keystore vectors write them. */
 interface VectorParams {
@@ -29,17 +25,6 @@ export const testing = {
   /** Whether the plugin is its test build (`init()` must have run). */
   hasFixedAux(): boolean {
     return pluginHasTestSeams();
-  },
-
-  /** An ownership proof of `message` signed with `key` and these 32 auxiliary bytes, at `nowMs`. */
-  async signProofWithAux(key: SolarKey, message: string, nowMs: number, aux: Uint8Array): Promise<OwnershipProof> {
-    const json = await invoke<string>("seam_proof_key_sign_with_aux", {
-      key: solarKeyOf(key),
-      message,
-      nowMs,
-      aux: hex(aux, "the auxiliary bytes"),
-    });
-    return proofOf(json);
   },
 
   /** The module's memory: there is none with the plugin. */

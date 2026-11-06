@@ -32,7 +32,6 @@ import {
   Selection,
 } from "@iceroot-network/sdk/vote";
 import * as keystore from "@iceroot-network/sdk/keystore";
-import * as legacy from "@iceroot-network/sdk/legacy";
 import * as idFormats from "@iceroot-network/sdk/id";
 
 export async function example(bytes: Uint8Array): Promise<string> {
@@ -93,34 +92,6 @@ export function keys(phrase: string, password: Uint8Array, stored: Uint8Array | 
     }
   }
   return `${words} ${upgrade} ${text.length} ${changed.length}`;
-}
-
-export async function proofs(passphrase: string, typedAccount: string, pasted: string, now: Date): Promise<string> {
-  await legacy.initLegacy();
-  const key: legacy.SolarKey = legacy.SolarKey.fromPassphrase(passphrase);
-  const account: legacy.ParsedAccount = legacy.IceRootAccount.parse(typedAccount);
-  const network: legacy.AccountNetwork = account.network;
-  const message: string = legacy.OwnershipProof.build({
-    address: key.address,
-    account: account.account,
-    nonce: legacy.OwnershipProof.randomNonce(),
-    issuedAt: now,
-  });
-  const fields: legacy.ProofFields = legacy.OwnershipProof.parse(message, { address: key.address }, now);
-  const proof: legacy.OwnershipProof = legacy.OwnershipProof.sign(key, message, now.getTime());
-  key.release();
-  const json: string = legacy.OwnershipProof.toJson(proof);
-  const again = legacy.OwnershipProof.fromSignature(message, proof.publicKey, proof.signature, now);
-  const source: string = legacy.sourceAddress(again.publicKey);
-  try {
-    legacy.OwnershipProof.verify(legacy.OwnershipProof.fromJson(pasted), now);
-  } catch (error) {
-    if (error instanceof legacy.InvalidProof) {
-      const reason: legacy.ProofProblem = error.reason;
-      return reason;
-    }
-  }
-  return `${network} ${fields.issuedAtMs} ${json.length} ${source} ${legacy.SOLAR_NETWORK_BYTE}`;
 }
 
 export async function idFormatsExample(phrase: string, network: string, transport: Transport): Promise<string> {

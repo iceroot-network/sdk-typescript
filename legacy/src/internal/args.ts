@@ -2,7 +2,7 @@
 // and the Tauri plugin's entry.
 
 import { InvalidArgument } from "../errors.js";
-import type { OwnershipProof, ProofRequest } from "../legacy.js";
+import type { OwnershipProof, ProofRequest } from "../index.js";
 
 /** The `type` of a signed proof. */
 export const PROOF_TYPE = "iceroot-migration-ownership-proof";

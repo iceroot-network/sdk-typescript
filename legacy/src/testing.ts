@@ -6,11 +6,11 @@
 // carries the whole legacy interface and the seams as `testing`.
 
 import { InvalidArgument, KeyReleased } from "./errors.js";
-import { legacyCall, type SolarKeyHandle } from "./internal/legacy-bindings.js";
-import { solarKeyHandles } from "./internal/legacy-keys.js";
-import type { OwnershipProof, SolarKey } from "./legacy.js";
+import { legacyCall, type SolarKeyHandle } from "./internal/bindings.js";
+import { solarKeyHandles } from "./internal/keys.js";
+import type { OwnershipProof, SolarKey } from "./index.js";
 
-export * from "./legacy.js";
+export * from "./index.js";
 
 /** The legacy module's test seams. */
 interface LegacyTestSeams {

@@ -1,7 +1,7 @@
-// The WebAssembly handles of Solar keys, kept apart from the ownership entry point so the test
+// The WebAssembly handles of Solar keys, kept apart from the package's entry point so the test
 // build can sign with a key's handle without the published entry exporting it.
 
-import type { SolarKeyHandle } from "./legacy-bindings.js";
+import type { SolarKeyHandle } from "./bindings.js";
 
 export type { SolarKeyHandle };
 

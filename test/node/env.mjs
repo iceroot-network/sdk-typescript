@@ -12,9 +12,7 @@ import { wordlist } from "@scure/bip39/wordlists/english.js";
 import * as sdk from "../../dist/node/index.js";
 import * as vote from "../../dist/node/vote.js";
 import * as keystore from "../../dist/node/keystore.js";
-import * as ownership from "../../dist/node/legacy.js";
 import * as testSdk from "../../build/test/dist/node/index.js";
-import * as testLegacy from "../../build/test/dist/node/legacy.js";
 import * as webSdk from "../../dist/web/index.js";
 import { dist, root } from "./helpers.mjs";
 
@@ -38,9 +36,7 @@ export async function nodeEnv() {
     sdk,
     vote,
     keystore,
-    ownership,
     testSdk,
-    testLegacy,
     // A second module instance of the core module.
     otherSdk: webSdk,
     assert,

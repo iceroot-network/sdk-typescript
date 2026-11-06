@@ -1,7 +1,7 @@
-// A client that does not use the IceRoot chain's formats does not load them: the package ships three
-// WebAssembly modules (the core module behind the root entries, the ID module behind the `id`
-// entry and the legacy module behind the `legacy` entry), and importing only the root entries
-// reads, compiles and fetches the core module alone.
+// A client that does not use the IceRoot chain's formats does not load them: the package ships two
+// WebAssembly modules (the core module behind the root entries and the ID module behind the `id`
+// entry), and importing only the root entries reads, compiles and fetches the core module alone.
+// The legacy proofs are a package of their own (legacy/), with the same kind of tests.
 // Each case runs a program in a child process with a recorder (test/node/modules/record.mjs) that
 // notes every module compiled, every `.wasm` file read and every fetch.
 
@@ -18,14 +18,13 @@ const RECORDER = join(root, "test", "node", "modules", "record.mjs");
 const size = (build, file) => statSync(join(dist, build, file)).size;
 const CORE_BYTES = size("node", "iceroot_sdk_bg.wasm");
 const ID_BYTES = size("node", "iceroot_sdk_id_bg.wasm");
-const LEGACY_BYTES = size("node", "iceroot_sdk_legacy_bg.wasm");
 const href = (build, file) => pathToFileURL(join(dist, build, file)).href;
 
 /**
  * The sizes of the package's modules among the modules a process compiled. Node compiles modules of
  * its own (its HTTP parser, the first time a `Response` is used), which are not the package's.
  */
-const packageModules = (record) => record.compiled.map((entry) => entry.bytes).filter((bytes) => bytes === CORE_BYTES || bytes === ID_BYTES || bytes === LEGACY_BYTES);
+const packageModules = (record) => record.compiled.map((entry) => entry.bytes).filter((bytes) => bytes === CORE_BYTES || bytes === ID_BYTES);
 
 /** Runs `program` (an ES module) with the recorder; returns what the process did and printed. */
 function run(program) {
@@ -39,9 +38,9 @@ function run(program) {
   return { record: JSON.parse(stdout.slice(at + "@@RECORD@@".length)), output: stdout.slice(0, at).trim() };
 }
 
-test("the three modules are not the same module", () => {
-  assert.equal(new Set([CORE_BYTES, ID_BYTES, LEGACY_BYTES]).size, 3);
-  assert.ok(CORE_BYTES > 0 && ID_BYTES > 0 && LEGACY_BYTES > 0);
+test("the two modules are not the same module", () => {
+  assert.equal(new Set([CORE_BYTES, ID_BYTES]).size, 2);
+  assert.ok(CORE_BYTES > 0 && ID_BYTES > 0);
 });
 
 test("importing the root entries in Node reads and compiles the core module only", () => {
@@ -142,7 +141,6 @@ test("the web build of the root entry in a page that never imports the id entry 
     seen.add(file);
     const text = readFileSync(join(dist, "web", file), "utf8");
     assert.ok(!text.includes("iceroot_sdk_id"), `${file} names the ID module`);
-    assert.ok(!text.includes("iceroot_sdk_legacy"), `${file} names the legacy module`);
     for (const match of text.matchAll(/from\s*"\.\/([^"]+\.js)"/g)) {
       visit(posix.join(dirname(file), match[1]));
     }
@@ -154,44 +152,4 @@ test("the web build of the root entry in a page that never imports the id entry 
   const idText = readFileSync(join(dist, "web", "id.js"), "utf8");
   assert.ok(idText.includes("./iceroot_sdk_id.js"));
   assert.ok(!idText.includes("./iceroot_sdk.js") && !idText.includes("iceroot_sdk_bg.wasm"));
-});
-
-test("importing the legacy entry in Node reads and compiles the legacy module only, and works alone", () => {
-  const { record, output } = run(`
-    const legacy = await import(${JSON.stringify(href("node", "legacy.js"))});
-    await legacy.initLegacy();
-    const account = legacy.IceRootAccount.parse("ice1q8y55x5z8dr5uepshat727uvt328lfkklzwvvmt4p42qlcrggxtsk8zw2r");
-    console.log(legacy.isLegacyInitialized(), account.network);
-  `);
-  assert.equal(output, "true mainnet");
-  assert.deepEqual(packageModules(record), [LEGACY_BYTES]);
-  assert.deepEqual(record.read, ["iceroot_sdk_legacy_bg.wasm"]);
-  assert.deepEqual(record.fetched, []);
-});
-
-test("the web build of the legacy entry loads the legacy module on initLegacy and not before", () => {
-  const { record, output } = run(`
-    import { readFileSync } from "node:fs";
-    const legacy = await import(${JSON.stringify(href("web", "legacy.js"))});
-    const before = legacy.isLegacyInitialized();
-    let refusal;
-    try {
-      legacy.IceRootAccount.parse("ice1x");
-    } catch (error) {
-      refusal = [error.code, error.message.includes("initLegacy")].join(" ");
-    }
-    await legacy.initLegacy(readFileSync(${JSON.stringify(join(dist, "web", "iceroot_sdk_legacy_bg.wasm"))}));
-    await legacy.initLegacy();
-    console.log(before, refusal, legacy.isLegacyInitialized());
-  `);
-  assert.equal(output, "false SdkNotInitialized true true");
-  assert.deepEqual(packageModules(record), [LEGACY_BYTES]);
-  assert.deepEqual(record.fetched, []);
-});
-
-test("the web build of the legacy entry reaches the legacy module's files and none of the other modules'", async () => {
-  const { readFileSync } = await import("node:fs");
-  const text = readFileSync(join(dist, "web", "legacy.js"), "utf8");
-  assert.ok(text.includes("./iceroot_sdk_legacy.js"));
-  assert.ok(!text.includes("./iceroot_sdk.js") && !text.includes("iceroot_sdk_bg.wasm") && !text.includes("iceroot_sdk_id"));
 });

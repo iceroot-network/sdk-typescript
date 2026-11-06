@@ -3,8 +3,7 @@
  *
  * The same interface as `@iceroot-network/sdk`, run natively by the plugin
  * (`tauri-plugin-iceroot`) instead of by WebAssembly in the webview: recovery phrases, the
- * keystore, the vote library and (in `@iceroot-network/sdk/tauri/legacy`) the ownership proofs of
- * Solar addresses. The IceRoot chain's own formats have no command in the plugin yet; use
+ * keystore and the vote library. The IceRoot chain's own formats have no command in the plugin yet; use
  * `@iceroot-network/sdk/id`. The webview's content security policy needs no
  * `'wasm-unsafe-eval'` for these. An app switches by its imports, and awaits the calls that
  * compute: with the plugin they return promises, since every call crosses Tauri's IPC. Values

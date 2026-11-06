@@ -1,7 +1,7 @@
 /**
  * Ownership proofs of Solar addresses, version 1, through the plugin, exported as
- * `@iceroot-network/sdk/tauri/legacy`: the same format and functions as
- * `@iceroot-network/sdk/legacy`, with the Solar key held by the plugin.
+ * `@iceroot-network/sdk-legacy/tauri`: the same format and functions as
+ * `@iceroot-network/sdk-legacy`, with the Solar key held by the plugin.
  *
  * @module
  */
@@ -13,21 +13,21 @@ import {
   proofWire,
   requestWire,
   stringArg,
-} from "../internal/legacy-args.js";
-import type { OwnershipProof as Proof, ParsedAccount, ProofExpectations, ProofFields, ProofRequest } from "../legacy.js";
-import type { Hex } from "../types.js";
+} from "../internal/args.js";
+import type { OwnershipProof as Proof, ParsedAccount, ProofExpectations, ProofFields, ProofRequest } from "../index.js";
+import type { Hex } from "../../../src/types.js";
 import { dropWith, invoke, keep, withSecrets } from "./invoke.js";
-import { forgetSolarKey, holdSolarKey, solarKeyHeld, solarKeyOf } from "./legacy-keys.js";
+import { forgetSolarKey, holdSolarKey, solarKeyHeld, solarKeyOf } from "./keys.js";
 
-export * from "../legacy-errors.js";
+export * from "../errors.js";
 export {
   PROOF_ALGORITHM,
   PROOF_TYPE,
   PROOF_VERSION,
   SOLAR_NETWORK_BYTE,
   SOURCE_NETWORK,
-} from "../internal/legacy-args.js";
-export type { AccountNetwork, ParsedAccount, ProofExpectations, ProofFields, ProofRequest } from "../legacy.js";
+} from "../internal/args.js";
+export type { AccountNetwork, ParsedAccount, ProofExpectations, ProofFields, ProofRequest } from "../index.js";
 
 /** A signed ownership proof. */
 export type OwnershipProof = Proof;

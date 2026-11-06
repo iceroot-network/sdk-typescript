@@ -1,7 +1,7 @@
-// The classic-script builds and the embedded-bytes files, run as a worker would run them: three
-// classic scripts in one global scope, then initSync with the embedded bytes. No fetch exists. The
-// package has a script and a global for each of its three modules: IceRootSdk (core), IceRootSdkId
-// (the IceRoot chain's own formats) and IceRootSdkLegacy (the ownership proofs of Solar addresses).
+// The classic-script builds and the embedded-bytes files, run as a worker would run them: classic
+// scripts in one global scope, then initSync with the embedded bytes. No fetch exists. The package
+// has a script and a global for each of its two modules: IceRootSdk (core) and IceRootSdkId (the
+// IceRoot chain's own formats). The legacy proofs' script is in legacy/.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -108,33 +108,4 @@ test("both scripts in one scope run the ID checks, each module in its own memory
   const report = await context.IceRootIdChecks.run({ sdk: context.IceRootSdk, id: context.IceRootSdkId, files });
   assert.equal(report.failures.length, 0, JSON.stringify(report.failures.slice(0, 3)));
   assert.equal(report.ok, true);
-});
-
-// ---- the legacy module's script ---------------------------------------------------------------
-
-const LEGACY_SCRIPTS = ["iceroot-sdk-legacy.js", "iceroot-sdk-legacy-bytes.js"];
-
-test("the embedded bytes of the legacy module are the shipped legacy module", () => {
-  const context = loadClassicScripts(dist, LEGACY_SCRIPTS);
-  const embedded = Buffer.from(context.IceRootSdkLegacyWasmBytes);
-  const module = readFileSync(join(dist, "iife", "iceroot-sdk-legacy_bg.wasm"));
-  assert.ok(embedded.equals(module));
-  assert.ok(!embedded.equals(readFileSync(join(dist, "iife", "iceroot-sdk_bg.wasm"))));
-  const digest = createHash("sha256").update(module).digest("hex");
-  assert.match(readFileSync(join(dist, "SHA256SUMS"), "utf8"), new RegExp(`^${digest}  iife/iceroot-sdk-legacy_bg.wasm$`, "m"));
-});
-
-test("the legacy script adds only its own global, and loads its module synchronously from the bytes, and not before", () => {
-  const context = loadClassicScripts(dist, LEGACY_SCRIPTS);
-  const legacy = context.IceRootSdkLegacy;
-  assert.equal("IceRootSdk" in context, false);
-  assert.equal("IceRootSdkId" in context, false);
-  assert.equal("wasm_bindgen" in context, false);
-  assert.equal(legacy.isLegacyInitialized(), false);
-  assert.throws(() => legacy.IceRootAccount.parse("ice1x"), (error) => error.code === "SdkNotInitialized" && error.message.includes("initLegacy"));
-  legacy.initLegacySync(context.IceRootSdkLegacyWasmBytes);
-  legacy.initLegacySync(context.IceRootSdkLegacyWasmBytes);
-  assert.equal(legacy.isLegacyInitialized(), true);
-  const account = legacy.IceRootAccount.parse("ice1q8y55x5z8dr5uepshat727uvt328lfkklzwvvmt4p42qlcrggxtsk8zw2r");
-  assert.equal(account.network, "mainnet");
 });

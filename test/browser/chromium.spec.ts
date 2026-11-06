@@ -1,7 +1,5 @@
 // The browser build under the page policy script-src 'self' 'wasm-unsafe-eval'.
 
-import { readFileSync } from "node:fs";
-
 import { expect, test, type Page } from "@playwright/test";
 
 import { serve } from "./static-server.mjs";
@@ -29,7 +27,7 @@ interface Requests {
 
 /**
  * Opens `path` and returns the page's report. The requests the page made are recorded in
- * `requests`, to check which of the package's three modules a page loads.
+ * `requests`, to check which of the package's modules a page loads.
  */
 async function report(
   page: Page,
@@ -65,36 +63,17 @@ const CORE_MODULE = "iceroot_sdk_bg.wasm";
 const ID_MODULE = "iceroot_sdk_id_bg.wasm";
 const CORE_PATH = `/dist/web/${CORE_MODULE}`;
 const ID_PATH = `/dist/web/${ID_MODULE}`;
-const LEGACY_MODULE = "iceroot_sdk_legacy_bg.wasm";
-const LEGACY_PATH = `/dist/web/${LEGACY_MODULE}`;
-const TEST_LEGACY_PATH = `/build/test/dist/web/${LEGACY_MODULE}`;
 
 test("the published browser build loads the core module alone and uses it", async ({ page }) => {
   const requests = newRequests();
   const result = await report(page, "/test/contexts/chromium/core.html", requests);
-  // A page that does not use the IceRoot chain's formats or the legacy proofs asks for the core
-  // module only: neither of the other modules nor its glue is requested.
+  // A page that does not use the IceRoot chain's formats asks for the core module only: neither
+  // the ID module nor its glue is requested.
   expect(requests.wasm).toEqual([CORE_PATH]);
   expect(requests.idFiles).toEqual([]);
   expect(result["failures"]).toEqual([]);
   expect(result["ok"]).toBe(true);
   expect(result["words"]).toBe(24);
-});
-
-test("every legacy ownership proof vector runs in the browser", async ({ page }) => {
-  // sdk-rust's vectors, from the checkout next to this repository.
-  const vectors = readFileSync(new URL("../../../sdk-rust/vectors/sdk/S08-ownership-proofs.jsonl", import.meta.url), "utf8");
-  await page.route("**/vectors/S08-ownership-proofs.jsonl", (route) => route.fulfill({ body: vectors, contentType: "text/plain" }));
-  const requests = newRequests();
-  const result = await report(page, "/test/contexts/chromium/legacy.html", requests);
-  // The page starts the published build and the test build, each from its own URL: two legacy
-  // modules, and neither the core module nor the ID module.
-  expect([...requests.wasm].sort()).toEqual([TEST_LEGACY_PATH, LEGACY_PATH]);
-  expect(requests.idFiles).toEqual([]);
-  expect(result["failures"]).toEqual([]);
-  expect(result["records"]).toBe(119);
-  // 112 records match; 7 are the documented cases where the SDK is stricter than the Legacy Signer.
-  expect(result["tally"]).toEqual({ matched: 112, divergent: 7 });
 });
 
 test("every vector of the IceRoot chain's formats and the three transactions run in the browser", async ({ page }) => {

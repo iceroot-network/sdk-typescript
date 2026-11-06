@@ -1,5 +1,6 @@
 // The SDK error of each code the Rust core reports.
 
+import { MAX_TEXT, bounded, boundedDetails } from "./error-text.js";
 import {
   BadResponse,
   FeeUnavailable,
@@ -72,7 +73,6 @@ import {
   SnapshotPages,
   WrongChain,
 } from "../id-errors.js";
-import { InvalidProof } from "../legacy-errors.js";
 import {
   BreaksRules,
   DoesNotFit,
@@ -153,7 +153,6 @@ const PLAIN: Readonly<Record<string, Plain>> = {
   InvalidPassword,
   OutOfMemory,
   // Ownership proofs.
-  InvalidProof,
   // The IceRoot chain's own formats.
   InvalidSeed,
   DerivationFailed,
@@ -179,32 +178,6 @@ const PLAIN: Readonly<Record<string, Plain>> = {
 /** The longest text of a node's own that an error's details keep. */
 const MAX_NODE_TEXT = 200;
 
-/** The longest message, and the longest text of any detail, an error keeps. */
-const MAX_TEXT = 500;
-
-/** Control, separator and format characters, and every space but the ASCII space. */
-const HIDDEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Bidi_Control}]|(?! )\p{Zs}/u;
-
-/**
- * `text` with every character of {@link HIDDEN} written as an escape (`\u{202e}`), cut to `max`
- * characters, the escapes included, and then ending with `…`: the form in which the Rust SDK keeps
- * a node's text, so text it already escaped stays as it is.
- */
-function bounded(text: string, max: number): string {
-  let out = "";
-  let count = 0;
-  for (const char of text) {
-    const shown = HIDDEN.test(char) ? `\\u{${(char.codePointAt(0) ?? 0).toString(16)}}` : char;
-    const width = [...shown].length;
-    if (count + width > max) {
-      return `${out}…`;
-    }
-    count += width;
-    out += shown;
-  }
-  return out;
-}
-
 /**
  * Text a node chose, as the SDK keeps it wherever it is kept (an error's `details.message`, a
  * rejected submission's `message` and `nodeCode`): escaped as {@link bounded} escapes it and cut
@@ -212,13 +185,6 @@ function bounded(text: string, max: number): string {
  */
 export function nodeTextOf(text: string): string {
   return bounded(text, MAX_NODE_TEXT);
-}
-
-/** `details` with every text bounded to {@link MAX_TEXT} characters. */
-function boundedDetails(details: ErrorDetails): Record<string, unknown> {
-  return Object.fromEntries(
-    Object.entries(details).map(([key, value]) => [key, typeof value === "string" ? bounded(value, MAX_TEXT) : value]),
-  );
 }
 
 /** `details` with the text a node sent with a refusal, `details.message`, bounded to 200 characters. */

@@ -1,0 +1,10 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "paths": {
+      "#glue-legacy/web": ["./build/release/wasm/web/iceroot_sdk_legacy.d.ts"],
+      "#glue-legacy/node": ["./build/release/wasm/node/iceroot_sdk_legacy.d.ts"]
+    }
+  },
+  "include": ["src"]
+}

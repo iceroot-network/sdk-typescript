@@ -1,5 +1,5 @@
 /**
- * Ownership proofs of Solar addresses, version 1, exported as `@iceroot-network/sdk/legacy`.
+ * Ownership proofs of Solar addresses, version 1, exported as `@iceroot-network/sdk-legacy`.
  *
  * A holder proves control of a Solar mainnet address by signing a fixed nine-line message with the
  * address's key. The message names the address and the IceRoot account its holding should be bound
@@ -17,8 +17,8 @@
  * - {@link OwnershipProof.verify} checks a signed proof; {@link OwnershipProof.fromJson} and
  *   {@link OwnershipProof.toJson} read and write its JSON exactly as the Legacy Signer copies it.
  *
- * The functions run in the legacy module, the third WebAssembly module of the package (see
- * `initLegacy` in this entry): the main package carries none of the classical formats. These
+ * The functions run in the legacy module, the WebAssembly module of this package (see
+ * `initLegacy` in this entry): `@iceroot-network/sdk` carries none of the classical formats. These
  * functions need no network profile and no connection. Refusals are {@link InvalidProof}
  * with a `reason`. The SDK is stricter than the Legacy Signer's own checks where no correct signer
  * is affected: the source address must have a valid checksum and network byte 63, the issue time
@@ -28,8 +28,7 @@
  */
 
 import { InvalidArgument, KeyReleased } from "./errors.js";
-import { parse } from "./internal/bindings.js";
-import { legacyCall as call } from "./internal/legacy-bindings.js";
+import { legacyCall as call, parse } from "./internal/bindings.js";
 import {
   expectedAddress,
   milliseconds,
@@ -38,20 +37,20 @@ import {
   proofWire,
   requestWire,
   stringArg,
-} from "./internal/legacy-args.js";
-import { solarKeyHandles as handles, type SolarKeyHandle } from "./internal/legacy-keys.js";
-import type { Hex } from "./types.js";
+} from "./internal/args.js";
+import { solarKeyHandles as handles, type SolarKeyHandle } from "./internal/keys.js";
+import type { Hex } from "../../src/types.js";
 
-export * from "./legacy-errors.js";
-export { initLegacy, initLegacySync, isLegacyInitialized } from "./legacy-init.js";
-export type { WasmModuleBytes, WasmSource } from "./legacy-init.js";
+export * from "./errors.js";
+export { initLegacy, initLegacySync, isLegacyInitialized } from "./init.js";
+export type { WasmModuleBytes, WasmSource } from "./init.js";
 export {
   PROOF_ALGORITHM,
   PROOF_TYPE,
   PROOF_VERSION,
   SOLAR_NETWORK_BYTE,
   SOURCE_NETWORK,
-} from "./internal/legacy-args.js";
+} from "./internal/args.js";
 
 /**
  * A Solar key from its passphrase, held in WebAssembly memory: the SHA-256 of the passphrase's

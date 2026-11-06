@@ -1,14 +1,14 @@
 // Loader of the legacy module in the browser and bundler build (wasm-bindgen's `web` target).
 //
-// The Node build and the classic-script build replace this file with legacy-loader-node.ts and
-// legacy-loader-iife.ts at bundle time; all three export the same names. Only the legacy entry reaches
+// The Node build and the classic-script build replace this file with loader-node.ts and
+// loader-iife.ts at bundle time; all three export the same names. Only the legacy entry reaches
 // these files, so a client that never imports it never names the legacy module's files.
 
 import initGlue, { initSync as initGlueSync } from "#glue-legacy/web";
 import * as glue from "#glue-legacy/web";
 
-import type { LegacyBindings } from "./legacy-bindings.js";
-import type { WasmModuleBytes, WasmSource } from "./source.js";
+import type { LegacyBindings } from "./bindings.js";
+import type { WasmModuleBytes, WasmSource } from "../../../src/internal/source.js";
 
 /** The module when importing the build already instantiated it; never in this build. */
 export function preloadedLegacyModule(): LegacyBindings | undefined {

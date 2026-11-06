@@ -1,12 +1,12 @@
-// Ownership proofs of the legacy proof package (`@iceroot-network/sdk/legacy`): every record of the ownership proof vectors (sdk-rust's
+// Ownership proofs of the legacy proof package (`@iceroot-network/sdk-legacy`): every record of the ownership proof vectors (sdk-rust's
 // vectors/sdk/S08-ownership-proofs.jsonl) through the published functions and the test build's
-// seam for fixed randomness (the checks of test/shared/legacy-checks.js, which the environment
+// seam for fixed randomness (the checks of legacy/test/shared/legacy-checks.js, which the environment
 // loads as `env.ownershipChecks`), a proof round trip with fresh randomness, and the refusals.
 
 const VECTORS = "rs/vectors/sdk/S08-ownership-proofs.jsonl";
 
 export default function suite(test, env) {
-  const { sdk, ownership, testLegacy, assert } = env;
+  const { ownership, testLegacy, assert } = env;
   const { testing } = testLegacy;
 
   async function records() {
@@ -83,7 +83,7 @@ export default function suite(test, env) {
     assert.equal((await outcome(() => ownership.OwnershipProof.fromSignature(other, proof.publicKey, proof.signature, now))).refused, "signature");
     await key.release();
     assert.ok(key.released);
-    await assert.rejects(async () => ownership.OwnershipProof.sign(key, message, now), (error) => error instanceof sdk.KeyReleased);
+    await assert.rejects(async () => ownership.OwnershipProof.sign(key, message, now), (error) => error instanceof ownership.KeyReleased);
   });
 
 
@@ -101,9 +101,9 @@ export default function suite(test, env) {
       () => ownership.OwnershipProof.build(null),
       () => ownership.SolarKey.fromPassphrase(42),
     ]) {
-      await assert.rejects(async () => call(), (error) => error instanceof sdk.InvalidArgument);
+      await assert.rejects(async () => call(), (error) => error instanceof ownership.InvalidArgument);
     }
     // The published build has no seam for fixed randomness.
-    assert.equal(typeof sdk.testing, "undefined");
+    assert.equal(typeof ownership.testing, "undefined");
   });
 }
