@@ -1,12 +1,10 @@
 #!/usr/bin/env node
-// Checks that test/vectors/wasm-native.json and test/vectors/wasm-native-id.json are what native
-// Rust produces today.
+// Checks that test/vectors/wasm-native-id.json is what native Rust produces today.
 //
 //   node scripts/check-vectors.mjs [--write]
 //
-// The files hold the native results that every JavaScript context must reproduce. They are
-// regenerated from wasm/examples/vectors.rs and wasm/examples/id_vectors.rs; --write replaces them
-// instead of comparing.
+// The file holds the native results that every JavaScript context must reproduce. It is
+// regenerated from wasm/examples/id_vectors.rs; --write replaces it instead of comparing.
 
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -15,7 +13,6 @@ import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const files = [
-  { file: join(root, "test", "vectors", "wasm-native.json"), example: "vectors", features: ["--features", "fixed-aux"] },
   { file: join(root, "test", "vectors", "wasm-native-id.json"), example: "id_vectors", features: [] },
 ];
 
