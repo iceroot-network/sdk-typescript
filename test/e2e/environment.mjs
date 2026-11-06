@@ -17,6 +17,19 @@ export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..")
 /** The bound of a short chain: its rounds, and the most a named exception may ask for. */
 export const ROUNDS = Object.freeze({ standard: 2, exceptionMost: 5 });
 
+/**
+ * How long a step waits for the indexer to reach a block the node already has, in block times. The indexer
+ * takes each block a moment after the node does; two block times is the whole allowance. This is the one place
+ * the bound is stated: `indexerWaitMs` below derives the milliseconds from the block time of the run
+ * (ICEROOT_E2E_SLOT_SECONDS), and every runner and the helper in cases.js read that value.
+ */
+export const INDEXER_WAIT_BLOCKS = 2;
+
+/** The bound, in milliseconds, of a wait for the indexer: `INDEXER_WAIT_BLOCKS` block times of `slotSeconds`. */
+export function indexerWaitMs(slotSeconds) {
+  return INDEXER_WAIT_BLOCKS * slotSeconds * 1000;
+}
+
 /** Blocks in a round of the chain. Another value is allowed only with a named exception. */
 export const SLOTS_PER_ROUND = 53;
 
@@ -267,6 +280,7 @@ export function settingsFrom(source, file = {}, { root = ROOT } = {}) {
     rounds,
     roundsException: get("ROUNDS_EXCEPTION"),
     slotSeconds,
+    indexerWaitMs: indexerWaitMs(slotSeconds),
     slotsPerRound,
     maxHeight,
     boundHeight,
@@ -300,7 +314,7 @@ export function describe(settings) {
     `validators      node ${settings.validators.node}, chromium ${settings.validators.chromium}`,
     `endpoint        ${settings.endpoint === undefined ? "(not set: the endpoint leg of case 16 is NOT RUN)" : `${settings.endpoint}, token ${settings.endpointToken === undefined ? "not set" : "set"}`}`,
     `bound           ${settings.rounds} rounds of ${settings.slotsPerRound} slots of ${settings.slotSeconds} s, last height ${settings.maxHeight} of ${settings.boundHeight}${settings.roundsException ? ` (exception: ${settings.roundsException})` : ""}`,
-    `waits           a transaction waits at most ${settings.txTimeoutMs / 1000} s, polls every ${settings.pollMs} ms`,
+    `waits           a transaction waits at most ${settings.txTimeoutMs / 1000} s, polls every ${settings.pollMs} ms; a step waits at most ${settings.indexerWaitMs / 1000} s (${INDEXER_WAIT_BLOCKS} block times) for the indexer to reach a block`,
     `native Rust     ${settings.rustDir}`,
     `Go              ${settings.goDir ?? "(GO_DIR not set: the Go leg of case 14 is NOT RUN)"}`,
     `artifacts       ${settings.artifacts ?? "(not set)"}`,

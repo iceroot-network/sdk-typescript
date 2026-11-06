@@ -141,6 +141,60 @@
     return undefined;
   }
 
+  // ---- the wait for the indexer ----------------------------------------------------------------
+
+  /** Whether `error` is the client's answer that the indexer has not yet indexed the height asked for. */
+  function isBehind(error) {
+    return Boolean(error) && error.code === "Indexer" && Boolean(error.details) && error.details.problem === "behind";
+  }
+
+  /**
+   * The wait every step uses when it needs the indexer to have reached a block the node already has. The
+   * indexer takes each block a moment after the node does, and the client's contract is that the host decides
+   * whether to ask later: this is the harness asking again.
+   *
+   * It asks `indexer.ensureIndexed(height)` again every `intervalMs` until `boundMs` has run out. The bound is
+   * not chosen here: it is `env.indexerWaitMs`, which environment.mjs derives from the block time of the run
+   * (two block times). When it runs out the wait FAILS, naming the case and the step that asked (`where()`
+   * returns { number, name }) and what the indexer had indexed; it is never a pass and never an excuse. Any
+   * other error of the indexer is not waited out: it is thrown at once.
+   *
+   *   options: indexer, boundMs, intervalMs, where, and for the helper's own tests now and sleep
+   */
+  function createIndexedWaiter(options) {
+    var indexer = options.indexer;
+    var boundMs = options.boundMs;
+    var intervalMs = options.intervalMs;
+    var where = options.where;
+    var now = options.now || Date.now;
+    var pause = options.sleep || sleep;
+    return async function waitIndexed(height) {
+      var at = where();
+      var who = "case " + at.number + ", step \"" + at.name + "\"";
+      if (!Number.isSafeInteger(boundMs) || boundMs <= 0 || !Number.isSafeInteger(intervalMs) || intervalMs <= 0) {
+        fail(who + ": the wait for the indexer has no bound (indexerWaitMs " + String(boundMs) + ")");
+      }
+      var started = now();
+      var last;
+      for (;;) {
+        try {
+          await indexer.ensureIndexed(height);
+          return;
+        } catch (error) {
+          if (!isBehind(error)) {
+            throw error;
+          }
+          last = error;
+        }
+        var left = started + boundMs - now();
+        if (left <= 0) {
+          fail(who + ": the indexer did not reach height " + height + " within " + boundMs + " ms (" + describeError(last) + ")");
+        }
+        await pause(Math.min(intervalMs, left));
+      }
+    };
+  }
+
   // ---- the report ------------------------------------------------------------------------------
 
   /** Sets the status of each case from its steps and counts the cases by status. */
@@ -174,6 +228,7 @@
       cases[number] = { title: TITLES[number], steps: [] };
     }
     var flags = {};
+    var current = { number: 0, name: "(no step)" };
     var report = {
       runner: ctx.runner,
       label: ctx.label,
@@ -190,6 +245,7 @@
      */
     async function step(number, name, options, f) {
       var started = Date.now();
+      current = { number: number, name: name };
       var record = { name: name, status: PASS, detail: "" };
       cases[number].steps.push(record);
       try {
@@ -234,7 +290,16 @@
       return report;
     }
 
-    return { report: report, cases: cases, step: step, finish: finish, flags: flags };
+    return {
+      report: report,
+      cases: cases,
+      step: step,
+      finish: finish,
+      flags: flags,
+      where: function () {
+        return current;
+      },
+    };
   }
 
   // ---- the run ---------------------------------------------------------------------------------
@@ -316,6 +381,19 @@
       }
     }
 
+    /**
+     * Waits until the indexer has indexed `height` (see createIndexedWaiter): at most env.indexerWaitMs, two block
+     * times of the run, asking again at most once a second. Running out of the bound fails the step that asked.
+     */
+    function waitIndexed(height) {
+      return createIndexedWaiter({
+        indexer: indexer,
+        boundMs: env.indexerWaitMs,
+        intervalMs: Math.min(env.pollMs || 1000, 1000),
+        where: tracker.where,
+      })(height);
+    }
+
     async function details(address) {
       return relay.request("accountDetails", { address: address });
     }
@@ -368,6 +446,12 @@
         return BigInt(current.nonce) >= sent.nonce ? current : undefined;
       });
       sent.height = facts.block_identifier.index;
+      var entry = state.sent.filter(function (item) {
+        return item.hash === sent.draft.id;
+      })[0];
+      if (entry) {
+        entry.height = sent.height;
+      }
       return facts;
     }
 
@@ -950,7 +1034,7 @@
         return builder.transfer([{ address: alice.address(hrp), amount: 1n }]);
       }, { builder: { memo: memo } });
       declaredAt = sent.height;
-      await indexer.ensureIndexed(sent.height);
+      await waitIndexed(sent.height);
       var found;
       for await (var page of indexer.pages("validatorDeclarations", { validator: { name: validatorEntry.name } })) {
         page.declarations.forEach(function (record) {
@@ -965,7 +1049,7 @@
     });
 
     await step(7, "the declaration is read back by VoteSnapshot.fromIndexer from /validator/snapshot", { chain: true, needs: ["declared", "indexer"] }, async function () {
-      await indexer.ensureIndexed(declaredAt);
+      await waitIndexed(declaredAt);
       // Every page of one read, all at the block of the first (the vote library refuses pages of two blocks).
       var first = await indexer.request("validatorSnapshot", { page: { offset: 0, limit: 100 } });
       expect(first.block_identifier.index >= declaredAt, "the snapshot is at block " + first.block_identifier.index + ", before the declaration's block " + declaredAt);
@@ -1179,11 +1263,13 @@
     // ============================================================================================
 
     await step(12, "the transactions of the earlier cases are in the indexer's search", { chain: true, needs: ["vote", "indexer"] }, async function () {
-      await until("the indexer to follow the tip", async function () {
-        var status = await indexer.refresh();
-        var current = await tip();
-        return status.indexed_block_identifier.index >= current - 1;
-      });
+      // The search shows a transaction once the indexer has indexed its block: wait for the highest block of any
+      // transaction the earlier cases sent (the tip when one of them has no block recorded).
+      var wanted = 0;
+      for (var h = 0; h < state.sent.length; h += 1) {
+        wanted = Math.max(wanted, state.sent[h].height === undefined ? await tip() : state.sent[h].height);
+      }
+      await waitIndexed(wanted);
       var missing = [];
       for (var j = 0; j < state.sent.length; j += 1) {
         var hash = state.sent[j].hash;
@@ -1338,5 +1424,5 @@
     return tracker.finish();
   }
 
-  globalThis.IceRootE2e = { run: run, recount: recount, TITLES: TITLES, PASS: PASS, FAIL: FAIL, NOT_RUN: NOT_RUN };
+  globalThis.IceRootE2e = { run: run, recount: recount, createIndexedWaiter: createIndexedWaiter, TITLES: TITLES, PASS: PASS, FAIL: FAIL, NOT_RUN: NOT_RUN };
 })();

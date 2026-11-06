@@ -75,6 +75,7 @@ const env = {
   endpointToken: settings.endpointToken,
   pollMs: settings.pollMs,
   txTimeoutMs: settings.txTimeoutMs,
+  indexerWaitMs: settings.indexerWaitMs,
   maxHeight: settings.maxHeight,
 };
 

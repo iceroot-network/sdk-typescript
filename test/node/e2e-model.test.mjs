@@ -22,9 +22,10 @@ const FIXTURES = join(root, "test", "fixtures", "v2");
 const SEEDS = readFileSync(join(root, "test", "vectors", "id", "devnet-fixtures", "devnet-seeds.json"), "utf8");
 const PHRASE = readFileSync(join(root, "test", "vectors", "id", "devnet-fixtures", "devnet-phrase.txt"), "utf8").trim();
 
-test("the live steps of cases 1 to 4, 6, 7, 11, 12 and 13 pass against the model of the chain, and what the model does not have is not a pass", async () => {
+/** The whole run against a model of the chain; `modelOptions` and `env` change the model's indexer and the settings. */
+async function runAgainstModel(modelOptions = {}, env = {}) {
   await webId.initId(readFileSync(join(dist, "web", "iceroot_sdk_id_bg.wasm")));
-  const model = modelChain({ id, phrase: PHRASE, fixtures: FIXTURES, seeds: SEEDS, genesisHash: GENESIS });
+  const model = modelChain({ id, phrase: PHRASE, fixtures: FIXTURES, seeds: SEEDS, genesisHash: GENESIS, ...modelOptions });
   const report = await globalThis.IceRootE2e.run({
     runner: "node",
     label: "model",
@@ -41,6 +42,8 @@ test("the live steps of cases 1 to 4, 6, 7, 11, 12 and 13 pass against the model
       pollMs: 1,
       txTimeoutMs: 30_000,
       maxHeight: 5_000,
+      indexerWaitMs: 30_000,
+      ...env,
     },
     connect: { transport: model.transport, rateLimit: false },
     sdk,
@@ -51,6 +54,11 @@ test("the live steps of cases 1 to 4, 6, 7, 11, 12 and 13 pass against the model
     signer: makeSigner(webId),
     log: () => {},
   });
+  return { model, report };
+}
+
+test("the live steps of cases 1 to 4, 6, 7, 11, 12 and 13 pass against the model of the chain, and what the model does not have is not a pass", async () => {
+  const { model, report } = await runAgainstModel();
   const status = (number, text) => report.cases[number].steps.find((step) => step.name.includes(text));
   const failures = Object.values(report.cases).flatMap((entry) => entry.steps).filter((step) => step.status === "FAIL" && !/claim|stale|validator registers|node key is replaced|consensus key|2 of 3|one signature|authorizes/.test(step.name));
   assert.deepEqual(failures.map((step) => `${step.name}: ${step.detail}`), []);
@@ -84,4 +92,30 @@ test("the live steps of cases 1 to 4, 6, 7, 11, 12 and 13 pass against the model
   assert.notEqual(report.cases["9"].status, "PASS");
   assert.notEqual(report.cases["10"].status, "PASS");
   assert.equal(report.cases["16"].steps.some((step) => step.status === "PASS"), false, "no endpoint is set: nothing passed in case 16");
+});
+
+test("an indexer that takes a few status reads for each block is waited for, within the bound: cases 7 and 12 pass", async () => {
+  const { report } = await runAgainstModel({ indexerReadsPerBlock: 2 });
+  for (const [number, text] of [
+    [7, "declaration is read back from the indexer's /validator/declarations"],
+    [7, "VoteSnapshot.fromIndexer"],
+    [12, "in the indexer's search"],
+  ]) {
+    const step = report.cases[number].steps.find((entry) => entry.name.includes(text));
+    assert.equal(step?.status, "PASS", `case ${number}, ${text}: ${JSON.stringify(step)}`);
+  }
+});
+
+test("an indexer that never reaches the block fails the steps that need it, naming the case and the step, and the later steps do not run", async () => {
+  const { report } = await runAgainstModel({ indexerReadsPerBlock: Infinity }, { indexerWaitMs: 150 });
+  const declared = report.cases["7"].steps.find((entry) => entry.name.includes("/validator/declarations"));
+  assert.equal(declared.status, "FAIL");
+  assert.match(declared.detail, /^case 7, step "the declaration is read back from the indexer's \/validator\/declarations": the indexer did not reach height \d+ within 150 ms/);
+  const snapshot = report.cases["7"].steps.find((entry) => entry.name.includes("VoteSnapshot.fromIndexer"));
+  assert.equal(snapshot.status, "NOT RUN", "a step that needs the declaration does not run after it failed");
+  const search = report.cases["12"].steps.find((entry) => entry.name.includes("in the indexer's search"));
+  assert.equal(search.status, "FAIL");
+  assert.match(search.detail, /^case 12, step "the transactions of the earlier cases are in the indexer's search": the indexer did not reach height \d+ within 150 ms/);
+  assert.equal(report.cases["7"].status, "FAIL");
+  assert.equal(report.cases["12"].status, "FAIL");
 });

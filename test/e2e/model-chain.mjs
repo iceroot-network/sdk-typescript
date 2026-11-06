@@ -14,7 +14,7 @@ const ROOT_UNIT = 10n ** 18n;
 const ZERO = "0".repeat(64);
 
 /** The model's transport: a function with the shape of `fetch`, and the state behind it. */
-export function modelChain({ id, phrase, fixtures, seeds, genesisHash }) {
+export function modelChain({ id, phrase, fixtures, seeds, genesisHash, indexerReadsPerBlock }) {
   const read = (name) => JSON.parse(readFileSync(join(fixtures, name), "utf8"));
   const configuration = read("network-configuration.full-milestone.answer.json");
   const feesFixture = read("network-fees.answer.json");
@@ -40,6 +40,10 @@ export function modelChain({ id, phrase, fixtures, seeds, genesisHash }) {
   const blocks = [{ index: 1, hash: genesisHash, transactions: [] }];
   const pool = [];
   const model = { requests: 0, streams: 0, accounts, names, blocks, pool, refusals: [] };
+  // The indexer follows the node at once, unless `indexerReadsPerBlock` says it takes that many status reads to
+  // index one more block (Infinity: it never indexes another block). It then lags behind, as a real one does.
+  let indexed = 1;
+  let statusReads = 0;
 
   const hashOf = (index) => (index === 1 ? genesisHash : index.toString(16).padStart(64, "0"));
   const tipIdentifier = () => ({ index: blocks.at(-1).index, hash: blocks.at(-1).hash });
@@ -273,7 +277,14 @@ export function modelChain({ id, phrase, fixtures, seeds, genesisHash }) {
       case "/indexer/status": {
         const status = read("indexer-status.answer.json");
         const tip = tipIdentifier();
-        return { body: { ...status, genesis_hash: genesisHash, indexed_block_identifier: tip, relay: { tip_index: tip.index, synced: true }, events: { oldest_id: 1, newest_id: tip.index } } };
+        statusReads += 1;
+        if (indexerReadsPerBlock === undefined) {
+          indexed = tip.index;
+        } else if (indexed < tip.index && statusReads % indexerReadsPerBlock === 0) {
+          indexed += 1;
+        }
+        const own = { index: indexed, hash: hashOf(indexed) };
+        return { body: { ...status, genesis_hash: genesisHash, indexed_block_identifier: own, relay: { tip_index: tip.index, synced: true }, events: { oldest_id: 1, newest_id: tip.index } } };
       }
       case "/validator/declarations": {
         const found = validators.find((validator) => validator.name === body.validator_identifier?.name);

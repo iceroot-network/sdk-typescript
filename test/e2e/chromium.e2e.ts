@@ -55,6 +55,7 @@ test("the end-to-end run in Chromium", async ({ page }) => {
       hasEndpoint: settings.endpoint !== undefined,
       pollMs: settings.pollMs,
       txTimeoutMs: settings.txTimeoutMs,
+      indexerWaitMs: settings.indexerWaitMs,
       maxHeight: settings.maxHeight,
     },
   });
