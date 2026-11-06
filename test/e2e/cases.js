@@ -25,6 +25,8 @@
 //   signer     async (request) => the answer of a second WebAssembly instance (case 13)
 //   probe      optional async () => whether the second instance can reach the network (Chromium)
 //   log        (line) => void
+//   connect    optional connection options handed to every IdRelay and IdIndexer (a transport, a rate limit);
+//              the harness's own tests use it to run the live steps against a model of the chain
 //
 // What each case needs from a chain is marked on its steps: a step with `chain: true` runs only
 // when ctx.env.live is set. The chain steps are written against the specification's routes and
@@ -470,7 +472,7 @@
     });
 
     await step(1, "the relay is held to the pinned chain on first contact", { chain: true, provides: "relay" }, async function () {
-      relay = await id.IdRelay.connect(profile, env.relay, {});
+      relay = await id.IdRelay.connect(profile, env.relay, Object.assign({}, ctx.connect));
       expectEqual(String(relay.configuration.chain_id), env.chainId, "the relay's chain id");
       expectEqual(relay.configuration.genesis_hash, env.genesisHash, "the relay's genesis hash");
       var pin = relay.session.pin;
@@ -494,7 +496,7 @@
     });
 
     await step(1, "the indexer is held to the same chain through /indexer/status", { chain: true, needs: ["relay"], provides: "indexer" }, async function () {
-      indexer = await id.IdIndexer.connect(profile, env.indexer, { network: relay.configuration.network });
+      indexer = await id.IdIndexer.connect(profile, env.indexer, Object.assign({ network: relay.configuration.network }, ctx.connect));
       expectEqual(String(indexer.status.chain_id), env.chainId, "the indexer's chain id");
       expectEqual(indexer.status.genesis_hash, env.genesisHash, "the indexer's genesis hash");
       expectEqual(indexer.status.state, "following", "the indexer's state");
@@ -504,7 +506,7 @@
     await step(1, "a relay pinned to another genesis is refused (WrongChain)", { chain: true, needs: ["relay"] }, async function () {
       var other = id.profiles.idDevnet({ relays: [env.relay], chainId: env.chainId, genesisHash: toHex(await sha256("another chain")) });
       var error = await refused(function () {
-        return id.IdRelay.connect(other, env.relay, {});
+        return id.IdRelay.connect(other, env.relay, Object.assign({}, ctx.connect));
       });
       expect(error && error.code === "WrongChain", "expected WrongChain, got " + describeError(error));
     });
@@ -512,7 +514,7 @@
     await step(1, "an indexer pinned to another genesis is refused (WrongChain)", { chain: true, needs: ["indexer"] }, async function () {
       var other = id.profiles.idDevnet({ relays: [env.relay], chainId: env.chainId, genesisHash: toHex(await sha256("another chain")) });
       var error = await refused(function () {
-        return id.IdIndexer.connect(other, env.indexer, { network: relay.configuration.network });
+        return id.IdIndexer.connect(other, env.indexer, Object.assign({ network: relay.configuration.network }, ctx.connect));
       });
       expect(error && error.code === "WrongChain", "expected WrongChain, got " + describeError(error));
     });
@@ -1138,10 +1140,10 @@
       var facts = await details(alice.address(hrp));
       var nonce = BigInt(facts.mempool_nonce) + 1n;
       var made = await secondInstance(alice, [{ address: bob.address(hrp), amount: 9n }], nonce, "two instances " + ctx.label, await nextFees());
+      var before = await balance(bob.address(hrp));
       var answer = await relay.request("submit", { transactions: [made.answer.hex] });
       expect(answer.accepted.some(function (entry) { return entry.hash === made.draft.id; }), "the node did not accept the transaction the second instance signed");
       state.sent.push({ hash: made.draft.id, kind: "transfer", address: alice.address(hrp) });
-      var before = await balance(bob.address(hrp));
       await until("the nonce to move", async function () {
         return BigInt((await details(alice.address(hrp))).nonce) >= nonce;
       });
@@ -1206,7 +1208,7 @@
       if (!env.endpoint) {
         throw new Skip("not set", "ICEROOT_E2E_ENDPOINT is not set");
       }
-      var through = await id.IdRelay.connect(profile, env.endpoint, { headers: headers(env.endpointToken) });
+      var through = await id.IdRelay.connect(profile, env.endpoint, Object.assign({ headers: headers(env.endpointToken) }, ctx.connect));
       expectEqual(through.configuration.genesis_hash, env.genesisHash, "the genesis hash through the endpoint");
       var address = funder.address(hrp);
       var direct = await balance(address);
