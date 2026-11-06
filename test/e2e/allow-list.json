@@ -1,0 +1,16 @@
+{
+  "format": "iceroot-e2e-allow-list/1",
+  "allow": [
+    {
+      "case": 14,
+      "runner": "go",
+      "reason": "the Go leg runs when ICEROOT_E2E_GO_DIR names a Go checkout; without it the Go module's own suite (go test) covers the sign-in refusals, and the gate run sets the directory"
+    },
+    {
+      "case": 16,
+      "runner": "node",
+      "step": "the connection through the app-wiring endpoint",
+      "reason": "the endpoint is set in the gate run only; a local run has none, and the gate run (ICEROOT_E2E_STRICT=1) ignores this entry"
+    }
+  ]
+}

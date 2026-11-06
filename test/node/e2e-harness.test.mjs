@@ -1,0 +1,398 @@
+// The end-to-end harness itself (test/e2e): its environment, its verdict, its server, its Makefile and a
+// dry run of the Node scenario against the recorded answers. None of it needs a chain; the chain steps
+// are NOT RUN in a dry run, and these tests check that they say so.
+
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import http from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import { EnvironmentError, NAMES, ROUNDS, describe, readEnvironmentFile, settingsFrom } from "../e2e/environment.mjs";
+import { judge, readAllowList, render } from "../e2e/summary.mjs";
+import { serveE2e } from "../e2e/server.mjs";
+import { root } from "./helpers.mjs";
+
+const PHRASE_FILE = "test/vectors/id/devnet-fixtures/devnet-phrase.txt";
+const GENESIS = "745c690eeb2919b8eb82643a220ac49d880e8765d9bc134aa88ca69e0c7d30eb";
+const LIVE = {
+  ICEROOT_E2E_RELAY: "http://127.0.0.1:27669/api",
+  ICEROOT_E2E_INDEXER: "http://127.0.0.1:27670/api",
+  ICEROOT_E2E_CHAIN_ID: "27668",
+  ICEROOT_E2E_GENESIS_HASH: GENESIS,
+  ICEROOT_E2E_PHRASE_FILE: PHRASE_FILE,
+};
+
+/** The process environment without what node's test runner hands to children. */
+function withoutRunnerContext() {
+  return Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== "NODE_TEST_CONTEXT"));
+}
+
+const refusal = (source, file) => {
+  try {
+    settingsFrom(source, file);
+  } catch (error) {
+    assert.ok(error instanceof EnvironmentError, String(error));
+    return error.message;
+  }
+  assert.fail("the settings were accepted");
+};
+
+test("a live run is refused without the relay, the indexer, the chain or the fixture phrase", () => {
+  for (const name of ["RELAY", "INDEXER", "CHAIN_ID", "GENESIS_HASH"]) {
+    const source = { ...LIVE };
+    delete source[`ICEROOT_E2E_${name}`];
+    assert.match(refusal(source), new RegExp(name));
+  }
+  const noPhrase = { ...LIVE };
+  delete noPhrase.ICEROOT_E2E_PHRASE_FILE;
+  assert.match(refusal(noPhrase), /fixture phrase/);
+  assert.match(refusal({ ...LIVE, ICEROOT_E2E_PHRASE_FILE: "test/vectors/id/no-such-file.txt" }), /does not exist/);
+});
+
+test("the values are checked: chain id, genesis hash, URLs, mode", () => {
+  assert.match(refusal({ ...LIVE, ICEROOT_E2E_CHAIN_ID: "027668" }), /CHAIN_ID/);
+  assert.match(refusal({ ...LIVE, ICEROOT_E2E_CHAIN_ID: "18446744073709551616" }), /CHAIN_ID/);
+  assert.match(refusal({ ...LIVE, ICEROOT_E2E_GENESIS_HASH: GENESIS.toUpperCase() }), /GENESIS_HASH/);
+  assert.match(refusal({ ...LIVE, ICEROOT_E2E_RELAY: "ftp://127.0.0.1/api" }), /http or https/);
+  assert.match(refusal({ ...LIVE, ICEROOT_E2E_RELAY: "http://user:secret@127.0.0.1/api" }), /user name/);
+  assert.match(refusal({ ...LIVE, ICEROOT_E2E_MODE: "both" }), /MODE/);
+  const good = settingsFrom(LIVE);
+  assert.equal(good.live, true);
+  assert.equal(good.relay, "http://127.0.0.1:27669/api");
+  assert.equal(good.phrase.split(" ").length, 24);
+});
+
+test("the run is bounded to 2 rounds unless a named exception asks for more, and never more than 5", () => {
+  assert.equal(settingsFrom(LIVE).rounds, ROUNDS.standard);
+  assert.equal(settingsFrom(LIVE).maxHeight, 1 + 2 * 53);
+  assert.match(refusal({ ...LIVE, ICEROOT_E2E_ROUNDS: "3" }), /exception/);
+  const excepted = settingsFrom({ ...LIVE, ICEROOT_E2E_ROUNDS: "5", ICEROOT_E2E_ROUNDS_EXCEPTION: "a named exception" });
+  assert.equal(excepted.rounds, 5);
+  assert.equal(excepted.maxHeight, 1 + 5 * 53);
+  assert.match(refusal({ ...LIVE, ICEROOT_E2E_ROUNDS: "6", ICEROOT_E2E_ROUNDS_EXCEPTION: "x" }), /ROUNDS/);
+});
+
+test("the three runs use three funding accounts and the two TypeScript runs two validators", () => {
+  assert.match(refusal({ ...LIVE, ICEROOT_E2E_FUNDER_RUST: "1" }), /different funding accounts/);
+  assert.match(refusal({ ...LIVE, ICEROOT_E2E_VALIDATOR_CHROMIUM: "0" }), /different validators/);
+  assert.equal(settingsFrom({ ...LIVE, ICEROOT_E2E_FUNDER_NODE: "2", ICEROOT_E2E_FUNDER_CHROMIUM: "1" }).funders.node, 2);
+});
+
+test("the dry run needs no chain and pins the recorded one", () => {
+  const dry = settingsFrom({ ICEROOT_E2E_MODE: "dry", ICEROOT_E2E_PHRASE_FILE: PHRASE_FILE });
+  assert.equal(dry.live, false);
+  assert.equal(dry.genesisHash, GENESIS);
+  assert.match(describe(dry).join("\n"), /recorded answers, no chain is contacted/);
+});
+
+test("an environment file: names are checked, the process wins, and a token is kept from others", () => {
+  const directory = mkdtempSync(join(tmpdir(), "e2e-env-"));
+  try {
+    const file = join(directory, "e2e.env");
+    const lines = Object.entries(LIVE).map(([name, value]) => `${name}=${value}`);
+    writeFileSync(file, `# a comment\n${lines.join("\n")}\nICEROOT_E2E_ENDPOINT=https://devnet-api.example/api\nICEROOT_E2E_ENDPOINT_TOKEN=secret-token\n`);
+    chmodSync(file, 0o644);
+    assert.throws(() => readEnvironmentFile(file), /chmod 600/);
+    chmodSync(file, 0o600);
+    const pairs = readEnvironmentFile(file);
+    const settings = settingsFrom({ ICEROOT_E2E_CHAIN_ID: "17668" }, pairs);
+    assert.equal(settings.chainId, "17668", "a variable of the process wins over the file");
+    assert.equal(settings.relay, LIVE.ICEROOT_E2E_RELAY);
+    assert.equal(settings.endpointToken, "secret-token");
+    assert.ok(!describe(settings).join("\n").includes("secret-token"), "the description never shows the token");
+    assert.match(describe(settings).join("\n"), /token set/);
+    writeFileSync(file, "ICEROOT_E2E_NOT_A_NAME=1\n");
+    assert.throws(() => readEnvironmentFile(file), /not a name/);
+    writeFileSync(file, "just words\n");
+    assert.throws(() => readEnvironmentFile(file), /expected NAME=value/);
+    assert.throws(() => readEnvironmentFile(join(directory, "missing.env")), /does not exist/);
+    assert.throws(() => settingsFrom({ ...LIVE, ICEROOT_E2E_ENDPOINT_TOKEN: "x" }), /without ICEROOT_E2E_ENDPOINT/);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("the template names only names the environment takes, and with its values filled in it is a valid live environment", () => {
+  const text = readFileSync(join(root, "test", "e2e", "e2e.env.template"), "utf8");
+  const active = [...text.matchAll(/^ICEROOT_E2E_([A-Z_]+)=/gm)].map((match) => match[1]);
+  const commented = [...text.matchAll(/^#(ICEROOT_E2E_[A-Z_]+)=/gm)].map((match) => match[1].slice("ICEROOT_E2E_".length));
+  for (const name of [...active, ...commented]) {
+    assert.ok(name in NAMES, `${name} is not documented in environment.mjs`);
+  }
+  const directory = mkdtempSync(join(tmpdir(), "e2e-template-"));
+  try {
+    const file = join(directory, "e2e.env");
+    writeFileSync(file, text);
+    const settings = settingsFrom({}, readEnvironmentFile(file));
+    assert.equal(settings.live, true);
+    assert.equal(settings.rounds, 2);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+// ---- the verdict ---------------------------------------------------------------------------------
+
+const step = (status, extra = {}) => ({ name: extra.name ?? "a step", status, detail: "", ...extra });
+const fullResults = (override = {}) => {
+  const matrix = JSON.parse(readFileSync(join(root, "test", "e2e", "matrix.json"), "utf8"));
+  const results = {};
+  for (const entry of matrix.cases) {
+    for (const runner of entry.runners) {
+      results[runner] ??= { runner, mode: "live", cases: {}, tips: [{ at: "end", height: 90 }] };
+      results[runner].cases[String(entry.case)] = { steps: [step("PASS")] };
+    }
+  }
+  results.node.cases["14"] = { steps: [step("PASS")] };
+  results.rust.cases["16"] = {
+    steps: [
+      step("PASS", { name: "native Rust verified the artifacts of the node run" }),
+      step("PASS", { name: "native Rust verified the artifacts of the chromium run" }),
+    ],
+  };
+  results.chromium.cases["14"] = { steps: [step("PASS")] };
+  for (const [runner, cases] of Object.entries(override)) {
+    Object.assign(results[runner].cases, cases);
+  }
+  return results;
+};
+const live = settingsFrom(LIVE);
+
+test("a live run where every cell passes exits 0; a failed step exits 1 whatever the allow-list says", () => {
+  assert.equal(judge({ settings: live, results: fullResults(), allow: [] }).exit, 0);
+  const failed = fullResults({ node: { 4: { steps: [step("PASS"), step("FAIL", { detail: "a balance" })] } } });
+  const allow = [{ case: 4, runner: "node", reason: "a reason" }];
+  const verdict = judge({ settings: live, results: failed, allow });
+  assert.equal(verdict.exit, 1);
+  assert.equal(verdict.cells.find((cell) => cell.case === 4 && cell.runner === "node").status, "FAIL");
+});
+
+test("a NOT RUN step fails a live run unless the allow-list excuses it with a reason, and never under strict", () => {
+  const results = fullResults({ node: { 16: { steps: [step("NOT RUN", { name: "the connection through the app-wiring endpoint", reason: "not set" })] } } });
+  assert.equal(judge({ settings: live, results, allow: [] }).exit, 1);
+  const allow = [{ case: 16, runner: "node", step: "the connection through the app-wiring endpoint", reason: "the endpoint is set only in the gate run" }];
+  const excused = judge({ settings: live, results, allow });
+  assert.equal(excused.exit, 0);
+  assert.equal(excused.totals.allowed, 1);
+  assert.match(render(excused), /allowed: the endpoint is set only/);
+  // Another step of the same cell is not excused by an entry for one step.
+  const other = fullResults({ node: { 16: { steps: [step("NOT RUN", { name: "another step", reason: "not set" })] } } });
+  assert.equal(judge({ settings: live, results: other, allow }).exit, 1);
+  const strict = settingsFrom({ ...LIVE, ICEROOT_E2E_STRICT: "1" });
+  assert.equal(judge({ settings: strict, results, allow }).exit, 1);
+});
+
+test("a runner that produced no result, or stopped, fails the run", () => {
+  const missing = fullResults();
+  delete missing.chromium;
+  const verdict = judge({ settings: live, results: missing, allow: [] });
+  assert.equal(verdict.exit, 1);
+  assert.ok(verdict.cells.filter((cell) => cell.runner === "chromium").every((cell) => cell.status === "NOT RUN"));
+  const stopped = fullResults();
+  stopped.node = { runner: "node", error: "WasmLoadFailed: the module", cases: {} };
+  const crashed = judge({ settings: live, results: stopped, allow: [] });
+  assert.equal(crashed.exit, 1);
+  assert.ok(crashed.cells.filter((cell) => cell.runner === "node").every((cell) => cell.status === "FAIL"));
+});
+
+test("case 16 needs both TypeScript runs, the native reading of their artifacts, and a chain that stayed within its bound", () => {
+  const unread = fullResults({ rust: { 16: { steps: [step("PASS", { name: "native Rust verified the artifacts of the node run" })] } } });
+  const verdict = judge({ settings: live, results: unread, allow: [] });
+  assert.equal(verdict.cells.find((cell) => cell.case === 16 && cell.runner === "meta").status, "FAIL");
+  const over = fullResults();
+  over.node.tips = [{ at: "end", height: 108 }];
+  assert.equal(judge({ settings: live, results: over, allow: [] }).cells.find((cell) => cell.case === 16 && cell.runner === "meta").status, "FAIL");
+});
+
+test("a dry run exits 0 only when nothing failed and every step that did not run waits for a chain", () => {
+  const dry = settingsFrom({ ICEROOT_E2E_MODE: "dry", ICEROOT_E2E_PHRASE_FILE: PHRASE_FILE });
+  const waiting = fullResults({ node: { 5: { steps: [step("PASS"), step("NOT RUN", { reason: "chain" })] } } });
+  const verdict = judge({ settings: dry, results: waiting, allow: [] });
+  assert.equal(verdict.gate, false);
+  assert.match(render(verdict), /not a result of the gate/);
+  assert.equal(verdict.cells.find((cell) => cell.case === 5 && cell.runner === "node").expectedWithoutChain, true);
+  const other = fullResults({ node: { 5: { steps: [step("NOT RUN", { reason: "dependency" })] } } });
+  assert.equal(judge({ settings: dry, results: other, allow: [] }).exit, 1);
+});
+
+test("the allow-list is a list with a reason for every entry", () => {
+  const directory = mkdtempSync(join(tmpdir(), "e2e-allow-"));
+  try {
+    const file = join(directory, "allow.json");
+    writeFileSync(file, JSON.stringify({ format: "iceroot-e2e-allow-list/1", allow: [{ case: 14, runner: "go", reason: "the Go suite runs it" }] }));
+    assert.equal(readAllowList(file).length, 1);
+    writeFileSync(file, JSON.stringify({ format: "iceroot-e2e-allow-list/1", allow: [{ case: 14, runner: "go" }] }));
+    assert.throws(() => readAllowList(file), /reason/);
+    writeFileSync(file, JSON.stringify({ allow: [] }));
+    assert.throws(() => readAllowList(file), /format/);
+    assert.equal(readAllowList(join(root, "test", "e2e", "allow-list.json")).every((entry) => entry.reason.length > 0), true);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("the matrix names sixteen cases, each with runners the harness knows", () => {
+  const matrix = JSON.parse(readFileSync(join(root, "test", "e2e", "matrix.json"), "utf8"));
+  assert.deepEqual(matrix.cases.map((entry) => entry.case), Array.from({ length: 16 }, (_, index) => index + 1));
+  for (const entry of matrix.cases) {
+    assert.ok(entry.runners.length > 0 && entry.runners.every((runner) => matrix.runners.includes(runner)), `case ${entry.case}`);
+  }
+});
+
+// ---- the dry run of the Node scenario ------------------------------------------------------------
+
+test("the dry run of the Node scenario passes every step that needs no chain and says so for the others", () => {
+  const directory = mkdtempSync(join(tmpdir(), "e2e-dry-"));
+  try {
+    const run = spawnSync(process.execPath, ["test/e2e/node.e2e.mjs"], {
+      cwd: root,
+      encoding: "utf8",
+      env: { ...withoutRunnerContext(), ICEROOT_E2E_MODE: "dry", ICEROOT_E2E_PHRASE_FILE: PHRASE_FILE, ICEROOT_E2E_ARTIFACTS: directory },
+    });
+    assert.equal(run.status, 0, run.stderr);
+    const report = JSON.parse(readFileSync(join(directory, "results-node.json"), "utf8"));
+    assert.equal(report.mode, "dry");
+    assert.deepEqual(Object.keys(report.cases).sort((a, b) => a - b), Array.from({ length: 16 }, (_, index) => String(index + 1)));
+    const steps = Object.values(report.cases).flatMap((entry) => entry.steps);
+    assert.deepEqual(steps.filter((entry) => entry.status === "FAIL"), []);
+    assert.ok(steps.every((entry) => entry.status !== "NOT RUN" || entry.reason === "chain"), "every step that did not run needs the chain");
+    assert.equal(steps.filter((entry) => entry.status === "PASS").length, 19);
+    for (const number of ["13", "14", "15"]) {
+      assert.ok(report.cases[number].steps.some((entry) => entry.status === "PASS"), `case ${number} ran something`);
+    }
+    assert.equal(report.cases["14"].status, "PASS");
+    assert.equal(report.cases["15"].status, "PASS");
+    for (const number of ["3", "4", "5", "8", "10", "11", "12"]) {
+      assert.equal(report.cases[number].status, "NOT RUN", `case ${number} is not a pass without a chain`);
+    }
+    const artifacts = JSON.parse(readFileSync(join(directory, "typescript-node.json"), "utf8"));
+    assert.equal(artifacts.signIn.signature.algorithm, "ml-dsa-65");
+    assert.equal(artifacts.network.chainId, 27668);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+// ---- the server of the Chromium run --------------------------------------------------------------
+
+function upstream() {
+  const seen = [];
+  const server = http.createServer((request, response) => {
+    seen.push({ method: request.method, url: request.url, authorization: request.headers.authorization, lastEventId: request.headers["last-event-id"] });
+    if (request.url?.includes("/events")) {
+      response.writeHead(200, { "Content-Type": "text/event-stream" });
+      response.write("event: hello\ndata: {}\n\n");
+      setTimeout(() => {
+        response.write("id: 1\nevent: block\ndata: {}\n\n");
+        response.end();
+      }, 20);
+      return;
+    }
+    const chunks = [];
+    request.on("data", (chunk) => chunks.push(chunk));
+    request.on("end", () => {
+      response.writeHead(200, { "Content-Type": "application/json" });
+      response.end(JSON.stringify({ echo: Buffer.concat(chunks).toString("utf8") }));
+    });
+  });
+  return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve({ server, seen, url: `http://127.0.0.1:${server.address().port}` })));
+}
+
+test("the Chromium run's server serves files under the page policy and forwards the services on the page's own origin", async () => {
+  const relay = await upstream();
+  const indexer = await upstream();
+  const web = await serveE2e(root, {
+    services: { relay: { url: `${relay.url}/api` }, indexer: { url: `${indexer.url}/api` }, endpoint: { url: `${relay.url}/api`, token: "secret-token" } },
+    config: { live: true, chainId: "27668" },
+  });
+  try {
+    const page = await fetch(`${web.url}/test/e2e/page.html`);
+    assert.equal(page.status, 200);
+    assert.match(page.headers.get("content-security-policy"), /script-src 'self' 'wasm-unsafe-eval'/);
+    assert.match(page.headers.get("content-security-policy"), /connect-src 'self'/);
+    const worker = await fetch(`${web.url}/sandboxed/test/e2e/signer-worker.js`);
+    assert.equal(worker.status, 200);
+    assert.match(worker.headers.get("content-security-policy"), /default-src 'none'/);
+    assert.deepEqual(await (await fetch(`${web.url}/config.json`)).json(), { live: true, chainId: "27668" });
+    assert.equal((await fetch(`${web.url}/test/e2e/no-such-file.js`)).status, 404);
+    // A path that climbs out of the repository is not served (sent as written: fetch would tidy it).
+    const climbing = await new Promise((resolve, reject) => {
+      const { port } = new URL(web.url);
+      http.get({ host: "127.0.0.1", port, path: "/../../../../../../etc/hostname" }, (answer) => {
+        answer.resume();
+        resolve(answer.statusCode);
+      }).on("error", reject);
+    });
+    assert.equal(climbing, 404, "no file outside the repository");
+
+    const posted = await fetch(`${web.url}/relay/network/list`, { method: "POST", headers: { "Content-Type": "application/json" }, body: '{"a":1}' });
+    assert.deepEqual(await posted.json(), { echo: '{"a":1}' });
+    assert.deepEqual(relay.seen[0], { method: "POST", url: "/api/network/list", authorization: undefined, lastEventId: undefined });
+    await (await fetch(`${web.url}/indexer/search/transactions`, { method: "POST", body: "{}" })).text();
+    assert.equal(indexer.seen[0].url, "/api/search/transactions");
+    // The token is added by the server and never reaches the page.
+    const through = await fetch(`${web.url}/endpoint/network/list`, { method: "POST", body: "{}" });
+    assert.equal(through.headers.get("authorization"), null);
+    await through.text();
+    assert.equal(relay.seen.at(-1).authorization, "Bearer secret-token");
+    // An event stream is passed on as it arrives, with the header that resumes it.
+    const stream = await fetch(`${web.url}/indexer/events?epoch=`, { headers: { Accept: "text/event-stream", "Last-Event-ID": "5" } });
+    assert.match(stream.headers.get("content-type"), /text\/event-stream/);
+    assert.match(await stream.text(), /event: hello[\s\S]*id: 1/);
+    assert.equal(indexer.seen.at(-1).lastEventId, "5");
+  } finally {
+    await web.close();
+    relay.server.close();
+    indexer.server.close();
+  }
+});
+
+test("a service that cannot be reached is a 502 with its reason", async () => {
+  const dead = await upstream();
+  const url = dead.url;
+  dead.server.close();
+  const web = await serveE2e(root, { services: { relay: { url: `${url}/api` } } });
+  try {
+    const answer = await fetch(`${web.url}/relay/network/list`, { method: "POST", body: "{}" });
+    assert.equal(answer.status, 502);
+    assert.match(await answer.text(), /could not be reached/);
+  } finally {
+    await web.close();
+  }
+});
+
+// ---- the Makefile -----------------------------------------------------------------------------------
+
+test("the live target refuses to start without an environment and the plan prints what a run would do", () => {
+  const clean = { ...withoutRunnerContext() };
+  for (const name of Object.keys(clean)) {
+    if (name.startsWith("ICEROOT_E2E_")) {
+      delete clean[name];
+    }
+  }
+  const refused = spawnSync("make", ["sdk-3b-e2e"], { cwd: root, encoding: "utf8", env: clean });
+  assert.equal(refused.status, 2, refused.stdout + refused.stderr);
+  assert.match(refused.stderr, /no environment/);
+  const directory = mkdtempSync(join(tmpdir(), "e2e-make-"));
+  try {
+    const plan = spawnSync("make", ["sdk-3b-e2e-plan", `E2E_ARTIFACTS=${directory}`], {
+      cwd: root,
+      encoding: "utf8",
+      env: { ...clean, ...LIVE },
+    });
+    assert.equal(plan.status, 0, plan.stdout + plan.stderr);
+    assert.match(plan.stdout, /what this run does/);
+    assert.match(plan.stdout, /chromium/);
+    assert.match(plan.stdout, /--features e2e --test e2e/);
+    assert.match(plan.stdout, /27668/);
+    const names = spawnSync("make", ["sdk-3b-e2e-env"], { cwd: root, encoding: "utf8", env: clean });
+    assert.match(names.stdout, /ICEROOT_E2E_GENESIS_HASH/);
+    const noBuild = spawnSync(process.execPath, ["test/e2e/run.mjs"], { cwd: root, encoding: "utf8", env: { ...clean, ...LIVE, ICEROOT_E2E_ARTIFACTS: directory, ICEROOT_E2E_RUNNERS: "go" } });
+    assert.notEqual(noBuild.status, 0);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

@@ -87,7 +87,9 @@
     "test:rust": "cargo test --manifest-path wasm/Cargo.toml --all-features",
     "test:node": "node --test \"test/node/*.test.mjs\"",
     "test:browser": "playwright test --project=chromium",
-    "test:webkit": "playwright test --project=webkit"
+    "test:webkit": "playwright test --project=webkit",
+    "test:e2e": "make sdk-3b-e2e",
+    "test:e2e:dry": "make sdk-3b-e2e-dry"
   },
   "devDependencies": {
     "@noble/curves": "2.4.0",
