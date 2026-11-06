@@ -9,6 +9,7 @@
 import * as sdk from "/dist/web/index.js";
 import * as id from "/dist/web/id.js";
 import * as vote from "/dist/web/vote.js";
+import { STEP_MARKER } from "/test/e2e/console-check.mjs";
 
 const output = document.getElementById("report");
 const logArea = document.getElementById("log");
@@ -81,6 +82,7 @@ async function main() {
     recorded: (name) => text(`/test/fixtures/v2/${name}`),
     signer: worker.sign,
     probe: worker.probe,
+    stepStarted: (number, name) => console.log(STEP_MARKER + JSON.stringify([number, name])),
     log,
   });
 }

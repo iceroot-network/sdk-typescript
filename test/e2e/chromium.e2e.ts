@@ -9,8 +9,9 @@
 
 import { spawnSync } from "node:child_process";
 
-import { expect, test } from "@playwright/test";
+import { expect, test, type ConsoleMessage } from "@playwright/test";
 
+import { ConsoleCheck } from "./console-check.mjs";
 import { EnvironmentError, settingsFromProcess, ROOT } from "./environment.mjs";
 import { writeResults } from "./results.mjs";
 import { serveE2e } from "./server.mjs";
@@ -60,22 +61,21 @@ test("the end-to-end run in Chromium", async ({ page }) => {
     },
   });
   try {
-    const errors: string[] = [];
-    // The signing worker's probe fetch is refused by the worker's policy, and the browser may report that
-    // refusal as a console error: that one message, from that worker, is the probe working, not a page error.
-    const probeRefusals: string[] = [];
-    page.on("pageerror", (error) => errors.push(String(error)));
-    page.on("console", (message) => {
-      if (message.type() === "error") {
+    // The page's console: every error fails "the page raised no error" except the refusals the table in
+    // console-check.mjs lists for the case and step that expects them. The signing worker's probe fetch is
+    // refused by the worker's policy, and the browser may report that refusal as a console error: that one
+    // message, from that worker, is the probe working, not a page error.
+    const check = new ConsoleCheck({
+      probe: (message: ConsoleMessage) => {
         const from = message.worker()?.url() ?? "";
         // The report names the probed address, or only the policy that refused it.
         const aboutProbe = `${message.text()} ${message.location().url}`.includes("/relay/network/list") || /Content Security Policy|ERR_BLOCKED_BY_CSP/i.test(message.text());
-        if (from.endsWith("/sandboxed/test/e2e/signer-worker.js") && aboutProbe) {
-          probeRefusals.push(message.text());
-        } else {
-          errors.push(`console: ${message.text()}`);
-        }
-      }
+        return from.endsWith("/sandboxed/test/e2e/signer-worker.js") && aboutProbe;
+      },
+    });
+    page.on("pageerror", (error) => check.pageError(error));
+    page.on("console", (message) => {
+      check.message(message);
       console.log(`chromium: ${message.text()}`);
     });
     await page.goto(`${server.url}/test/e2e/page.html`);
@@ -83,13 +83,9 @@ test("the end-to-end run in Chromium", async ({ page }) => {
     await expect(output).toBeAttached({ timeout: 2 * bound + 5 * 60_000 });
     const report = JSON.parse((await output.textContent()) ?? "{}");
     if (report.cases !== undefined && report.error === undefined) {
-      report.cases["1"].steps.push(
-        errors.length === 0
-          ? { name: "the page raised no error", status: "PASS", detail: "" }
-          : { name: "the page raised no error", status: "FAIL", detail: errors.slice(0, 3).join("; ") },
-      );
-      if (probeRefusals.length > 0) {
-        report.cases["13"].steps.push({ name: "the browser reported the signing worker's probe as refused by the worker's policy", status: "PASS", detail: `${probeRefusals.length} report` });
+      report.cases["1"].steps.push(check.step());
+      if (check.probes.length > 0) {
+        report.cases["13"].steps.push({ name: "the browser reported the signing worker's probe as refused by the worker's policy", status: "PASS", detail: `${check.probes.length} report` });
       }
       // Case 15: the legacy package's own browser tests, which replay the stored Solar proofs.
       const started = Date.now();

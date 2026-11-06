@@ -26,6 +26,8 @@
 //   signer     async (request) => the answer of a second WebAssembly instance (case 13)
 //   probe      optional async () => whether the second instance can reach the network (Chromium)
 //   log        (line) => void
+//   stepStarted  optional (number, name) => void, called as each step starts (the Chromium page prints a marker the
+//              console check reads, test/e2e/console-check.mjs)
 //   connect    optional connection options handed to every IdRelay and IdIndexer (a transport, a rate limit);
 //              the harness's own tests use it to run the live steps against a model of the chain
 //
@@ -246,6 +248,9 @@
     async function step(number, name, options, f) {
       var started = Date.now();
       current = { number: number, name: name };
+      if (ctx.stepStarted) {
+        ctx.stepStarted(number, name);
+      }
       var record = { name: name, status: PASS, detail: "" };
       cases[number].steps.push(record);
       try {

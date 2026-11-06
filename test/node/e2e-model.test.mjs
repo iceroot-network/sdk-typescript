@@ -12,6 +12,7 @@ import * as sdk from "../../dist/node/index.js";
 import * as id from "../../dist/node/id.js";
 import * as vote from "../../dist/node/vote.js";
 import * as webId from "../../dist/web/id.js";
+import { ConsoleCheck, EXPECTED_CONSOLE_ERRORS, STEP_MARKER } from "../e2e/console-check.mjs";
 import { modelChain } from "../e2e/model-chain.mjs";
 import { makeSigner } from "../e2e/signer.mjs";
 import "../e2e/cases.js";
@@ -23,7 +24,7 @@ const SEEDS = readFileSync(join(root, "test", "vectors", "id", "devnet-fixtures"
 const PHRASE = readFileSync(join(root, "test", "vectors", "id", "devnet-fixtures", "devnet-phrase.txt"), "utf8").trim();
 
 /** The whole run against a model of the chain; `modelOptions` and `env` change the model's indexer and the settings. */
-async function runAgainstModel(modelOptions = {}, env = {}) {
+async function runAgainstModel(modelOptions = {}, env = {}, context = {}) {
   await webId.initId(readFileSync(join(dist, "web", "iceroot_sdk_id_bg.wasm")));
   const model = modelChain({ id, phrase: PHRASE, fixtures: FIXTURES, seeds: SEEDS, genesisHash: GENESIS, ...modelOptions });
   const report = await globalThis.IceRootE2e.run({
@@ -53,6 +54,7 @@ async function runAgainstModel(modelOptions = {}, env = {}) {
     recorded: async (name) => readFileSync(join(FIXTURES, name), "utf8"),
     signer: makeSigner(webId),
     log: () => {},
+    ...context,
   });
   return { model, report };
 }
@@ -118,4 +120,22 @@ test("an indexer that never reaches the block fails the steps that need it, nami
   assert.match(search.detail, /^case 12, step "the transactions of the earlier cases are in the indexer's search": the indexer did not reach height \d+ within 150 ms/);
   assert.equal(report.cases["7"].status, "FAIL");
   assert.equal(report.cases["12"].status, "FAIL");
+});
+
+test("the steps that submit a transaction to be refused announce themselves to the console check, and the model refuses the submissions two of the table's entries expect", async () => {
+  const check = new ConsoleCheck();
+  const announced = [];
+  const { model, report } = await runAgainstModel({}, {}, {
+    stepStarted: (number, name) => {
+      announced.push(`${number} ${name}`);
+      check.message({ type: () => "log", text: () => STEP_MARKER + JSON.stringify([number, name]), location: () => ({ url: "" }) });
+    },
+  });
+  // The model answers a refused submission with HTTP 422, as the node does: every such answer reaches the console of
+  // a browser, so the model's refusals stand in for those lines, each in the step that was running.
+  assert.deepEqual(model.refusals.sort(), ["fee_too_low", "validator_cannot_vote"]);
+  for (const entry of EXPECTED_CONSOLE_ERRORS) {
+    assert.ok(announced.includes(`${entry.case} ${entry.step}`), `the step ${entry.case} ${entry.step} announces itself`);
+  }
+  assert.equal(announced.length, Object.values(report.cases).reduce((sum, entry) => sum + entry.steps.length, 0), "every step announces itself once, before it runs");
 });
