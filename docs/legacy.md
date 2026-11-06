@@ -1,9 +1,10 @@
-# Ownership proofs of Solar addresses
+# The legacy proof package: ownership proofs of Solar addresses
 
-The Solar network no longer runs, but its holders still hold their keys. An ownership proof lets a holder show that they control a Solar mainnet address and name the IceRoot account its holding should be bound to, without any transaction: a fixed text message signed with the Solar key. `@iceroot-network/sdk/ownership` builds, signs, checks and reads these proofs with the SDK's Rust core, in exactly the format the IceRoot Legacy Signer signs (version 1). The Rust module is `iceroot_sdk::ownership`, specified in sdk-rust's `docs/ownership-proofs.md`.
+The Solar network no longer runs, but its holders still hold their keys. An ownership proof lets a holder show that they control a Solar mainnet address and name the IceRoot account its holding should be bound to, without any transaction: a fixed text message signed with the Solar key. `@iceroot-network/sdk/legacy` builds, signs, checks and reads these proofs with the SDK's Rust core, in exactly the format the IceRoot Legacy Signer signs (version 1). The Rust module is `iceroot_sdk::ownership`, specified in sdk-rust's `docs/ownership-proofs.md`.
 
 - **What a proof does.** Nothing on its own: it moves nothing and authorizes no transaction. What it is accepted for, and how old it may be, is the rule of the process that asks for it.
 - **Who uses it.** The Legacy Signer, a separate extension that holds Solar keys (a Solar key is never imported into an IceRoot wallet), and the services that check its proofs. An IceRoot wallet has no use for these functions.
+- **A module of its own.** The proofs run in the legacy module, the third WebAssembly module of the package, which carries the classical secp256k1 code that no other part of the SDK has. Call `await initLegacy()` once before them (the Node build loads the module when the entry is imported; `initLegacySync(bytes)` serves workers that cannot fetch it). An application that never imports this entry never fetches the module. The module is built against the last classical release of Heartwood Core (`crypto-v0.1.0`), which is what the proofs made so far were made with.
 - **No network.** The functions need no profile and no connection: the source network is always Solar mainnet (addresses of network byte 63, starting with `S`), and the IceRoot account is written as `ice1...` (mainnet) or `tice1...` (the public testnet).
 
 ## The message
@@ -27,7 +28,7 @@ No transaction or transfer is authorized.
 
 <!-- sample: verified 0.1.0 -->
 ```ts
-import { IceRootAccount, OwnershipProof, SolarKey } from "@iceroot-network/sdk/ownership";
+import { IceRootAccount, OwnershipProof, SolarKey } from "@iceroot-network/sdk/legacy";
 
 const key = SolarKey.fromPassphrase(solarPassphrase);    // the Solar wallet's 12-word phrase, words joined by single spaces
 try {
@@ -48,7 +49,7 @@ try {
 
 - `SolarKey.fromPassphrase` hashes the text exactly as given (the SHA-256 of its UTF-8 bytes, as Solar derives a passphrase key). Trim a typed phrase and join its words with single spaces first, as the Legacy Signer does. A passphrase given as a `Uint8Array` is overwritten with zeros.
 - `OwnershipProof.sign` checks the message first (`OwnershipProof.parse` with the key's own address), signs with fresh randomness and checks the signature before it returns the proof.
-- A proof is made only by `OwnershipProof.sign`, or by `OwnershipProof.fromSignature` for a key held elsewhere. `Messages.sign` refuses text whose first line is a proof's with `InvalidArgument`, although an account imported with `Keys.fromLegacyPassphrase` from a Solar passphrase has the Solar key: a proof is signed exactly as a message is, so a wallet's message signature of a proof's text would otherwise verify as that proof. The `network` label of a message signature is not covered by the signature and cannot tell the two apart.
+- A proof is made only by `OwnershipProof.sign`, or by `OwnershipProof.fromSignature` for a key held elsewhere. The plain message signing of the IceRoot chain's format (`IdMessages.sign` of `@iceroot-network/sdk/id`) refuses text whose first line is a proof's with `InvalidArgument`, as it refuses a sign-in message's: a proof is signed exactly as a message is, so a message signature of a proof's text would otherwise stand for that proof.
 
 ## A key held on a Ledger
 
@@ -56,7 +57,7 @@ The device signs the message in its own app; the SDK checks what comes back befo
 
 <!-- sample: verified 0.1.0 -->
 ```ts
-import { OwnershipProof, sourceAddress } from "@iceroot-network/sdk/ownership";
+import { OwnershipProof, sourceAddress } from "@iceroot-network/sdk/legacy";
 
 const address = sourceAddress(ledgerPublicKey);           // the address the device's key proves
 const proof = OwnershipProof.fromSignature(message, ledgerPublicKey, ledgerSignature, new Date());
@@ -69,7 +70,7 @@ void [address, proof];
 
 <!-- sample: verified 0.1.0 -->
 ```ts
-import { InvalidProof, OwnershipProof } from "@iceroot-network/sdk/ownership";
+import { InvalidProof, OwnershipProof } from "@iceroot-network/sdk/legacy";
 
 try {
   const fields = OwnershipProof.verify(pastedProof, new Date());   // the JSON text, or a proof object
@@ -97,7 +98,7 @@ The SDK refuses a few messages the Legacy Signer's own checks accept, where no c
 
 ## Errors
 
-Every refusal is an `InvalidProof`, exported by `@iceroot-network/sdk/ownership`, with `reason`:
+Every refusal is an `InvalidProof`, exported by `@iceroot-network/sdk/legacy`, with `reason`:
 
 | `reason` | The check that fails |
 |---|---|
@@ -117,4 +118,4 @@ Arguments of the wrong shape throw `InvalidArgument`; signing with a released ke
 
 ## In a classic script
 
-The classic-script build carries these functions as the namespace `ownership` of its global: `IceRootSdk.ownership.OwnershipProof.verify(text, new Date())` and so on.
+The classic-script build is its own script, `iceroot-sdk-legacy.js`, with its own global, `IceRootSdkLegacy`, and its own bytes file: `IceRootSdkLegacy.initLegacySync(IceRootSdkLegacyWasmBytes)`, then `IceRootSdkLegacy.OwnershipProof.verify(text, new Date())` and so on.
