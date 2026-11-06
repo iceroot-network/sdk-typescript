@@ -164,10 +164,10 @@ function runJob(name) {
         const parts = (rest + chunk).split("\n");
         rest = parts.pop() ?? "";
         for (const line of parts) {
-          console.log(`[${job.label}] ${line}`);
+          console.log(line.startsWith(`[${job.label}] `) ? line : `[${job.label}] ${line}`);
         }
       });
-      stream.on("end", () => rest && console.log(`[${job.label}] ${rest}`));
+      stream.on("end", () => rest && console.log(rest.startsWith(`[${job.label}] `) ? rest : `[${job.label}] ${rest}`));
     }
     child.on("error", (error) => {
       console.log(`[${job.label}] could not start ${job.command}: ${error.message}`);
