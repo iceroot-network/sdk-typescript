@@ -12,7 +12,7 @@ import { test } from "node:test";
 
 import { EnvironmentError, NAMES, ROUNDS, describe, readEnvironmentFile, settingsFrom } from "../e2e/environment.mjs";
 import { judge, readAllowList, render } from "../e2e/summary.mjs";
-import { serveE2e } from "../e2e/server.mjs";
+import { ENDPOINT_MAX_BODY, NODE_API_MAX_BODY, serveE2e } from "../e2e/server.mjs";
 import { root } from "./helpers.mjs";
 
 const PHRASE_FILE = "test/vectors/id/devnet-fixtures/devnet-phrase.txt";
@@ -451,6 +451,162 @@ test("the Chromium run's server serves files under the page policy and forwards 
     await web.close();
     relay.server.close();
     indexer.server.close();
+  }
+});
+
+// A service that records what reaches it: the method, the path, the headers and the whole body.
+function recorder() {
+  const seen = [];
+  const server = http.createServer((request, response) => {
+    const chunks = [];
+    request.on("data", (chunk) => chunks.push(chunk));
+    request.on("end", () => {
+      seen.push({ method: request.method, url: request.url, headers: request.headers, body: Buffer.concat(chunks).toString("utf8") });
+      if (request.url?.includes("/events")) {
+        response.writeHead(200, { "Content-Type": "text/event-stream", "Content-Security-Policy": "default-src 'none'" });
+        response.write("event: hello\ndata: {}\n\n");
+        setTimeout(() => response.end("id: 1\nevent: block\ndata: {}\n\n"), 20);
+        return;
+      }
+      response.writeHead(200, { "Content-Type": "application/json", "Content-Security-Policy": "default-src 'none'", "X-Upstream": "yes" });
+      response.end(JSON.stringify({ length: Buffer.byteLength(request.method === "GET" ? "" : seen.at(-1).body) }));
+    });
+  });
+  return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve({ server, seen, url: `http://127.0.0.1:${server.address().port}` })));
+}
+
+/** A POST that the client sends chunked (no Content-Length), as a page's streamed body would be; resolves to { status, text }. */
+function postChunked(base, path, parts) {
+  return new Promise((resolve, reject) => {
+    const { port } = new URL(base);
+    const request = http.request({ host: "127.0.0.1", port, path, method: "POST", headers: { "Content-Type": "application/json", "Transfer-Encoding": "chunked" } }, (answer) => {
+      const chunks = [];
+      answer.on("data", (chunk) => chunks.push(chunk));
+      answer.on("end", () => resolve({ status: answer.statusCode, text: Buffer.concat(chunks).toString("utf8") }));
+    });
+    request.on("error", reject);
+    for (const part of parts) {
+      request.write(part);
+    }
+    request.end();
+  });
+}
+
+test("the Chromium run's server sends a POST on with a Content-Length equal to the body, never chunked", async () => {
+  const service = await recorder();
+  const web = await serveE2e(root, { services: { endpoint: { url: `${service.url}/api`, token: "secret-token", maxBody: ENDPOINT_MAX_BODY } } });
+  try {
+    // The page's own request carries a length.
+    const body = JSON.stringify({ accounts: ["a", "b"], note: "héllo" });
+    const direct = await fetch(`${web.url}/endpoint/network/list`, { method: "POST", headers: { "Content-Type": "application/json" }, body });
+    assert.equal(direct.status, 200);
+    await direct.text();
+    assert.equal(service.seen[0].headers["content-length"], String(Buffer.byteLength(body)), "the length of the bytes, not of the characters");
+    assert.equal(service.seen[0].headers["transfer-encoding"], undefined);
+    assert.equal(service.seen[0].body, body);
+    assert.equal(service.seen[0].headers.authorization, "Bearer secret-token");
+    // A body that reaches the server chunked still leaves it with a length and in one piece.
+    const chunked = await postChunked(web.url, "/endpoint/network/list", ['{"a":', "1,", '"b":2}']);
+    assert.equal(chunked.status, 200);
+    assert.equal(service.seen[1].body, '{"a":1,"b":2}');
+    assert.equal(service.seen[1].headers["content-length"], "13");
+    assert.equal(service.seen[1].headers["transfer-encoding"], undefined);
+    // An empty POST carries a zero length.
+    await (await fetch(`${web.url}/endpoint/network/list`, { method: "POST" })).text();
+    assert.equal(service.seen[2].headers["content-length"], "0");
+    assert.equal(service.seen[2].headers["transfer-encoding"], undefined);
+    // A body of exactly the bound passes.
+    const full = "x".repeat(ENDPOINT_MAX_BODY);
+    const atBound = await fetch(`${web.url}/endpoint/network/list`, { method: "POST", headers: { "Content-Type": "application/json" }, body: full });
+    assert.equal(atBound.status, 200);
+    await atBound.text();
+    assert.equal(service.seen[3].headers["content-length"], String(ENDPOINT_MAX_BODY));
+    assert.equal(service.seen.length, 4);
+  } finally {
+    await web.close();
+    service.server.close();
+  }
+});
+
+test("the Chromium run's server refuses a body over the service's bound itself, and passes nothing on", async () => {
+  assert.equal(ENDPOINT_MAX_BODY, 16384);
+  assert.equal(NODE_API_MAX_BODY, 4194304);
+  const endpoint = await recorder();
+  const relay = await recorder();
+  const web = await serveE2e(root, {
+    services: { endpoint: { url: `${endpoint.url}/api`, maxBody: ENDPOINT_MAX_BODY }, relay: { url: `${relay.url}/api` }, small: { url: `${relay.url}/api`, maxBody: 8 } },
+  });
+  try {
+    // With a length declared.
+    const over = await fetch(`${web.url}/endpoint/network/list`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "x".repeat(ENDPOINT_MAX_BODY + 1) });
+    assert.equal(over.status, 413);
+    const text = await over.text();
+    assert.match(text, /endpoint/, "the answer names the service");
+    assert.match(text, /16384/, "the answer names the bound");
+    // Chunked, so the size is known only as it arrives.
+    const chunked = await postChunked(web.url, "/endpoint/network/list", ["y".repeat(ENDPOINT_MAX_BODY), "y"]);
+    assert.equal(chunked.status, 413);
+    assert.match(chunked.text, /endpoint.*16384/);
+    // A bound set on another service is that service's own.
+    const small = await fetch(`${web.url}/small/x`, { method: "POST", body: "123456789" });
+    assert.equal(small.status, 413);
+    assert.match(await small.text(), /small.*8 bytes/);
+    // The relay states no bound: it takes the node API's, so a body the endpoint would refuse passes.
+    const ok = await fetch(`${web.url}/relay/transactions`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "z".repeat(ENDPOINT_MAX_BODY + 1) });
+    assert.equal(ok.status, 200);
+    await ok.text();
+    assert.equal(endpoint.seen.length, 0, "nothing reached the endpoint");
+    assert.equal(relay.seen.length, 1, "only the relay's request reached a service");
+    assert.equal(relay.seen[0].headers["content-length"], String(ENDPOINT_MAX_BODY + 1));
+    // The node API's own bound is refused too (one byte over).
+    const huge = await fetch(`${web.url}/relay/transactions`, { method: "POST", body: "w".repeat(NODE_API_MAX_BODY + 1) });
+    assert.equal(huge.status, 413);
+    assert.match(await huge.text(), /relay.*4194304/);
+    assert.equal(relay.seen.length, 1);
+  } finally {
+    await web.close();
+    endpoint.server.close();
+    relay.server.close();
+  }
+});
+
+test("the Chromium run's server forwards a GET and a request with no body as before, and the answer unchanged but for the page policy", async () => {
+  const service = await recorder();
+  const web = await serveE2e(root, { services: { indexer: { url: `${service.url}/api`, maxBody: 4 } } });
+  try {
+    const get = await fetch(`${web.url}/indexer/status?x=1`, { headers: { Accept: "application/json" } });
+    assert.equal(get.status, 200);
+    assert.equal(get.headers.get("x-upstream"), "yes", "the answer's headers are passed on");
+    assert.equal(get.headers.get("content-security-policy"), null, "the service's own policy is dropped");
+    await get.text();
+    assert.equal(service.seen[0].method, "GET");
+    assert.equal(service.seen[0].url, "/api/status?x=1");
+    assert.equal(service.seen[0].headers["content-length"], undefined);
+    assert.equal(service.seen[0].headers["transfer-encoding"], undefined);
+    assert.equal(service.seen[0].headers.accept, "application/json");
+    // A request with no body is not bounded (a bound of 4 bytes does not touch it).
+    const head = await fetch(`${web.url}/indexer/status`, { method: "HEAD" });
+    assert.equal(head.status, 200);
+    assert.equal(service.seen[1].method, "HEAD");
+    assert.equal(service.seen[1].headers["content-length"], undefined);
+    // The event stream arrives in pieces, in order, with its resume header.
+    const stream = await fetch(`${web.url}/indexer/events`, { headers: { Accept: "text/event-stream", "Last-Event-ID": "5" } });
+    assert.match(stream.headers.get("content-type"), /text\/event-stream/);
+    assert.equal(stream.headers.get("content-security-policy"), null);
+    const reader = stream.body.getReader();
+    const first = new TextDecoder().decode((await reader.read()).value);
+    assert.match(first, /event: hello/);
+    assert.doesNotMatch(first, /id: 1/, "the first event is passed on before the stream ends");
+    let rest = "";
+    for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+      rest += new TextDecoder().decode(chunk.value);
+    }
+    assert.match(rest, /id: 1/);
+    assert.equal(service.seen[2].headers["last-event-id"], "5");
+    assert.equal(service.seen[2].headers["content-length"], undefined);
+  } finally {
+    await web.close();
+    service.server.close();
   }
 });
 

@@ -8,6 +8,10 @@
 //   /indexer/...   to the indexer's URL
 //   /endpoint/...  to the app-wiring endpoint, with its bearer token added here (the page never sees it)
 //
+// A request body is read whole, up to the service's bound, and sent on with a Content-Length: the
+// endpoint's stand-in refuses a chunked body, and a body over the bound is answered here with HTTP 413
+// and never reaches the service.
+//
 // Event streams are piped as they arrive. Paths under /sandboxed/ are served with a policy that
 // allows no network access at all, as a Manifest V3 sandbox page has (the signing worker).
 
@@ -32,7 +36,54 @@ export const SERVED_PREFIXES = ["/dist/", "/test/e2e/", "/test/vectors/id/", "/t
 
 const FORWARDED_HEADERS = ["content-type", "accept", "last-event-id", "accept-encoding"];
 
-function forward(request, response, target, token) {
+/** The node API's request-body bound (the largest request the SDK sends is a transaction submission). */
+export const NODE_API_MAX_BODY = 4_194_304;
+
+/** The app-wiring endpoint stand-in's own request-body bound (16 KiB); it answers a larger body with 413. */
+export const ENDPOINT_MAX_BODY = 16_384;
+
+/** The bound of a service whose entry states none: the larger one. */
+const DEFAULT_MAX_BODY = NODE_API_MAX_BODY;
+
+const METHODS_WITHOUT_BODY = new Set(["GET", "HEAD", "DELETE", "OPTIONS"]);
+
+function refuseLargeBody(request, response, service, maxBody) {
+  response.writeHead(413, { "Content-Type": "text/plain", Connection: "close" });
+  response.end(`the request body is larger than the ${service} service accepts (${maxBody} bytes)`);
+  request.resume();
+}
+
+function forward(request, response, target, token, service, maxBody) {
+  const declared = request.headers["content-length"];
+  if (declared !== undefined && Number(declared) > maxBody) {
+    refuseLargeBody(request, response, service, maxBody);
+    return;
+  }
+  const chunks = [];
+  let size = 0;
+  let refused = false;
+  request.on("data", (chunk) => {
+    if (refused) {
+      return;
+    }
+    size += chunk.length;
+    if (size > maxBody) {
+      refused = true;
+      chunks.length = 0;
+      refuseLargeBody(request, response, service, maxBody);
+      return;
+    }
+    chunks.push(chunk);
+  });
+  request.on("error", () => response.destroy());
+  request.on("end", () => {
+    if (!refused) {
+      send(request, response, target, token, Buffer.concat(chunks));
+    }
+  });
+}
+
+function send(request, response, target, token, body) {
   const url = new URL(target);
   const client = url.protocol === "https:" ? https : http;
   const headers = {};
@@ -43,6 +94,9 @@ function forward(request, response, target, token) {
   }
   if (token !== undefined) {
     headers.authorization = `Bearer ${token}`;
+  }
+  if (body.length > 0 || !METHODS_WITHOUT_BODY.has(request.method ?? "GET")) {
+    headers["content-length"] = String(body.length);
   }
   const upstream = client.request(url, { method: request.method, headers }, (answer) => {
     const out = { ...answer.headers };
@@ -57,12 +111,13 @@ function forward(request, response, target, token) {
     }
     response.end(`the service could not be reached: ${error.message}`);
   });
-  request.pipe(upstream);
+  upstream.end(body);
   response.on("close", () => upstream.destroy());
 }
 
 /**
- * Serves `directory`; `services` maps the path prefixes to { url, token }; `config` is served as
+ * Serves `directory`; `services` maps the path prefixes to { url, token, maxBody } (the token and the
+ * bound in bytes are optional; a service without a bound takes the node API's); `config` is served as
  * /config.json. Resolves to { url, close }.
  */
 export function serveE2e(directory, { services = {}, config = {} } = {}) {
@@ -72,7 +127,7 @@ export function serveE2e(directory, { services = {}, config = {} } = {}) {
     let path = decodeURIComponent(raw.pathname);
     for (const [prefix, service] of Object.entries(services)) {
       if (path === `/${prefix}` || path.startsWith(`/${prefix}/`)) {
-        forward(request, response, `${service.url}${path.slice(prefix.length + 1)}${raw.search}`, service.token);
+        forward(request, response, `${service.url}${path.slice(prefix.length + 1)}${raw.search}`, service.token, prefix, service.maxBody ?? DEFAULT_MAX_BODY);
         return;
       }
     }

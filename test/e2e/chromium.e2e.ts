@@ -14,7 +14,7 @@ import { expect, test, type ConsoleMessage } from "@playwright/test";
 import { ConsoleCheck } from "./console-check.mjs";
 import { EnvironmentError, settingsFromProcess, ROOT } from "./environment.mjs";
 import { writeResults } from "./results.mjs";
-import { serveE2e } from "./server.mjs";
+import { ENDPOINT_MAX_BODY, serveE2e } from "./server.mjs";
 
 test("the end-to-end run in Chromium", async ({ page }) => {
   let settings;
@@ -32,7 +32,7 @@ test("the end-to-end run in Chromium", async ({ page }) => {
   const bound = settings.rounds * settings.slotsPerRound * settings.slotSeconds * 1000;
   test.setTimeout(2 * bound + 10 * 60_000);
 
-  const services: Record<string, { url: string; token?: string }> = {};
+  const services: Record<string, { url: string; token?: string; maxBody?: number }> = {};
   if (settings.live) {
     services["relay"] = { url: settings.relay as string };
     settings.otherRelays.forEach((url: string, index: number) => {
@@ -41,7 +41,7 @@ test("the end-to-end run in Chromium", async ({ page }) => {
     services["indexer"] = { url: settings.indexer as string };
   }
   if (settings.endpoint !== undefined) {
-    services["endpoint"] = { url: settings.endpoint, token: settings.endpointToken };
+    services["endpoint"] = { url: settings.endpoint, token: settings.endpointToken, maxBody: ENDPOINT_MAX_BODY };
   }
   const server = await serveE2e(ROOT, {
     services,
