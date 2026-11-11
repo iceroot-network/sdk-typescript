@@ -112,6 +112,32 @@ test("a page that imports only the id entry loads the ID module and not the core
   expect(result["wasm"]).toEqual([ID_MODULE]);
 });
 
+test("the finality surface runs in the browser from the ID entry alone, and the wait loop runs on a real Response", async ({ page }) => {
+  const requests = newRequests();
+  const result = await report(page, "/test/contexts/chromium/finality.html", requests);
+  expect(result["failures"]).toEqual([]);
+  expect(result["ok"]).toBe(true);
+  // Only the ID module is fetched: the page never imports the root entry.
+  expect(requests.wasm).toEqual([ID_PATH]);
+  expect(result["wasm"]).toEqual([ID_MODULE]);
+  expect(requests.all.filter((path) => path.endsWith("/iceroot_sdk.js") || path.endsWith("/iceroot_sdk_bg.wasm"))).toEqual([]);
+  expect(result["tally"]).toMatchObject({ routes: 5, answers: 16, "typed views": 7, "finality members": 8, "relay-only operations refused": 5, "wait steps": 26 });
+  expect(result["loop"]).toEqual({
+    final: true,
+    block: { index: 2, hash: "a6e1edb0c522f458fa609ad9d1c8afbc3690da80b37ff91f383bbfbf6d48ccbe" },
+    finalizedHeight: 2,
+    slept: [2000, 2000, 2000],
+    requests: [
+      "POST /network/list",
+      "POST /network/configuration",
+      "POST /block/transaction",
+      "POST /network/status",
+      "POST /network/status",
+      "POST /block/transaction",
+    ],
+  });
+});
+
 test("the indexer client runs in the browser from the ID entry alone, and reads the event stream as a web stream", async ({ page }) => {
   const requests = newRequests();
   const result = await report(page, "/test/contexts/chromium/indexer.html", requests);
