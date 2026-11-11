@@ -203,11 +203,32 @@ test("a wait from the pool asks the indexer where the transaction went, and read
   assert.deepEqual(asked, [500, 500, 500]);
 });
 
-test("without an indexer and without a block, the wait says the block is unknown once the pool lets go", async () => {
-  const { relay } = await connect({ "/mempool/transaction": [{ file: "error-transaction-not-found.answer.json", status: 404 }] });
-  const { sleep } = sleeps();
-  const result = await relay.waitFinal(TX, { sleep });
+test("without an indexer and without a block, the wait says the block is unknown once the pool lets go, with no pause after that answer", async () => {
+  const gone = await connect({ "/mempool/transaction": [{ file: "error-transaction-not-found.answer.json", status: 404 }] });
+  const first = sleeps();
+  const result = await gone.relay.waitFinal(TX, { sleep: first.sleep });
   assert.deepEqual([result.final, result.reason], [false, "blockUnknown"]);
+  assert.deepEqual(first.asked, []);
+  // The pool held it at the first request: one pause, and the answer that lets go is the end.
+  const held = await connect({ "/mempool/transaction": [{ file: "mempool-transaction.answer.json" }, { file: "error-transaction-not-found.answer.json", status: 404 }] });
+  const second = sleeps();
+  const later = await held.relay.waitFinal(TX, { sleep: second.sleep, intervalMs: 500 });
+  assert.deepEqual([later.final, later.reason], [false, "blockUnknown"]);
+  assert.deepEqual(second.asked, [500]);
+  assert.equal(requested(held.sent, "/mempool/transaction"), 2);
+});
+
+test("a block that was replaced sends the wait back to the pool and, without an indexer, ends it as unknown", async () => {
+  const { relay, sent } = await connect({
+    "/block/transaction": { file: "error-block-not-found.answer.json", status: 404 },
+    "/mempool/transaction": { file: "error-transaction-not-found.answer.json", status: 404 },
+  });
+  const { asked, sleep } = sleeps();
+  const result = await relay.waitFinal(TX, { block: tip, sleep });
+  assert.deepEqual([result.final, result.reason], [false, "blockUnknown"]);
+  assert.equal(requested(sent, "/block/transaction"), 1);
+  assert.equal(requested(sent, "/mempool/transaction"), 1);
+  assert.deepEqual(asked, [2000]);
 });
 
 test("a network that does not enforce finality ends the wait with its reason, never as final or as not yet", async () => {
@@ -227,6 +248,24 @@ test("a rate limit that names a wait is waited out and the same request is asked
   // The node asked for 60 seconds: longer than the interval, so that is the wait.
   assert.deepEqual(asked, [60_000]);
   assert.equal(requested(sent, "/block/transaction"), 2);
+});
+
+test("a wait of a node's rate limit is capped at a minute, whatever the node asks", async () => {
+  const limited = { status: 429, file: "error-rate-limited-no-wait.answer.json", headers: { "retry-after": "3600" } };
+  const { relay } = await connect({ "/block/transaction": [limited, { file: "block-transaction.enforced.answer.json" }] });
+  const { asked, sleep } = sleeps();
+  const result = await relay.waitFinal(GENESIS_TX, { block: genesis, sleep, intervalMs: 100 });
+  assert.equal(result.final, true);
+  assert.deepEqual(asked, [60_000]);
+});
+
+test("a signal that is aborted before the call sends no request", async () => {
+  const { relay, sent } = await connect({ "/block/transaction": { file: "block-transaction.pending.answer.json" } });
+  const controller = new AbortController();
+  controller.abort();
+  const before = sent.length;
+  await assert.rejects(relay.waitFinal(TX, { block: tip, signal: controller.signal }), (error) => error.name === "AbortError");
+  assert.equal(sent.length, before);
 });
 
 test("an error that repeating does not mend is thrown with its code, and one that may is asked again", async () => {

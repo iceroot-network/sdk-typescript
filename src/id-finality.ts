@@ -512,7 +512,9 @@ export async function waitFinal(relay: IdFinalityRelay, transaction: Hex, option
       }
       step = wait.feed(response);
       options.onProgress?.(wait.progress, step);
-      if (step.next !== "ask") {
+      // The next turn ends the wait when the step is not a request, and when it needs the block that no
+      // indexer was given to say: no pause comes before that end.
+      if (step.next !== "ask" || (step.want === "locate" && options.indexer === undefined)) {
         continue;
       }
       // A first request goes at once; after each answer the host's pace applies, or the node's when it asked for more (up to a minute).
