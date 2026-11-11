@@ -146,6 +146,42 @@ console.log(facts.nonce, facts.carriesKey, facts.feeFloor);
 
 A node's own error is `NodeError` (code `Node`) with the table's `retriable` flag: a client reads the flag, and the node's wording is advice. The operations are `networkStatus`, `networkOptions`, `networkConfiguration`, `networkFees`, `block`, `blockTransaction`, `mempool`, `mempoolTransaction`, `accountBalance`, `accountAllBalances`, `accountDetails`, `submit`, `validatorList`, `validator`, `validatorVoters`, `roundValidators`, `name` and `assetList` and `asset`.
 
+## Finality
+
+A network can enforce finality: a block at or below the finalized height is never reverted. On such a network the status carries `metadata.finalized_height`, every block carries `metadata.finalized`, and every transaction in a block carries `metadata.finalized`. A transaction in the pool has no such member, and a network that does not enforce finality has none of them. The SDK never supplies one: a missing `finalized` is not `false`, and it is never read as `true`.
+
+The relay serves the figures behind these members on routes of their own (the indexer answers them `not_supported`): `finalityStatus` (the tally's finalized height, its lag and its counters, in the shadow mode and in the enforced mode), `finalityStall` (the level `ok`, `stalled` or `paused`, which is the chain's own state and is shown apart from the state of the connection to a relay), `finalityValidator` (whether a validator holds a seat, its ranks, its jail and its pending change), `finalityElection` (one page of the ranking of the round's election check; read several pages by comparing the stamps and starting again when the round changed) and `finalityConfiguration` (whether the milestone values enforce finality, and the values in force). Each is an operation of `IdSession.prepare` and a method of `IdRelay`. The `seated` member of the `validator` route keeps its old meaning, a rank within the seats; the seat is `finalityValidator(...).seated`.
+
+`relay.capabilities()` is the profile's capabilities with `finality` on exactly when `finalityConfiguration` says the rules are enforced. It is off in the shadow mode and on a network that does not lift the finality fields. For now it is read from the relay's own answer.
+
+`relay.waitFinal(transaction, options)` waits until a transaction is final. It owns the sleeping around `IdFinalityWait`, a state machine that never sleeps, and it asks for what the machine names: the transaction in the pool, in its block, and the finalized height. Only the transaction's own view, read in its block, makes it final; the finalized height only says when to read it again. A block that was replaced is noticed when the finalized height reaches it or the tip falls below it, which is a delay and never a wrong answer.
+
+<!-- sample: verified 0.1.0 -->
+```ts
+import { profiles } from "@iceroot-network/sdk";
+import { IdIndexer, IdRelay } from "@iceroot-network/sdk/id";
+
+const profile = profiles.idDevnet({ relays: ["http://127.0.0.1:4003/api"] });
+const relay = await IdRelay.connect(profile, "http://127.0.0.1:4003/api");
+const indexer = await IdIndexer.connect(profile, "http://127.0.0.1:4004/api");
+declare const transaction: string;
+const result = await relay.waitFinal(transaction, {
+  indexer,                    // asked where the transaction went once the pool lets go of it
+  events: indexer.events(),   // block.finalized events wake the wait; it polls if the stream ends
+  intervalMs: 2000,
+  timeoutMs: 5 * 60_000,
+});
+if (result.final) {
+  console.log("final in block", result.block.index);
+} else {
+  console.log("not final:", result.reason);   // "notEnforced", "blockUnknown" or "timeout"
+}
+```
+
+A network that does not enforce finality ends the wait with the reason `notEnforced`, never as "not final yet" and never as final. The pool does not say where a transaction went and the relay has no route from a transaction's id to its block, so once the pool lets go the wait asks the indexer's search; without an indexer, start from the block you know (`block` in the options) or the wait ends with `blockUnknown`. An error that repeating the request does not mend (another chain, a route the process does not serve) is thrown with its code; a transport failure is thrown as it is; an HTTP 429 that names a wait is waited out; a node that is syncing or unavailable is asked again. `signal` ends the wait with its reason. The flag is the relay's word: it is not a proof that a client who distrusts its relay can check.
+
+A host with a transport of its own drives `IdFinalityWait` itself: `IdFinalityWait.start(transaction)` (or `IdFinalityWait.inBlock(transaction, block)`), then `next()` says what to ask, `request(session)` gives the request, and `feed(response)` reads the answer as the transport got it. The state machine holds no clock and no connection.
+
 ## The indexer
 
 The indexer answers the searches a relay cannot: transactions by their fields, what an account received, the history of an account's keys, a validator's rounds, terms, sharing, declarations, funding and reliability, and the snapshot the vote library reads. It is a service next to a relay, on a port and URL of its own, with the same base path `/api`. The client is built like the relay's: `IdIndexerSession` prepares each call and decodes each answer, `IdIndexerStream` is the state machine of one connection of the event stream, and `IdIndexer` sends the calls through a transport.
