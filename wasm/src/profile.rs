@@ -48,6 +48,12 @@ impl ProfileHandle {
 }
 
 impl ProfileHandle {
+    /// A handle of the core's profile `profile`.
+    #[cfg(feature = "id")]
+    pub(crate) fn of(profile: Profile) -> ProfileHandle {
+        ProfileHandle { profile }
+    }
+
     /// The core's profile.
     pub(crate) fn profile(&self) -> &Profile {
         &self.profile

@@ -102,6 +102,13 @@ impl IdIndexerSession {
     }
 }
 
+impl IdIndexerSession {
+    /// The shared bindings' session, for the wait for finality.
+    pub(crate) fn inner(&self) -> &IndexerSession {
+        &self.session
+    }
+}
+
 /// One connection of the indexer's event stream.
 #[wasm_bindgen]
 #[derive(Debug)]

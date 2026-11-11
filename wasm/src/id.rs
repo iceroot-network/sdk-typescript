@@ -657,6 +657,13 @@ impl IdSession {
     }
 }
 
+impl IdSession {
+    /// The shared bindings' session, for the wait for finality.
+    pub(crate) fn inner(&self) -> &Session {
+        &self.session
+    }
+}
+
 /// The nonce, whether the transaction carries the account key, and the fee floor of an account's
 /// next transaction, in JSON, from the `accountDetails` answer, the pending transactions (a JSON
 /// array) and the fee schedule.

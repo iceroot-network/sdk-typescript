@@ -45,6 +45,8 @@ mod error;
 #[cfg(feature = "id")]
 mod id;
 #[cfg(feature = "id")]
+mod id_finality;
+#[cfg(feature = "id")]
 mod id_indexer;
 #[cfg(feature = "core")]
 mod keystore;
@@ -72,6 +74,8 @@ pub use crate::id::{
     id_check_asset_id, id_check_base_units, id_check_name, id_format_root, id_parse_root,
     id_signing_facts,
 };
+#[cfg(feature = "id")]
+pub use crate::id_finality::{IdFinalityWait, id_profile_with_finality};
 #[cfg(feature = "id")]
 pub use crate::id_indexer::{
     IdIndexerSession, IdIndexerStream, id_declaration_build, id_declaration_escape,
