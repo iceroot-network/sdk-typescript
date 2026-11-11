@@ -27,6 +27,7 @@ import type { BlockIdentifier, IdBlockQuery, IdConfiguration, IdOperations, IdPa
 import { parse } from "./internal/bindings.js";
 import { errorFromCode } from "./internal/error-codes.js";
 import { idCall, type IdIndexerSessionHandle, type IdIndexerStreamHandle } from "./internal/id-bindings.js";
+import { registerIndexerSession } from "./internal/id-handles.js";
 import { decimal, defaultTransport, idProfileHandle, U16, uint, wire } from "./internal/id-wire.js";
 import { connectSettings, Relays, type Answer, type RequestJson, type StreamBody } from "./internal/http.js";
 import type { ProfileSource } from "./profiles.js";
@@ -475,6 +476,7 @@ export class IdIndexerSession {
   constructor(source: ProfileSource, network: string) {
     const profile = idProfileHandle(source);
     this.#handle = idCall((module) => new module.IdIndexerSession(profile, network));
+    registerIndexerSession(this, this.#handle);
   }
 
   /** Whether both answers were read and the indexer was accepted. */
@@ -927,6 +929,16 @@ export class IdIndexer {
   /** Sends a prepared call and returns its decoded answer. */
   send<T>(prepared: IdCall<T>): Promise<T> {
     return this.#relays.sendTo(this.#url, asRequest(prepared.request), (answer: Answer) => prepared.decode(responseOf(answer)));
+  }
+
+  /**
+   * Sends a request a session prepared and returns the response as it came, undecoded: for a
+   * caller that reads it itself (the wait for finality asks the indexer where a transaction is).
+   * The allowance, redirect and size rules apply as for {@link IdIndexer.send}; an HTTP 429 and an
+   * error status come back as responses, not as errors.
+   */
+  exchange(request: IdRequest): Promise<IdResponse> {
+    return this.#relays.sendTo(this.#url, asRequest(request), responseOf);
   }
 
   /** Prepares `operation` on the session and sends it. */

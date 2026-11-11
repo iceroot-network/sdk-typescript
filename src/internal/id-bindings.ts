@@ -33,6 +33,9 @@ export type IdCallHandle = Glue.IdCall;
 /** The state of one relay of the node API (version 2). */
 export type IdSessionHandle = Glue.IdSession;
 
+/** The wait for a transaction to be final. */
+export type IdFinalityWaitHandle = Glue.IdFinalityWait;
+
 /** The state of one indexer of the node API (version 2). */
 export type IdIndexerSessionHandle = Glue.IdIndexerSession;
 /** One connection of the indexer's event stream. */

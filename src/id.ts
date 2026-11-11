@@ -36,16 +36,32 @@ import type {
   IdSignedHandle,
 } from "./internal/id-bindings.js";
 import { fromHex, messageBytes, toHex } from "./internal/hex.js";
+import { registerRelaySession } from "./internal/id-handles.js";
 import { connectSettings, Relays, type Answer, type RequestJson } from "./internal/http.js";
 import { defaultTransport, decimal, idProfileHandle, uint, U16, U32, U8, wire } from "./internal/id-wire.js";
 import { pathNumber } from "./internal/key-args.js";
 import { expectedWire, fieldsFromWire, requestWire, signingWire } from "./internal/signin-args.js";
-import { profileFromText, profileOf, type NetworkProfile, type ProfileSource } from "./profiles.js";
+import { profileFromText, profileOf, type Capabilities, type NetworkProfile, type ProfileSource } from "./profiles.js";
 import type { MessageSignature } from "./messages.js";
 import type { SignInExpectations, SignInFields, SignInRequest, SignInSigning } from "./signin.js";
-import type { Hex } from "./types.js";
+import type { Capability, Hex } from "./types.js";
+import {
+  waitFinal,
+  type IdBlockAnswer,
+  type IdFinalityConfiguration,
+  type IdFinalityElection,
+  type IdFinalityStall,
+  type IdFinalityStatus,
+  type IdFinalityValidator,
+  type IdStatusAnswer,
+  type IdTransactionAnswer,
+  type IdWaitFinalOptions,
+  type IdWaitFinalResult,
+} from "./id-finality.js";
+import type { IdValidatorSelector } from "./id-indexer.js";
 
 export * from "./id-errors.js";
+export * from "./id-finality.js";
 export * from "./id-indexer.js";
 export { IdCall, type IdAnswer, type IdRequest, type IdResponse } from "./id-call.js";
 export { initId, initIdSync, isIdInitialized } from "./id-init.js";
@@ -1057,20 +1073,20 @@ export interface BlockIdentifier {
 
 /** The arguments and the answer of each operation of {@link IdSession.prepare}. */
 export interface IdOperations {
-  networkStatus: { args: Record<string, never>; answer: IdAnswer };
+  networkStatus: { args: Record<string, never>; answer: IdStatusAnswer };
   networkOptions: { args: Record<string, never>; answer: IdAnswer };
   networkConfiguration: { args: Record<string, never>; answer: IdConfiguration };
   networkFees: {
     args: { estimates?: readonly { operation: IdOperationKind | string; size: number; signatures: number }[] };
     answer: IdFeesAnswer;
   };
-  block: { args: { block?: IdBlockQuery; includeRaw?: boolean }; answer: IdAnswer };
+  block: { args: { block?: IdBlockQuery; includeRaw?: boolean }; answer: IdBlockAnswer };
   blockTransaction: {
     args: { block: { index: number | bigint; hash: Hex }; transaction: Hex; includeRaw?: boolean };
-    answer: IdAnswer;
+    answer: IdTransactionAnswer;
   };
   mempool: { args: { page?: IdPage }; answer: IdAnswer };
-  mempoolTransaction: { args: { transaction: Hex; includeRaw?: boolean }; answer: IdAnswer };
+  mempoolTransaction: { args: { transaction: Hex; includeRaw?: boolean }; answer: IdTransactionAnswer };
   accountBalance: {
     args: { address: string; block?: IdBlockQuery; currencies?: readonly string[] };
     answer: IdAnswer;
@@ -1091,6 +1107,12 @@ export interface IdOperations {
   name: { args: { name: string }; answer: IdAnswer };
   assetList: { args: { page?: IdPage }; answer: IdAnswer };
   asset: { args: { assetId: string }; answer: IdAnswer };
+  /** The relay's finality routes: the indexer answers them `not_supported`. See `id-finality.ts`. */
+  finalityStatus: { args: Record<string, never>; answer: IdFinalityStatus };
+  finalityStall: { args: Record<string, never>; answer: IdFinalityStall };
+  finalityValidator: { args: IdValidatorSelector; answer: IdFinalityValidator };
+  finalityElection: { args: { page?: IdPage }; answer: IdFinalityElection };
+  finalityConfiguration: { args: Record<string, never>; answer: IdFinalityConfiguration };
 }
 
 /** The answer of `/network/configuration`. */
@@ -1181,6 +1203,7 @@ export class IdSession {
   constructor(source: ProfileSource, network: string) {
     const profile = idProfileHandle(source);
     this.#handle = idCall((module) => new module.IdSession(profile, network));
+    registerRelaySession(this, this.#handle);
   }
 
   /** Whether the relay's configuration was read and checked. */
@@ -1273,11 +1296,14 @@ export class IdRelay {
   /** The relay's configuration, as accepted. */
   readonly configuration: IdConfiguration;
 
-  private constructor(relays: Relays, url: string, session: IdSession, configuration: IdConfiguration) {
+  readonly #source: ProfileSource;
+
+  private constructor(relays: Relays, url: string, session: IdSession, configuration: IdConfiguration, source: ProfileSource) {
     this.#relays = relays;
     this.#url = url;
     this.#session = session;
     this.configuration = configuration;
+    this.#source = source;
   }
 
   /**
@@ -1311,7 +1337,7 @@ export class IdRelay {
         body: answer.body,
       }),
     );
-    return new IdRelay(relays, relay, session, configuration);
+    return new IdRelay(relays, relay, session, configuration, source);
   }
 
   /** The session, for its pin and its fee schedule. */
@@ -1329,5 +1355,81 @@ export class IdRelay {
   /** Prepares `operation` on the session and sends it. */
   request<K extends keyof IdOperations>(operation: K, args?: IdOperations[K]["args"]): Promise<IdOperations[K]["answer"]> {
     return this.send(this.#session.prepare(operation, args));
+  }
+
+  /**
+   * Sends a request a session prepared and returns the response as it came, undecoded: for a
+   * caller that reads it itself (the wait for finality hands it to its state machine, which decides
+   * what an error of the node ends). The relay's allowance, redirect and size rules apply as for
+   * {@link IdRelay.send}; an HTTP 429 and an error status come back as responses, not as errors.
+   */
+  exchange(request: IdRequest): Promise<IdResponse> {
+    return this.#relays.sendTo(this.#url, request as RequestJson, (answer: Answer) => ({
+      status: answer.status,
+      headers: JSON.parse(answer.headers) as [string, string][],
+      body: answer.body,
+    }));
+  }
+
+  /**
+   * The figures of the node's finality tally at the tip, in the shadow mode and in the enforced
+   * mode. On a network whose rules are enforced, the block and transaction views carry
+   * `finalized` and the status carries `finalized_height`.
+   */
+  finalityStatus(): Promise<IdFinalityStatus> {
+    return this.request("finalityStatus");
+  }
+
+  /**
+   * The level of the stall rule (`ok`, `stalled`, `paused`) at the tip: the chain's own state,
+   * which a client shows apart from the state of its connection to the relay. On a network that
+   * does not enforce finality the answer is `enforced: false` and is not an error.
+   */
+  finalityStall(): Promise<IdFinalityStall> {
+    return this.request("finalityStall");
+  }
+
+  /** Whether a validator holds a seat in the round of the tip, its ranks, its jail and its pending change. `NotFound`-type refusals are the node's (`validator_not_found`). */
+  finalityValidator(validator: IdValidatorSelector): Promise<IdFinalityValidator> {
+    return this.request("finalityValidator", validator);
+  }
+
+  /** One page of the election check's ranking of the tip's round (the first page without `page`). See {@link IdFinalityElection} for reading several pages. */
+  finalityElection(page?: IdPage): Promise<IdFinalityElection> {
+    return this.request("finalityElection", page === undefined ? {} : { page });
+  }
+
+  /** Whether the milestone values enforce finality and, if they do, the values in force. */
+  finalityConfiguration(): Promise<IdFinalityConfiguration> {
+    return this.request("finalityConfiguration");
+  }
+
+  /**
+   * The capabilities of the network as this relay shows them: the profile's, with `finality` on
+   * exactly when {@link IdRelay.finalityConfiguration} says the milestone values enforce finality.
+   * It is off in the shadow mode and on a network that does not lift the finality fields, and it
+   * is never assumed from anything else. Read from the relay's own answer for now; the answer of a
+   * relay can only hide the capability or show `finalized`, which a client believes the relay about
+   * in any case.
+   */
+  async capabilities(): Promise<Capabilities> {
+    const configuration = wire(await this.finalityConfiguration());
+    const profile = idProfileHandle(this.#source);
+    const names = idCall((module) => module.idProfileWithFinality(profile, configuration).capabilities()) as Capability[];
+    const list = Object.freeze([...names]);
+    const set: ReadonlySet<string> = new Set(list);
+    return Object.freeze({ has: (capability: Capability) => set.has(capability), list: () => list });
+  }
+
+  /**
+   * Waits until the transaction `transaction` is final, asking the relay and sleeping between two
+   * requests. It resolves with the block the transaction is final in, or with the reason the wait
+   * ended without that: the network does not enforce finality (`notEnforced`, never read as
+   * "not final yet"), the block is unknown (`blockUnknown`) or the time ran out (`timeout`). An
+   * error that repeating the request does not mend is thrown with its code; a transport failure is
+   * thrown as it is. See {@link IdWaitFinalOptions} and {@link IdFinalityWait}.
+   */
+  waitFinal(transaction: Hex, options?: IdWaitFinalOptions): Promise<IdWaitFinalResult> {
+    return waitFinal(this, transaction, options);
   }
 }
