@@ -15,7 +15,7 @@
 //
 // Steps, for each module: compile the bindings for wasm32-unknown-unknown with that module's
 // features; run wasm-bindgen for the web, Node and classic-script targets; optimize the module once
-// with wasm-opt -Oz (the three targets share one .wasm). Then bundle the wrapper for each target
+// with wasm-opt (the three targets share one .wasm). Then bundle the wrapper for each target
 // with esbuild; check the isolation of the modules; emit the type declarations; write the
 // embedded-bytes file of each module for contexts that cannot fetch it; write SHA256SUMS.
 //
@@ -279,11 +279,13 @@ function runWasmBindgen(tools, module, wasm) {
 }
 
 function optimize(tools, module) {
-  step(`optimizing the ${module.key} module with wasm-opt -Oz`);
+  // The ID module compresses better with -O1. The size gate measures the gzip payload.
+  const level = module.key === "id" ? "-O1" : "-Oz";
+  step(`optimizing the ${module.key} module with wasm-opt ${level}`);
   const input = join(wasmDir, "web", `${module.outName}_bg.wasm`);
   const optimized = join(wasmDir, `${module.outName}_bg.opt.wasm`);
   // --converge repeats the passes while the module still shrinks.
-  run(tools.wasmOpt, ["-Oz", "--converge", ...WASM_FEATURES, input, "-o", optimized]);
+  run(tools.wasmOpt, [level, "--converge", ...WASM_FEATURES, input, "-o", optimized]);
   return optimized;
 }
 
