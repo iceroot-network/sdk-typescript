@@ -121,7 +121,8 @@ test("a signed name authorization round trips into a claim", () => {
     expiry: body.expiry,
   });
   assert.equal(authorization.preview(chain).claimant, chain.addressText(sender));
-  const signed = authorization.withEntries(body.authorization).toFields(chain);
+  const entries = body.authorization.map(({ member, signature }) => ({ member, signature }));
+  const signed = authorization.withEntries(entries).toFields(chain);
   const imported = id.NameAuthorization.fromFields(chain, JSON.stringify(signed));
   assert.deepEqual(imported.toFields(chain), signed);
   const builder = id.IdBuilder.create(chain, id.FeeSchedule.firstMilestone(), signed.claimant, nonce, {
