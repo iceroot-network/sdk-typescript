@@ -17,7 +17,7 @@ use iceroot_sdk_bindings::id::chain::{Ceremony, FeeScheduleHandle, IdChainHandle
 use iceroot_sdk_bindings::id::keys::IdKey;
 use wasm_bindgen::prelude::wasm_bindgen;
 
-use crate::error::Result;
+use crate::error::{BindingError, Result};
 use crate::profile::ProfileHandle;
 
 /// The address prefix named by `text`: `tice` or `ice`.
@@ -334,7 +334,29 @@ impl IdBuilder {
     /// problem `asset_not_accepted`.
     #[wasm_bindgen(js_name = transferAsset)]
     pub fn transfer_asset(&self, asset: &str, outputs: &str) -> Result<IdDraft> {
-        self.builder.transfer_asset(asset, outputs).map(IdDraft::of)
+        self.builder
+            .transfer_asset(asset, outputs)
+            .map(IdDraft::of)
+            .map_err(|error| {
+                if error.code() == "BuildRefused"
+                    && error
+                        .details()
+                        .get("reason")
+                        .and_then(serde_json::Value::as_str)
+                        == Some("asset_not_accepted")
+                {
+                    BindingError::with_details(
+                        error.code(),
+                        error.message(),
+                        serde_json::json!({
+                            "problem": "asset_not_accepted",
+                            "reason": "asset_not_accepted",
+                        }),
+                    )
+                } else {
+                    error
+                }
+            })
     }
 
     /// The same builder with what the milestone of the relay's checked configuration says: the
