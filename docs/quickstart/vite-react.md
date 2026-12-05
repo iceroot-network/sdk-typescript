@@ -93,8 +93,7 @@ export async function openSession(): Promise<Session> {
 /** The ROOT balance of an address, in base units. */
 export async function balanceOf(session: Session, address: string): Promise<bigint> {
   const answer = await session.relay.request("accountBalance", { address });
-  const balances = answer["balances"] as { value: string }[];
-  return BigInt(balances[0]?.value ?? "0");
+  return BigInt(answer.balances[0]?.value ?? "0");
 }
 ```
 
