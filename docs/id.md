@@ -81,6 +81,7 @@ key.release();
 | Builder method | Transaction |
 |---|---|
 | `transfer(outputs)` | 1 to 256 recipients of ROOT |
+| `transferAsset(asset, outputs)` | 1 to 256 recipients of the selected asset. The fee is paid in ROOT. |
 | `burn(amount)` | a burn of ROOT |
 | `vote(entries)` | 20 to 53 validators with 1 to 500 basis points each, summing to 10,000; no entries withdraws the vote |
 | `secondKeyRegister(key)`, `keyRotate(target, key)` | a second key, or a new account or second key; the key is `builder.prove(role, key)`, its proof of possession |
@@ -92,6 +93,22 @@ key.release();
 `IdBuilder.forCeremony` builds the transactions of a genesis block under an `IdCeremony`: every signature and proof is bound to the ceremony id, and the fee is 0.
 
 `FeeSchedule` holds the fee floor's values: from the first milestone, from a `/network/configuration` answer (the tip's), or from a `/network/fees` answer (the next block's, the one that judges the transaction). A fee below the floor is `FeeBelowFloor` with `details.floor` and `details.fee`.
+
+### Wallet draft methods
+
+The TypeScript package exposes the operations through the WebAssembly-backed `IdBuilder` and `NameAuthorization` classes. Tauri wallets use `IdWallet` with a connected link and a key handle.
+
+| Operation | TypeScript package | Tauri `IdWallet` |
+|---|---|---|
+| Send ROOT to one or more recipients | `IdBuilder.transfer` | `draftTransfer` |
+| Send an asset to one or more recipients | `IdBuilder.transferAsset` | `draftAssetTransfer` |
+| Burn ROOT | `IdBuilder.burn` | `draftBurn` |
+| Set or withdraw a vote | `IdBuilder.vote` | `draftVote` |
+| Register a name | `IdBuilder.nameRegister` | `draftNameRegister` |
+| Authorize a name claim | `NameAuthorization.create`, then `NameAuthorization.sign` | `draftNameAuthorization`, then `signNameAuthorization` |
+| Claim a name | `IdBuilder.nameClaim` | `draftNameClaim` |
+
+Show the draft preview before signing. In Tauri, pass the confirmed transaction draft's handle to `IdWallet.sign`. Pass a confirmed authorization draft's handle to `IdWallet.signNameAuthorization` and give its returned JSON to the claimant for `IdWallet.draftNameClaim`. An authorization is valid while the holder's nonce matches and the next block height is below its expiry.
 
 ## Messages and sign-in (version 2)
 
