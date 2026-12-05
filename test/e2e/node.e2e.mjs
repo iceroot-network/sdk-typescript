@@ -41,7 +41,7 @@ await webId.initId(readFileSync(join(dist, "web", "iceroot_sdk_id_bg.wasm")));
 /** Runs the legacy package's own Node tests, which replay the stored Solar proofs; one step of case 15. */
 function legacyStep() {
   const started = Date.now();
-  const result = spawnSync(process.execPath, ["--test", "test/node/legacy.test.mjs"], {
+  const result = spawnSync(process.execPath, ["--test", "--test-reporter=tap", "test/node/legacy.test.mjs"], {
     cwd: join(root, "legacy"),
     // A run inside node's own test runner must not hand its reporter to the child.
     env: Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== "NODE_TEST_CONTEXT")),
