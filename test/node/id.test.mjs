@@ -83,7 +83,7 @@ test("the same checks in the browser build run as a second module instance", asy
   assert.equal(report.ok, true);
 });
 
-test("an asset transfer encodes the frozen core's two-recipient body", () => {
+function assetTransferVector() {
   // ac-bodies:725 in the frozen core's vectors/ac/ac-bodies.jsonl.
   const vector = JSON.parse(text("asset-transfer.json"));
   const { asset, items } = vector.input.body;
@@ -95,15 +95,25 @@ test("an asset transfer encodes the frozen core's two-recipient body", () => {
     amount: BigInt(amount),
   }));
   const fees = id.FeeSchedule.firstMilestone();
+  return { vector, asset, chain, sender, outputs, fees };
+}
+
+test("an asset transfer requires the asset release", () => {
+  const { asset, chain, sender, outputs, fees } = assetTransferVector();
   const builder = id.IdBuilder.create(chain, fees, sender, 2n);
   assert.throws(
     () => builder.transferAsset(asset, outputs),
     (error) => error.code === "BuildRefused" && error.details.problem === "asset_not_accepted",
   );
+});
+
+test("an asset transfer encodes the frozen core's two-recipient body", () => {
+  const { vector, asset, chain, sender, outputs, fees } = assetTransferVector();
   const draft = id.IdBuilder.create(chain, fees, sender, 2n, { assets: true }).transferAsset(asset, outputs);
   assert.equal(Buffer.from(draft.unsignedBytes.slice(-vector.output.length)).toString("hex"), vector.output.hex);
   assert.deepEqual(draft.preview("tice").operation, { asset, outputs });
   const root = "0".repeat(64);
+  const builder = id.IdBuilder.create(chain, fees, sender, 2n);
   assert.deepEqual(builder.transferAsset(root, outputs).unsignedBytes, builder.transfer(outputs).unsignedBytes);
 });
 

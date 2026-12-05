@@ -54,6 +54,8 @@ An `IdBuilder` holds what the transactions of one account at one nonce share. Ea
 
 `transfer` accepts up to 256 recipients. Use `transferAsset` with the asset id and the amounts in that asset's base units. Apply `withRelayMilestone` to the builder using a checked session to enable asset transfers when the relay's milestone allows them. The fee is paid in ROOT.
 
+Use `burn` with an amount of ROOT in base units, `vote` with validator names and basis points, and `nameRegister` with the name to register. An empty vote withdraws the current vote.
+
 Use `draft.preview(hrp, key)` to read the transaction before signing. A name holder can preview and sign a `NameAuthorization`, then send the output of `toFields(chain)` to the claimant, who imports it with `NameAuthorization.fromFields` before calling `nameClaim`. Tauri wallets can draft, preview and sign these operations with `IdWallet` from `@iceroot-network/sdk/tauri`.
 
 <!-- sample: verified 0.1.0 -->
