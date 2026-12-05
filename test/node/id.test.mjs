@@ -83,6 +83,76 @@ test("the same checks in the browser build run as a second module instance", asy
   assert.equal(report.ok, true);
 });
 
+test("an asset transfer encodes the frozen core's two-recipient body", () => {
+  // ac-bodies:725 in the frozen core's vectors/ac/ac-bodies.jsonl.
+  const vector = JSON.parse(text("asset-transfer.json"));
+  const { asset, items } = vector.input.body;
+  const native = JSON.parse(files().native);
+  const chain = id.IdChain.load(sdk.profiles.idDevnet(), native.network);
+  const sender = native.accounts[0].address;
+  const outputs = items.map(({ amount, recipient }) => ({
+    address: chain.addressText(recipient),
+    amount: BigInt(amount),
+  }));
+  const fees = id.FeeSchedule.firstMilestone();
+  const builder = id.IdBuilder.create(chain, fees, sender, 2n);
+  assert.throws(
+    () => builder.transferAsset(asset, outputs),
+    (error) => error.code === "BuildRefused" && error.details.problem === "asset_not_accepted",
+  );
+  const draft = id.IdBuilder.create(chain, fees, sender, 2n, { assets: true }).transferAsset(asset, outputs);
+  assert.equal(Buffer.from(draft.unsignedBytes.slice(-vector.output.length)).toString("hex"), vector.output.hex);
+  assert.deepEqual(draft.preview("tice").operation, { asset, outputs });
+  const root = "0".repeat(64);
+  assert.deepEqual(builder.transferAsset(root, outputs).unsignedBytes, builder.transfer(outputs).unsignedBytes);
+});
+
+test("a signed name authorization round trips into a claim", () => {
+  const record = text("I02.jsonl").trim().split("\n").map(JSON.parse).find(
+    (entry) => entry.op === "tx_encode" && entry.input.fields.type_name === "NAME_CLAIM",
+  );
+  const { body, sender, nonce, fee, witness } = record.input.fields;
+  const chain = id.IdChain.load(sdk.profiles.idDevnet(), JSON.parse(files().native).network);
+  const authorization = id.NameAuthorization.create(chain, {
+    name: body.name,
+    holder: chain.addressText(body.holder),
+    claimant: chain.addressText(sender),
+    holderNonce: body.holder_nonce,
+    expiry: body.expiry,
+  });
+  assert.equal(authorization.preview(chain).claimant, chain.addressText(sender));
+  const signed = authorization.withEntries(body.authorization).toFields(chain);
+  const imported = id.NameAuthorization.fromFields(chain, JSON.stringify(signed));
+  assert.deepEqual(imported.toFields(chain), signed);
+  const builder = id.IdBuilder.create(chain, id.FeeSchedule.firstMilestone(), signed.claimant, nonce, {
+    fee: { kind: "unchecked", amount: BigInt(fee) },
+    signers: witness.map((entry) => entry.member),
+  });
+  assert.equal(Buffer.from(builder.nameClaim(imported, body.holder_nonce, 1n).unsignedBytes).toString("hex"), record.output.u);
+});
+
+test("the DNS presets pin network identities and require a live service", () => {
+  const { presets, profiles } = sdk;
+  assert.deepEqual(profiles.idDevnet().api, {
+    relays: ["http://api-devnet.iceroot.com:27669/api"],
+    indexer: "http://api-devnet.iceroot.com:27670/api",
+  });
+  assert.deepEqual(profiles.idDevnet().chain, { chainId: "27668", hrp: "tice" });
+  assert.equal(presets.testnet.base, "https://api-testnet.iceroot.com");
+  assert.equal(presets.testnet.chainId, "17668");
+  assert.equal(presets.testnet.hrp, "tice");
+  assert.equal(presets.mainnet.base, "https://api-mainnet.iceroot.com");
+  assert.equal(presets.mainnet.chainId, "7668");
+  assert.equal(presets.mainnet.hrp, "ice");
+  assert.throws(() => profiles.idTestnet(), sdk.InvalidProfile);
+  assert.throws(() => profiles.idMainnet(), sdk.InvalidProfile);
+  assert.throws(
+    () => new id.IdSession(profiles.idDevnet(), "iceroot-devnet")
+      .acceptConfiguration(answer("network-configuration.other-chain-id.answer.json")),
+    (error) => error.code === "WrongChain" && error.details.problem === "chain-id",
+  );
+});
+
 // ---- the node API client ------------------------------------------------------------------
 
 const profile = (chain) =>
@@ -156,12 +226,14 @@ test("every route is a POST of the fixture's body and its answer comes back fiel
     ["mempool", {}, "/mempool", "mempool.request.json", "mempool.answer.json"],
     ["mempoolTransaction", { transaction: "ab5de93e311dd1430b1c69616b8b693028ba985dcfaef649f9a8071256f3c378" }, "/mempool/transaction", "mempool-transaction.request.json", "mempool-transaction.answer.json"],
     ["accountBalance", { address: json("account-balance.request.json").account_identifier.address }, "/account/balance", "account-balance.request.json", "account-balance.answer.json"],
+    ["accountAllBalances", { address: json("account-all-balances.request.json").account_identifier.address }, "/account/all-balances", "account-all-balances.request.json", "account-all-balances.answer.json"],
     ["accountDetails", { address: json("account-details.request.json").account_identifier.address }, "/account/details", "account-details.request.json", "account-details.answer.json"],
     ["submit", { transactions: ["0102030405", "06070809"] }, "/transaction/submit", "transaction-submit.request.json", "transaction-submit.answer.json"],
     ["validatorList", { statuses: ["active"] }, "/validator/list", "validator-list.request.json", "validator-list.answer.json"],
     ["roundValidators", {}, "/round/validators", "round-validators.request.json", "round-validators.answer.json"],
     ["block", {}, "/block", "block.request.json", "block-two.answer.json"],
     ["validator", { name: "exampleval" }, "/validator", "validator.request.json", "validator.answer.json"],
+    ["validatorVoters", { name: json("validator-voters.request.json").validator_identifier.name }, "/validator/voters", "validator-voters.request.json", "validator-voters.answer.json"],
     ["name", { name: "exampleval" }, "/name", "name.request.json", "name.answer.json"],
     ["asset", { assetId: "ROOT" }, "/asset", "asset.request.json", "asset.answer.json"],
     ["assetList", {}, "/asset/list", "asset-list.request.json", "asset-list.answer.json"],

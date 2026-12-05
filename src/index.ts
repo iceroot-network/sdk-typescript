@@ -16,13 +16,16 @@ export type { WasmModuleBytes, WasmSource } from "./init.js";
 
 export {
   capabilitiesOf,
+  presets,
   profileOf,
   profiles,
   type ApiEndpoints,
   type Capabilities,
   type ChainIdentity,
   type IdDevnetOptions,
+  type NetworkPreset,
   type NetworkProfile,
+  type PresetEndpoint,
   type ProfileSource,
 } from "./profiles.js";
 

@@ -10,13 +10,15 @@ import { profileOf } from "../profiles.js";
 import type { Capability } from "../types.js";
 import { invoke } from "./invoke.js";
 
-export { profileOf, profiles } from "../profiles.js";
+export { presets, profileOf, profiles } from "../profiles.js";
 export type {
   ApiEndpoints,
   Capabilities,
   ChainIdentity,
   IdDevnetOptions,
+  NetworkPreset,
   NetworkProfile,
+  PresetEndpoint,
   ProfileSource,
 } from "../profiles.js";
 

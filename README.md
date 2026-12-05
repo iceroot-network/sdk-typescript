@@ -55,7 +55,7 @@ try {
 | `@iceroot-network/sdk/iife/bytes` | `dist/iife/iceroot-sdk-bytes.js` | A classic script that defines `IceRootSdkWasmBytes`, the module as bytes, for `IceRootSdk.initSync(IceRootSdkWasmBytes)` where fetching is not possible |
 | `@iceroot-network/sdk/iife/id`, `@iceroot-network/sdk/iife/id-bytes` | `dist/iife/iceroot-sdk-id.js`, `dist/iife/iceroot-sdk-id-bytes.js` | The classic script of the IceRoot chain's formats, which defines the global `IceRootSdkId` (`IceRootSdkId.initId()` fetches `iceroot-sdk-id_bg.wasm` next to the script), and its module as bytes (`IceRootSdkIdWasmBytes`) |
 | `@iceroot-network/sdk/wasm`, `@iceroot-network/sdk/wasm/id` | `dist/web/iceroot_sdk_bg.wasm`, `dist/web/iceroot_sdk_id_bg.wasm` | The modules themselves, for hosts that serve them elsewhere |
-| `@iceroot-network/sdk/tauri`, `/tauri/vote`, `/tauri/keystore` | `dist/tauri` | No module: every call goes to the Tauri plugin through Tauri's IPC; `await init()` checks that the plugin is registered and allowed |
+| `@iceroot-network/sdk/tauri`, `/tauri/vote`, `/tauri/keystore` | `dist/tauri` | Calls the native plugin through Tauri IPC. `await init()` checks plugin access. `IdWallet` drafts and signs with keys held by the plugin |
 
 Each WebAssembly module is the same in all the builds (web, Node, classic script); `dist/SHA256SUMS` lists every file.
 

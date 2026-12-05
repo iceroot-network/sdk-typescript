@@ -23,7 +23,9 @@ const ready: boolean = isIdInitialized();
 
 ## Keys, addresses and amounts
 
-A profile for a devnet in these formats comes from `profiles.idDevnet`, which this entry exports as well as the root, so an application that uses only this entry imports nothing from the root. Account keys come from a recovery phrase at `m/44'/1'/account'/0'/index'`; validator, second and multisig member keys come from a 32-byte seed and are never made from a phrase.
+`profiles.idDevnet()` uses the DNS preset for chain 27668 with the `tice` prefix. Pass relay and indexer options to use a custom devnet. The `presets` export lists all three DNS endpoints and chain identities. `profiles.idTestnet()` and `profiles.idMainnet()` throw `InvalidProfile` until launch.
+
+Account keys come from a recovery phrase at `m/44'/1'/account'/0'/index'`. Validator, second and multisig member keys come from a 32-byte seed.
 
 <!-- sample: verified 0.1.0 -->
 ```ts
@@ -49,6 +51,10 @@ An `IdChain` is the network description (`network.json`) read strictly and check
 ## Building and signing
 
 An `IdBuilder` holds what the transactions of one account at one nonce share. Each method makes an `IdDraft` whose id, signing payload and fee are fixed before anyone signs. Each signer makes a witness entry (offline, in any order), and `attach` puts the entries together into the `IdTransaction` that Heartwood's decoder accepts. `sign` does both for keys held here.
+
+`transfer` accepts up to 256 recipients. Use `transferAsset` with the asset id and the amounts in that asset's base units. Apply `withRelayMilestone` to the builder using a checked session to enable asset transfers when the relay's milestone allows them. The fee is paid in ROOT.
+
+Use `draft.preview(hrp, key)` to read the transaction before signing. A name holder can preview and sign a `NameAuthorization`, then send the output of `toFields(chain)` to the claimant, who imports it with `NameAuthorization.fromFields` before calling `nameClaim`. Tauri wallets can draft, preview and sign these operations with `IdWallet` from `@iceroot-network/sdk/tauri`.
 
 <!-- sample: verified 0.1.0 -->
 ```ts

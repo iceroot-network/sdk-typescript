@@ -58,6 +58,36 @@ export interface IdDevnetOptions {
   readonly chainId?: string;
   /** The genesis hash to pin now, 64 lowercase hex digits; otherwise the first relay checked pins it. */
   readonly genesisHash?: string;
+  /** The indexer URL including the API base path. */
+  readonly indexer?: string;
+}
+
+/**
+ * Where the relay's or the indexer's API sits on a preset's base URL: a port (the API is then
+ * `base:port/api`), a path on the base URL (an HTTPS edge on 443), or a placeholder while the
+ * address is not defined yet.
+ */
+export type PresetEndpoint =
+  | { readonly port: number }
+  | { readonly path: string }
+  | { readonly placeholder: string };
+
+/** A preset network: where it is reached and the chain it must answer for. */
+export interface NetworkPreset {
+  /** `"devnet"`, `"testnet"` or `"mainnet"`. */
+  readonly id: "devnet" | "testnet" | "mainnet";
+  /** The base URL: scheme and DNS name, never an IP address (the records follow the servers when they move). */
+  readonly base: string;
+  /** Where the relay's API sits on the base URL. */
+  readonly relay: PresetEndpoint;
+  /** Where the indexer's API sits on the base URL. */
+  readonly indexer: PresetEndpoint;
+  /** The chain id the network must report, as a decimal string. */
+  readonly chainId: string;
+  /** The address prefix of the network. */
+  readonly hrp: "ice" | "tice";
+  /** `false` until the network runs: its profile cannot be made yet. */
+  readonly live: boolean;
 }
 
 /** The capabilities of a profile. */
@@ -105,15 +135,91 @@ function freeze(profile: NetworkProfile): NetworkProfile {
   });
 }
 
+/**
+ * The preset networks, reached by DNS name only. The development network is live. The testnet
+ * (chain 17668, prefix `tice`) sits behind an HTTPS edge whose relay and indexer paths are not
+ * defined yet, and mainnet is a placeholder: neither can be made into a profile until it is live.
+ */
+export const presets: Readonly<Record<NetworkPreset["id"], NetworkPreset>> = Object.freeze({
+  devnet: Object.freeze({
+    id: "devnet",
+    base: "http://api-devnet.iceroot.com",
+    relay: Object.freeze({ port: 27669 }),
+    indexer: Object.freeze({ port: 27670 }),
+    chainId: "27668",
+    hrp: "tice",
+    live: true,
+  }),
+  testnet: Object.freeze({
+    id: "testnet",
+    base: "https://api-testnet.iceroot.com",
+    relay: Object.freeze({ placeholder: "the relay API path on the HTTPS edge is not defined yet" }),
+    indexer: Object.freeze({ placeholder: "the indexer API path on the HTTPS edge is not defined yet" }),
+    chainId: "17668",
+    hrp: "tice",
+    live: false,
+  }),
+  mainnet: Object.freeze({
+    id: "mainnet",
+    base: "https://api-mainnet.iceroot.com",
+    relay: Object.freeze({ placeholder: "mainnet is not live" }),
+    indexer: Object.freeze({ placeholder: "mainnet is not live" }),
+    chainId: "7668",
+    hrp: "ice",
+    live: false,
+  }),
+});
+
+/** The API URL of an endpoint of a preset, or `undefined` for a placeholder. */
+function presetUrl(base: string, endpoint: PresetEndpoint): string | undefined {
+  if ("placeholder" in endpoint) {
+    return undefined;
+  }
+  return "port" in endpoint ? `${base}:${endpoint.port}/api` : `${base}${endpoint.path}`;
+}
+
+/** The profile of a preset network; refused with `InvalidProfile` while the preset is not live. */
+function presetProfile(preset: NetworkPreset): NetworkProfile {
+  const relay = presetUrl(preset.base, preset.relay);
+  const indexer = presetUrl(preset.base, preset.indexer);
+  if (!preset.live || relay === undefined || indexer === undefined) {
+    throw new InvalidProfile(`the ${preset.id} is not live yet: its endpoints are not defined`, { network: preset.id });
+  }
+  return freeze({
+    id: preset.id,
+    backend: "iceroot",
+    api: { relays: [relay], indexer },
+    chain: { chainId: preset.chainId, hrp: preset.hrp },
+    keyScheme: "slip10-mldsa65",
+    coinType: 1,
+  });
+}
+
 /** The built-in profiles. */
 export const profiles = {
   /**
-   * A local or private devnet in the IceRoot chain's own formats: ML-DSA-65 keys derived by
-   * SLIP-0010, Bech32m addresses with the `tice` prefix, and the node API of version 2 (see
-   * `@iceroot-network/sdk/id`). Its chain id and genesis hash are pinned on first contact unless
-   * given here.
+   * The public testnet (chain 17668, prefix `tice`) at `api-testnet.iceroot.com`. Refused with
+   * `InvalidProfile` until the testnet is live; to try a node of that chain before, give its relay
+   * to {@link profiles.idDevnet} with `chainId: "17668"`.
    */
-  idDevnet(options: IdDevnetOptions): NetworkProfile {
+  idTestnet(): NetworkProfile {
+    return presetProfile(presets.testnet);
+  },
+
+  /** Mainnet at `api-mainnet.iceroot.com`. Refused with `InvalidProfile` until it is live. */
+  idMainnet(): NetworkProfile {
+    return presetProfile(presets.mainnet);
+  },
+
+  /**
+   * Without options, the development network at `api-devnet.iceroot.com` (chain 27668).
+   * With options, a custom devnet whose chain id and genesis hash are pinned on first contact
+   * unless given here. Both use ML-DSA-65 keys and Bech32m addresses with the `tice` prefix.
+   */
+  idDevnet(options?: IdDevnetOptions): NetworkProfile {
+    if (options === undefined) {
+      return presetProfile(presets.devnet);
+    }
     const chain: ChainIdentity = {
       ...(options.chainId === undefined ? {} : { chainId: checkChainId(options.chainId) }),
       ...(options.genesisHash === undefined ? {} : { genesisHash: checkNethash(options.genesisHash) }),
@@ -121,7 +227,7 @@ export const profiles = {
     return freeze({
       id: "id-devnet",
       backend: "iceroot",
-      api: { relays: checkRelays(options.relays) },
+      api: { relays: checkRelays(options.relays), ...(options.indexer === undefined ? {} : { indexer: options.indexer }) },
       chain,
       keyScheme: "slip10-mldsa65",
       coinType: 1,
