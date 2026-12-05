@@ -79,4 +79,4 @@ See [Contributing](https://github.com/iceroot-network/.github/blob/prod/CONTRIBU
 
 ## Licence
 
-Licensed under [Apache-2.0](LICENSE). See [NOTICE](NOTICE) for third-party notices.
+Licensed under [Apache-2.0](LICENSE). See [NOTICE](NOTICE) for the full Heartwood Core notice and its Solar Core credit.

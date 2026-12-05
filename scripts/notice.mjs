@@ -239,11 +239,18 @@ function compareVersions(a, b) {
 // Rendering ----------------------------------------------------------------------------------
 
 function render(packages) {
-  const heartwood = packages.find((p) => p.name === "heartwood-crypto");
+  // The node's byte layer: heartwood-crypto, or in the legacy package the classical copy of it
+  // (vendor/heartwood-classical), whose notice is the one of the mirror beside it: the notice of
+  // Heartwood Core at the commit the mirror records, as sdk-rust's NOTICE carries it.
+  const heartwood =
+    packages.find((p) => p.name === "heartwood-crypto") ?? packages.find((p) => p.name === "heartwood-crypto-classic");
   if (heartwood === undefined) {
     fail("heartwood-crypto is not in the dependency tree");
   }
-  const heartwoodNotice = join(dirname(heartwood.manifest_path), "..", "..", "NOTICE");
+  const heartwoodNotice =
+    heartwood.name === "heartwood-crypto"
+      ? join(dirname(heartwood.manifest_path), "..", "..", "NOTICE")
+      : join(dirname(heartwood.manifest_path), "..", "heartwood", "NOTICE");
   if (!existsSync(heartwoodNotice)) {
     fail(`Heartwood Core's NOTICE is missing next to ${heartwood.manifest_path}`);
   }
@@ -260,7 +267,7 @@ function render(packages) {
   const sections = [
     CONFIG.header,
     rule("Heartwood Core"),
-    `The notice of Heartwood Core at the revision this build uses (heartwood-crypto ${heartwood.version},\n${sourceOf(heartwood)}):`,
+    `The notice of Heartwood Core at the revision this build uses (${heartwood.name} ${heartwood.version},\n${sourceOf(heartwood)}):`,
     indent(readFileSync(heartwoodNotice, "utf8").trimEnd()),
     rule(`Third-party Rust code (${entries.length})`),
     "Each crate is listed with its version, its licence as its authors state it and, where they offer\n" +

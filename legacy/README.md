@@ -53,4 +53,4 @@ npm --prefix legacy run test:browser
 
 ## Licence
 
-Apache-2.0, see [LICENSE](LICENSE).
+Licensed under [Apache-2.0](LICENSE). See [NOTICE](NOTICE) for the full Heartwood Core notice and its Solar Core credit.
