@@ -327,6 +327,28 @@ impl IdBuilder {
         self.builder.transfer(outputs).map(IdDraft::of)
     }
 
+    /// `TRANSFER` of the asset `asset` (its id, 64 lower-case hexadecimal digits): `outputs` is as
+    /// for [`IdBuilder::transfer`], each amount in the asset's base units, and the fee is in ROOT.
+    /// Another asset than ROOT is built only under the asset release (the option `assets`, or
+    /// [`IdBuilder::with_relay_milestone`]); before it the refusal is `BuildRefused` with the
+    /// problem `asset_not_accepted`.
+    #[wasm_bindgen(js_name = transferAsset)]
+    pub fn transfer_asset(&self, asset: &str, outputs: &str) -> Result<IdDraft> {
+        self.builder.transfer_asset(asset, outputs).map(IdDraft::of)
+    }
+
+    /// The same builder with what the milestone of the relay's checked configuration says: the
+    /// name lists it sets and the asset release when it is on. Refused with `RelayNotChecked`
+    /// until the session's configuration was accepted.
+    #[wasm_bindgen(js_name = withRelayMilestone)]
+    pub fn with_relay_milestone(&self, session: &IdSession) -> Result<IdBuilder> {
+        let facts = session.session.milestone_facts()?;
+        self.builder
+            .clone()
+            .with_milestone(facts)
+            .map(|builder| IdBuilder { builder })
+    }
+
     /// `BURN` of `amount` (a decimal string).
     pub fn burn(&self, amount: &str) -> Result<IdDraft> {
         self.builder.burn(amount).map(IdDraft::of)
@@ -456,6 +478,20 @@ impl IdDraft {
         self.draft.witness(member, &key.key)
     }
 
+    /// What signing this draft will commit to, read back from the unsigned bytes, in JSON, with
+    /// addresses written with the prefix `hrp_text`. The first transaction of an account (nonce
+    /// 1) can be read back only with the key that will sign: see [`IdDraft::preview_with_key`];
+    /// without it that preview is made from the builder's own fields.
+    pub fn preview(&self, hrp_text: &str) -> Result<String> {
+        self.draft.preview_for(hrp_text, None)
+    }
+
+    /// [`IdDraft::preview`] with the key that will sign.
+    #[wasm_bindgen(js_name = previewWithKey)]
+    pub fn preview_with_key(&self, hrp_text: &str, key: &IdKeyHandle) -> Result<String> {
+        self.draft.preview_for(hrp_text, Some(&key.key))
+    }
+
     /// Puts the witness entries (a JSON array, in any order) together with the draft.
     pub fn attach(&self, witnesses: &str) -> Result<IdSigned> {
         self.draft
@@ -554,6 +590,32 @@ impl IdAuthorization {
     pub fn entries(&self) -> String {
         self.authorization.entries()
     }
+
+    /// The authorization as the holder hands it to the claimant, in JSON: `{ name, holder,
+    /// claimant, holderNonce, expiry, entries }`.
+    #[wasm_bindgen(js_name = toJson)]
+    pub fn to_json(&self, chain: &IdChain) -> String {
+        self.authorization.to_json(&chain.chain)
+    }
+
+    /// The authorization of [`IdAuthorization::to_json`]'s form, on `chain`, with at least one
+    /// entry. The entries are verified by the node when the claim is applied.
+    #[wasm_bindgen(js_name = fromJson)]
+    pub fn from_json(chain: &IdChain, text: &str) -> Result<IdAuthorization> {
+        Authorization::from_json(&chain.chain, text)
+            .map(|authorization| IdAuthorization { authorization })
+    }
+
+    /// What the holder reads before signing, in JSON: `{ kind: "name-authorization", name,
+    /// holder, claimant, holderNonce, expiry }`.
+    pub fn preview(&self, chain: &IdChain) -> String {
+        self.authorization.preview(&chain.chain)
+    }
+
+    /// The holder's address, as text of the chain's prefix.
+    pub fn holder(&self, chain: &IdChain) -> String {
+        self.authorization.holder(&chain.chain)
+    }
 }
 
 /// One prepared call of the node API (version 2): the request to send and the decoder of its
@@ -646,6 +708,19 @@ impl IdSession {
         self.session
             .fee_schedule()
             .map(|schedule| IdFeeSchedule { schedule })
+    }
+
+    /// What the milestone of the checked configuration says besides the fee floor, in JSON:
+    /// `{ assets, nameListVersion }` (the version is `null` when the milestone sets none). Refused
+    /// with `RelayNotChecked` until the configuration was accepted.
+    #[wasm_bindgen(js_name = milestoneFacts)]
+    pub fn milestone_facts(&self) -> Result<String> {
+        let facts = self.session.milestone_facts()?;
+        Ok(serde_json::json!({
+            "assets": facts.assets,
+            "nameListVersion": facts.name_list_version,
+        })
+        .to_string())
     }
 
     /// Prepares `operation` with its arguments `args` (a JSON object), refused with

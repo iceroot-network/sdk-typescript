@@ -55,6 +55,7 @@ impl ProfileHandle {
     }
 
     /// The core's profile.
+    #[cfg(feature = "id")]
     pub(crate) fn profile(&self) -> &Profile {
         &self.profile
     }

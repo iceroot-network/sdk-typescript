@@ -36,7 +36,7 @@ import type {
   IdSignedHandle,
 } from "./internal/id-bindings.js";
 import { fromHex, messageBytes, toHex } from "./internal/hex.js";
-import { registerRelaySession } from "./internal/id-handles.js";
+import { registerRelaySession, relaySessionHandle } from "./internal/id-handles.js";
 import { connectSettings, Relays, type Answer, type RequestJson } from "./internal/http.js";
 import { defaultTransport, decimal, idProfileHandle, uint, U16, U32, U8, wire } from "./internal/id-wire.js";
 import { pathNumber } from "./internal/key-args.js";
@@ -67,7 +67,7 @@ export { IdCall, type IdAnswer, type IdRequest, type IdResponse } from "./id-cal
 export { initId, initIdSync, isIdInitialized } from "./id-init.js";
 // The profile builders compute nothing in WebAssembly: an application that uses only this entry
 // makes its profile here and never imports the root entry (which, in Node, loads the first module).
-export { profiles, type IdDevnetOptions } from "./profiles.js";
+export { presets, profiles, type IdDevnetOptions, type NetworkPreset, type PresetEndpoint } from "./profiles.js";
 export type { WasmModuleBytes, WasmSource } from "./id-init.js";
 
 /** The prefix of Bech32m addresses: `tice` on test networks, `ice` on the main network. */
@@ -641,6 +641,11 @@ export interface IdBuilderOptions {
   readonly signers?: readonly number[];
   /** The version of the name lists in force; 1 by default. */
   readonly nameListVersion?: number;
+  /**
+   * Whether the asset release is in force: a transfer of another asset than ROOT is built only
+   * then. `false` by default; {@link IdBuilder.withRelayMilestone} takes it from the relay.
+   */
+  readonly assets?: boolean;
 }
 
 /** A key with its proof of possession, made by {@link IdBuilder.prove}. */
@@ -708,12 +713,31 @@ export interface IdDraftSummary {
 
 /** The fields of a transaction the decoder read. `operation` is `null` for the kinds without a summary. */
 export type IdOperationSummary =
-  | { readonly outputs: readonly IdRecipient[] }
+  /** A transfer; `asset` names the asset when it is not ROOT. */
+  | { readonly asset?: string; readonly outputs: readonly IdRecipient[] }
   | { readonly amount: bigint }
   | { readonly entries: readonly IdVoteEntry[] }
   | { readonly name: string }
+  | { readonly name: string; readonly holder: string; readonly holderNonce: bigint; readonly expiry: number }
   | { readonly shareBasisPoints: number; readonly intervalDays: number; readonly payout: string }
   | null;
+
+/**
+ * What signing a draft commits to, read back from its unsigned bytes: the same members as
+ * {@link IdTransactionSummary} that no signature is needed for.
+ */
+export interface IdDraftPreview {
+  readonly id: Hex;
+  readonly kind: IdOperationKind;
+  /** The sender's address with the prefix asked for. */
+  readonly sender: string;
+  readonly nonce: bigint;
+  readonly fee: bigint;
+  /** The least fee of this transaction. */
+  readonly feeFloor: bigint;
+  readonly memo: string;
+  readonly operation: IdOperationSummary;
+}
 
 /** What a signed transaction is. */
 export interface IdTransactionSummary {
@@ -742,15 +766,17 @@ function fromWireOperation(operation: unknown): IdOperationSummary {
   }
   const fields = operation as Record<string, unknown>;
   if (Array.isArray(fields["outputs"])) {
-    return {
-      outputs: (fields["outputs"] as { address: string; amount: string }[]).map((line) => ({
-        address: line.address,
-        amount: BigInt(line.amount),
-      })),
-    };
+    const outputs = (fields["outputs"] as { address: string; amount: string }[]).map((line) => ({
+      address: line.address,
+      amount: BigInt(line.amount),
+    }));
+    return typeof fields["asset"] === "string" ? { asset: fields["asset"], outputs } : { outputs };
   }
   if (typeof fields["amount"] === "string") {
     return { amount: BigInt(fields["amount"]) };
+  }
+  if (typeof fields["holderNonce"] === "string") {
+    return { ...fields, holderNonce: BigInt(fields["holderNonce"]) } as IdOperationSummary;
   }
   return operation as IdOperationSummary;
 }
@@ -790,6 +816,29 @@ export class IdDraft {
     const number = uint(member, U8, "a member");
     const handle = keyOf(key);
     return parse<IdWitness>(idCall(() => this.#handle.witness(number, handle)));
+  }
+
+  /**
+   * What signing this draft commits to, read back from the unsigned bytes and written with the
+   * prefix `hrp`. The first transaction of an account (nonce 1) is read back only with the key
+   * that will sign (`key`); without it that preview is made from the builder's own fields.
+   */
+  preview(hrp: Hrp, key?: IdKey): IdDraftPreview {
+    const preview = parse<
+      Omit<IdDraftPreview, "nonce" | "fee" | "feeFloor" | "operation"> & {
+        nonce: string;
+        fee: string;
+        feeFloor: string;
+        operation: unknown;
+      }
+    >(idCall(() => (key === undefined ? this.#handle.preview(hrp) : this.#handle.previewWithKey(hrp, keyOf(key)))));
+    return Object.freeze({
+      ...preview,
+      nonce: BigInt(preview.nonce),
+      fee: BigInt(preview.fee),
+      feeFloor: BigInt(preview.feeFloor),
+      operation: fromWireOperation(preview.operation),
+    });
   }
 
   /** Puts the witness entries together with the draft; their members must be exactly the ones the fee was worked out for. */
@@ -846,6 +895,31 @@ export class IdTransaction {
   }
 }
 
+/** A name authorization as the holder hands it to the claimant. */
+export interface NameAuthorizationFields {
+  readonly name: string;
+  /** The holder's address. */
+  readonly holder: string;
+  /** The claimant's address. */
+  readonly claimant: string;
+  /** The holder's nonce, a decimal string. */
+  readonly holderNonce: string;
+  /** The height below which the authorization holds. */
+  readonly expiry: number;
+  /** The signature entries; at least one. */
+  readonly entries: readonly IdAuthorizationEntry[];
+}
+
+/** What the holder reads before signing a name authorization. */
+export interface NameAuthorizationPreview {
+  readonly kind: "name-authorization";
+  readonly name: string;
+  readonly holder: string;
+  readonly claimant: string;
+  readonly holderNonce: string;
+  readonly expiry: number;
+}
+
 /** The holder's signed permission for a name claim. */
 export class NameAuthorization {
   readonly #handle: IdAuthorizationHandle;
@@ -897,6 +971,30 @@ export class NameAuthorization {
   sign(signers: IdKey | readonly IdSigner[]): NameAuthorization {
     const pairs: readonly IdSigner[] = signers instanceof IdKey ? [[0, signers]] : signers;
     return this.withEntries(pairs.map(([member, key]) => this.entry(member, key)));
+  }
+
+  /**
+   * The authorization as the holder hands it to the claimant: the fields, with the addresses as
+   * text of `chain`'s prefix, and the entries. {@link NameAuthorization.fromFields} reads it back.
+   */
+  toFields(chain: IdChain): NameAuthorizationFields {
+    return parse<NameAuthorizationFields>(idCall(() => this.#handle.toJson(chain.handle)));
+  }
+
+  /** The authorization of the form {@link NameAuthorization.toFields} gives, on `chain`, with at least one entry; the node verifies the entries when the claim is applied. */
+  static fromFields(chain: IdChain, fields: NameAuthorizationFields | string): NameAuthorization {
+    const text = typeof fields === "string" ? fields : wire(fields);
+    return new NameAuthorization(idCall((module) => module.IdAuthorization.fromJson(chain.handle, text)));
+  }
+
+  /** What the holder reads before signing, in the words of {@link NameAuthorization.toFields}; nothing of a signature is in it. */
+  preview(chain: IdChain): NameAuthorizationPreview {
+    return parse<NameAuthorizationPreview>(idCall(() => this.#handle.preview(chain.handle)));
+  }
+
+  /** The holder's address, as text of `chain`'s prefix. */
+  holder(chain: IdChain): string {
+    return idCall(() => this.#handle.holder(chain.handle));
   }
 
   /** The entries made so far. */
@@ -971,6 +1069,30 @@ export class IdBuilder {
   transfer(outputs: readonly IdRecipient[]): IdDraft {
     const text = wire(outputs);
     return this.draft((builder) => builder.transfer(text));
+  }
+
+  /**
+   * `TRANSFER` of the asset `asset` (its id: 64 lowercase hex digits) to 1 to 256 recipients, each
+   * amount in the asset's base units; the fee is in ROOT. Another asset than ROOT is built only
+   * under the asset release (the option `assets`, or {@link IdBuilder.withRelayMilestone}); before
+   * it the refusal is `BuildRefused` with the problem `asset_not_accepted`.
+   */
+  transferAsset(asset: string, outputs: readonly IdRecipient[]): IdDraft {
+    const text = wire(outputs);
+    return this.draft((builder) => builder.transferAsset(asset, text));
+  }
+
+  /**
+   * The same builder with what the milestone of the relay's checked configuration says: the name
+   * lists it sets and the asset release when it is on. Throws `RelayNotChecked` until `session`
+   * accepted the relay's configuration.
+   */
+  withRelayMilestone(session: IdSession): IdBuilder {
+    const handle = relaySessionHandle(session);
+    if (handle === undefined) {
+      throw new InvalidArgument("the session is not a session of this module");
+    }
+    return new IdBuilder(idCall(() => this.#handle.withRelayMilestone(handle)));
   }
 
   /** `BURN` of `amount` base units of ROOT. */
@@ -1085,15 +1207,15 @@ export interface IdOperations {
     args: { block: { index: number | bigint; hash: Hex }; transaction: Hex; includeRaw?: boolean };
     answer: IdTransactionAnswer;
   };
-  mempool: { args: { page?: IdPage }; answer: IdAnswer };
+  mempool: { args: { page?: IdPage }; answer: IdMempoolPage };
   mempoolTransaction: { args: { transaction: Hex; includeRaw?: boolean }; answer: IdTransactionAnswer };
   accountBalance: {
     args: { address: string; block?: IdBlockQuery; currencies?: readonly string[] };
-    answer: IdAnswer;
+    answer: IdAccountBalance;
   };
   accountAllBalances: {
     args: { address: string; block?: IdBlockQuery; currencies?: readonly string[] };
-    answer: IdAnswer;
+    answer: IdAccountAllBalances;
   };
   accountDetails: { args: { address: string; includeKeys?: boolean }; answer: IdAccountDetails };
   submit: { args: { transactions: readonly Hex[] }; answer: IdSubmitAnswer };
@@ -1102,9 +1224,9 @@ export interface IdOperations {
     answer: IdAnswer;
   };
   validator: { args: { name?: string; address?: string; includeKeys?: boolean }; answer: IdAnswer };
-  validatorVoters: { args: { name?: string; address?: string; page?: IdPage }; answer: IdAnswer };
+  validatorVoters: { args: { name?: string; address?: string; page?: IdPage }; answer: IdValidatorVoters };
   roundValidators: { args: { round?: number | bigint }; answer: IdAnswer };
-  name: { args: { name: string }; answer: IdAnswer };
+  name: { args: { name: string }; answer: IdNameAnswer };
   assetList: { args: { page?: IdPage }; answer: IdAnswer };
   asset: { args: { assetId: string }; answer: IdAnswer };
   /** The relay's finality routes: the indexer answers them `not_supported`. See `id-finality.ts`. */
@@ -1123,10 +1245,11 @@ export interface IdConfiguration {
   readonly epoch: string;
   readonly epoch_unix: number;
   readonly genesis_hash: Hex;
-  readonly ceremony_id?: Hex;
+  readonly ceremony_id: Hex;
   readonly token: { readonly symbol: string; readonly decimals: number };
   readonly crypto: Readonly<Record<string, unknown>>;
   readonly milestones: readonly { readonly height: number; readonly fingerprint: Hex }[];
+  readonly next_milestone?: { readonly height: number } | null;
   /** The milestone in force at the tip, by the specification's key names. */
   readonly milestone: Readonly<Record<string, unknown>>;
 }
@@ -1142,7 +1265,7 @@ export interface IdFeesAnswer {
     readonly burn_minimum: string;
     readonly add_on_bytes: Readonly<Record<string, number>>;
   };
-  readonly estimates: readonly {
+  readonly estimates?: readonly {
     readonly operation: string;
     readonly size: number;
     readonly signatures: number;
@@ -1151,18 +1274,83 @@ export interface IdFeesAnswer {
   }[];
 }
 
-/** The answer of `/account/details`. */
-export interface IdAccountDetails {
+/** The asset and decimal base-unit value of a balance. */
+export interface IdBalanceAmount {
+  readonly value: string;
+  readonly currency: {
+    readonly symbol: string;
+    readonly decimals: number;
+    readonly metadata: { readonly asset_id: Hex };
+  };
+}
+
+/** The block and time at which a record was read. */
+export interface IdAnswerStamp {
   readonly block_identifier: BlockIdentifier;
   readonly timestamp: number;
+}
+
+/** The answer of `/account/balance`. */
+export interface IdAccountBalance extends IdAnswerStamp {
+  readonly balances: readonly IdBalanceAmount[];
+  readonly metadata: { readonly nonce: string; readonly exists: boolean };
+}
+
+/** The answer of `/account/all-balances`. */
+export interface IdAccountAllBalances extends IdAnswerStamp {
+  readonly account_balances: readonly {
+    readonly balances: readonly IdBalanceAmount[];
+    readonly balance_type: string;
+    readonly metadata?: Readonly<Record<string, unknown>>;
+  }[];
+}
+
+/** The answer of `/mempool`. */
+export interface IdMempoolPage {
+  readonly transaction_identifiers: readonly { readonly hash: Hex }[];
+  readonly total_count: number;
+  readonly next_offset?: number;
+}
+
+/** The answer of `/validator/voters`. */
+export interface IdValidatorVoters extends IdAnswerStamp {
+  readonly voters: readonly {
+    readonly address: string;
+    readonly balance: string;
+    readonly basis_points: number;
+    readonly weight: string;
+    readonly counts: boolean;
+  }[];
+  readonly total_count: number;
+  readonly next_offset?: number;
+}
+
+/** The answer of `/name`. */
+export interface IdNameAnswer extends IdAnswerStamp {
+  readonly name: {
+    readonly name: string;
+    readonly holder: string;
+    readonly registration_height: number;
+    readonly transfer_count: number;
+    readonly last_claim_height: number;
+    readonly validator: boolean;
+  };
+}
+
+/** The answer of `/account/details`. */
+export interface IdAccountDetails extends IdAnswerStamp {
   readonly address: string;
   readonly exists: boolean;
   readonly nonce: string;
   readonly mempool_nonce: string;
   readonly authentication: {
-    readonly state: string;
+    readonly state: "none" | "key" | "key_and_second" | "multisig";
+    readonly key_id?: Hex;
+    readonly key?: Hex;
+    readonly second_key_id?: Hex;
+    readonly second_key?: Hex;
     readonly threshold?: number;
-    readonly members?: readonly { readonly member: number; readonly key_id: Hex }[];
+    readonly members?: readonly { readonly member: number; readonly key_id: Hex; readonly public_key?: Hex }[];
   };
   readonly name?: string;
   readonly vote?: readonly { readonly validator: string; readonly basis_points: number }[];
@@ -1235,11 +1423,24 @@ export class IdSession {
     return FeeSchedule.fromValues(idCall(() => handle.toJson()));
   }
 
+  /** What the milestone the checked configuration states says besides the fee floor; throws `RelayNotChecked` until the configuration was accepted. */
+  milestoneFacts(): MilestoneFacts {
+    return parse<MilestoneFacts>(idCall(() => this.#handle.milestoneFacts()));
+  }
+
   /** Prepares `operation` with its arguments; refused with `RelayNotChecked` until the configuration was accepted. */
   prepare<K extends keyof IdOperations>(operation: K, args?: IdOperations[K]["args"]): IdCall<IdOperations[K]["answer"]> {
     const text = wire(args ?? {});
     return new IdCall(idCall(() => this.#handle.prepare(operation, text)));
   }
+}
+
+/** What the milestone in force says besides the fee floor. */
+export interface MilestoneFacts {
+  /** Whether the asset release is on: a transfer of another asset than ROOT is read by the node only then. */
+  readonly assets: boolean;
+  /** The version of the name lists, or `null` when the milestone sets none. */
+  readonly nameListVersion: number | null;
 }
 
 /** The nonce and fee floor of an account's next transaction. */
