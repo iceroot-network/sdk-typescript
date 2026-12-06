@@ -6,7 +6,7 @@
 
 import { createReadStream, existsSync, statSync } from "node:fs";
 import { createServer } from "node:http";
-import { extname, join, normalize, resolve } from "node:path";
+import { extname, join, normalize, resolve, sep } from "node:path";
 
 const TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -40,7 +40,7 @@ export function serve(directory, { connect = [] } = {}) {
       csp = SANDBOX_CSP;
     }
     const file = normalize(join(base, path));
-    if (!file.startsWith(base) || !existsSync(file) || !statSync(file).isFile()) {
+    if (!(file === base || file.startsWith(base + sep)) || !existsSync(file) || !statSync(file).isFile()) {
       response.writeHead(404).end();
       return;
     }
