@@ -8,6 +8,7 @@
 // command is `InvalidArgument`; any other call Tauri itself refuses (the plugin is not registered,
 // or the application's capabilities do not allow the command) is `SdkNotInitialized`.
 
+import { BadResponse } from "../../../src/errors.js";
 import { fromHex, toHex } from "../../../src/internal/hex.js";
 import { IceRootError, InvalidArgument, SdkNotInitialized } from "../errors.js";
 import { errorFromCode } from "../internal/error-codes.js";
@@ -71,9 +72,13 @@ export function hex(bytes: Uint8Array, what: string): string {
   return toHex(bytes);
 }
 
-/** The bytes of the hex the plugin writes. */
+/** The bytes of the hex the plugin writes; text that is not hex is a fault of the plugin, not empty bytes. */
 export function bytesOf(text: string): Uint8Array {
-  return fromHex(text) ?? new Uint8Array(0);
+  const bytes = fromHex(text);
+  if (bytes === undefined) {
+    throw new BadResponse("the Tauri plugin iceroot answered with text that is not hex");
+  }
+  return bytes;
 }
 
 const encoder = new TextEncoder();
