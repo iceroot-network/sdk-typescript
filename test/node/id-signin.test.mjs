@@ -167,6 +167,7 @@ test("the checked path refuses a well-formed message that breaks a rule, with th
 test("the plain path refuses sign-in text of version 2 and of version 1, and signs other text", async () => {
   const chain = chainOf("iceroot-devnet");
   const key = keyOf("signer");
+  const another = keyOf("another");
   // A sign-in message of version 1, the format the SDK no longer makes, as a website that still
   // asks for it would send it (one text for each origin).
   const version1Text = (origin) =>
@@ -192,7 +193,7 @@ test("the plain path refuses sign-in text of version 2 and of version 1, and sig
       message,
       id.IdSignIn.build(chain, request(key, { origin: "https://other.example" })),
       id.IdSignIn.build(chainOf("iceroot-testnet"), request(key)),
-      id.IdSignIn.build(chain, request(keyOf("another"))),
+      id.IdSignIn.build(chain, request(another)),
       id.IdSignIn.build(chain, request(key, { issuedAt: new Date(0), expiresAt: new Date(300_000) })),
     ];
     for (const text of texts) {
@@ -215,5 +216,6 @@ test("the plain path refuses sign-in text of version 2 and of version 1, and sig
     assert.throws(() => id.IdMessages.sign(key, chain, new Uint8Array([0xff, 0x03, 0x5a, 0x01])), sdk.InvalidArgument);
   } finally {
     key.release();
+    another.release();
   }
 });
