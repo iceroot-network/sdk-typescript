@@ -19,7 +19,7 @@
  * @module
  */
 
-import { InvalidArgument, KeyReleased } from "./errors.js";
+import { BadResponse, InvalidArgument, KeyReleased } from "./errors.js";
 import type { ConnectOptions, Transport } from "./client.js";
 import { parse } from "./internal/bindings.js";
 import { idCall } from "./internal/id-bindings.js";
@@ -91,6 +91,15 @@ function bytesOf(value: Uint8Array | string, what: string): Uint8Array {
   const bytes = typeof value === "string" ? fromHex(value) : undefined;
   if (bytes === undefined) {
     throw new InvalidArgument(`${what} is hex text or a Uint8Array`);
+  }
+  return bytes;
+}
+
+/** The bytes of hex text the module wrote; text that is not hex of whole bytes is a fault of the module, not empty bytes. */
+function moduleBytes(text: string, what: string): Uint8Array {
+  const bytes = fromHex(text);
+  if (bytes === undefined) {
+    throw new BadResponse(`${what} from the module is not hex`);
   }
   return bytes;
 }
@@ -232,7 +241,7 @@ export class IdKey {
 
   /** The public key (1,952 bytes) as a new array. */
   get publicKeyBytes(): Uint8Array {
-    return fromHex(this.publicKey) ?? new Uint8Array(0);
+    return moduleBytes(this.publicKey, "the public key");
   }
 
   /** The address as Bech32m text with the prefix `hrp`. */
@@ -287,7 +296,7 @@ export const IdAddress = {
    * the problem it falls under: `format`, `checksum`, `wrong-network` or `length`).
    */
   bytes(hrp: Hrp, text: string): Uint8Array {
-    return fromHex(idCall((module) => module.idAddressBytes(hrp, text))) ?? new Uint8Array(0);
+    return moduleBytes(idCall((module) => module.idAddressBytes(hrp, text)), "the address bytes");
   },
 
   /** The address text of an ML-DSA-65 public key. */
@@ -412,7 +421,7 @@ export class IdChain {
 
   /** The 32 bytes of the address in `text`, which must carry this chain's prefix. */
   parseAddress(text: string): Uint8Array {
-    return fromHex(idCall(() => this.#handle.parseAddress(text))) ?? new Uint8Array(0);
+    return moduleBytes(idCall(() => this.#handle.parseAddress(text)), "the address bytes");
   }
 
   /** The text of the address with the 32 bytes `address`, with this chain's prefix. */

@@ -428,3 +428,15 @@ test("a rate limit is waited out once and then returned as the typed value", asy
   assert.ok(Date.now() - before < 1000);
   assert.equal(long.sent.filter((request) => request.path === "/mempool").length, 1);
 });
+
+test("a public key or address the module wrote that is not hex is a BadResponse, not empty bytes", () => {
+  const key = id.IdKey.fromSeed(new Uint8Array(32).fill(7));
+  try {
+    assert.equal(key.publicKeyBytes.length, 1952);
+    // The module always writes hex; a fault of it must not read as a zero-length key.
+    key.publicKey = "zz";
+    assert.throws(() => key.publicKeyBytes, (error) => error instanceof sdk.BadResponse);
+  } finally {
+    key.release();
+  }
+});
