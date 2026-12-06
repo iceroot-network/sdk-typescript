@@ -32,7 +32,7 @@ A page that loads WebAssembly needs `'wasm-unsafe-eval'` in its policy. The node
 import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
 import { IdRelay, initId, profiles } from "@iceroot-network/sdk/id";
 
-const url = "http://127.0.0.1:27669/api";   // your devnet's relay, with its API base path
+const url = "https://api-devnet.iceroot.com/api";   // your devnet's relay, with its API base path
 
 await initId();
 const profile = profiles.idDevnet({ relays: [url] });

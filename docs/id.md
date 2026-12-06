@@ -23,7 +23,7 @@ const ready: boolean = isIdInitialized();
 
 ## Keys, addresses and amounts
 
-`profiles.idDevnet()` uses the DNS preset for chain 27668 with the `tice` prefix. Pass relay and indexer options to use a custom devnet. The `presets` export lists all three DNS endpoints and chain identities. `profiles.idTestnet()` and `profiles.idMainnet()` throw `InvalidProfile` until launch.
+`profiles.idDevnet()` uses the DNS preset for chain 27668 with the `tice` prefix: the relay at `https://api-devnet.iceroot.com/api` and the indexer at `https://api-devnet.iceroot.com/indexer/api`. Pass relay and indexer options to use a custom devnet. The `presets` export lists all three DNS endpoints (the same paths on each network) and chain identities. `profiles.idTestnet()` and `profiles.idMainnet()` throw `InvalidProfile` until launch.
 
 Account keys come from a recovery phrase at `m/44'/1'/account'/0'/index'`. Validator, second and multisig member keys come from a 32-byte seed.
 

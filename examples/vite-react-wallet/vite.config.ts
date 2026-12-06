@@ -4,10 +4,10 @@ import react from "@vitejs/plugin-react";
 import { defineConfig, loadEnv, type Plugin } from "vite";
 
 // The devnet relay the wallet connects to, API base path included. Set VITE_ICEROOT_RELAY in the
-// environment or in .env.local. A relay sends no CORS headers: in development the page asks its own
+// environment or in .env.local. A relay you run yourself sends no CORS headers (the public devnet does): in development the page asks its own
 // origin under /relay and the dev server forwards it (server.proxy below); a build is for a page that
 // is served next to the relay or reaches a CORS-enabled endpoint, and its policy names the relay's origin.
-const DEFAULT_RELAY = "http://127.0.0.1:27669/api";
+const DEFAULT_RELAY = "https://api-devnet.iceroot.com/api";
 
 // The page policy of the production build: WebAssembly may be compiled ('wasm-unsafe-eval', which
 // does not allow JavaScript eval), and the page talks to its own origin and the relay only. The

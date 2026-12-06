@@ -145,11 +145,16 @@ test("a signed name authorization round trips into a claim", () => {
 test("the DNS presets pin network identities and require a live service", () => {
   const { presets, profiles } = sdk;
   assert.deepEqual(profiles.idDevnet().api, {
-    relays: ["http://api-devnet.iceroot.com:27669/api"],
-    indexer: "http://api-devnet.iceroot.com:27670/api",
+    relays: ["https://api-devnet.iceroot.com/api"],
+    indexer: "https://api-devnet.iceroot.com/indexer/api",
   });
   assert.deepEqual(profiles.idDevnet().chain, { chainId: "27668", hrp: "tice" });
+  assert.equal(presets.devnet.base, "https://api-devnet.iceroot.com");
+  assert.deepEqual(presets.devnet.relay, { path: "/api" });
+  assert.deepEqual(presets.devnet.indexer, { path: "/indexer/api" });
   assert.equal(presets.testnet.base, "https://api-testnet.iceroot.com");
+  assert.deepEqual(presets.testnet.relay, { path: "/api" });
+  assert.deepEqual(presets.testnet.indexer, { path: "/indexer/api" });
   assert.equal(presets.testnet.chainId, "17668");
   assert.equal(presets.testnet.hrp, "tice");
   assert.equal(presets.mainnet.base, "https://api-mainnet.iceroot.com");

@@ -18,14 +18,14 @@ Two habits to copy. A draft is built before any key is used, so the review shows
 
 ## Run it
 
-You need Node.js 22 or later and a devnet (see [Devnet](../../docs/devnet.md)); the wallet connects to `VITE_ICEROOT_RELAY`, by default `http://127.0.0.1:27669/api`. A relay sends no CORS headers, so a page on another origin reaches it through a proxy or through the devnet's app-wiring endpoint. `npm run example:dev` does the first: the page asks its own origin under `/relay` and the dev server (`server.proxy` in `vite.config.ts`) forwards the request to the relay named by `VITE_ICEROOT_RELAY`. A production build connects to `VITE_ICEROOT_RELAY` directly, so it is for a page served next to the relay or an endpoint that sends CORS headers; its page policy names that relay's origin.
+You need Node.js 22 or later and a devnet (see [Devnet](../../docs/devnet.md)); the wallet connects to `VITE_ICEROOT_RELAY`, by default `https://api-devnet.iceroot.com/api`. The public devnet sends CORS headers; a relay you run yourself sends none, so a page on another origin reaches it through a proxy or through the devnet's app-wiring endpoint. `npm run example:dev` does the first: the page asks its own origin under `/relay` and the dev server (`server.proxy` in `vite.config.ts`) forwards the request to the relay named by `VITE_ICEROOT_RELAY`. A production build connects to `VITE_ICEROOT_RELAY` directly, so it is for a page served next to the relay or an endpoint that sends CORS headers; its page policy names that relay's origin.
 
 In this repository, after `npm install` and `npm run build` at its root:
 
 <!-- sample: plain -->
 ```sh
-VITE_ICEROOT_RELAY=http://127.0.0.1:27669/api npm run example:dev     # installs the built package into the example and starts Vite
-VITE_ICEROOT_RELAY=http://127.0.0.1:27669/api npm run example:build   # type-checks with TypeScript 7 and 5.7 and builds into examples/vite-react-wallet/dist
+VITE_ICEROOT_RELAY=https://api-devnet.iceroot.com/api npm run example:dev     # installs the built package into the example and starts Vite
+VITE_ICEROOT_RELAY=https://api-devnet.iceroot.com/api npm run example:build   # type-checks with TypeScript 7 and 5.7 and builds into examples/vite-react-wallet/dist
 ```
 
 As a project of its own, copy this directory, point the `@iceroot-network/sdk` dependency of `package.json` at the release tarball (see [Installation](../../docs/installation.md)), then `npm install` and `npm run dev`.

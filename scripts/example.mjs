@@ -7,7 +7,7 @@
 // The package is installed into the example the way an app gets it: packed with npm pack and
 // extracted into its node_modules. The example's other dependencies (React, Vite, TypeScript)
 // resolve from this repository's node_modules. Build the package first (npm run build). The relay
-// is VITE_ICEROOT_RELAY, else the documented devnet at http://127.0.0.1:27669/api.
+// is VITE_ICEROOT_RELAY, else the documented devnet at https://api-devnet.iceroot.com/api.
 
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -47,7 +47,7 @@ export async function buildExample(relay) {
 const isMain = process.argv[1] !== undefined && fileURLToPath(import.meta.url) === process.argv[1];
 if (isMain) {
   const { positionals, values } = parseArgs({ allowPositionals: true, options: { relay: { type: "string" } } });
-  const relay = values.relay ?? process.env.VITE_ICEROOT_RELAY ?? "http://127.0.0.1:27669/api";
+  const relay = values.relay ?? process.env.VITE_ICEROOT_RELAY ?? "https://api-devnet.iceroot.com/api";
   const [command] = positionals;
   if (command !== "build" && command !== "dev") {
     console.error("usage: node scripts/example.mjs build|dev [--relay URL]");

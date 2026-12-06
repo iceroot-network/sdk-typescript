@@ -136,16 +136,17 @@ function freeze(profile: NetworkProfile): NetworkProfile {
 }
 
 /**
- * The preset networks, reached by DNS name only. The development network is live. The testnet
- * (chain 17668, prefix `tice`) sits behind an HTTPS edge whose relay and indexer paths are not
- * defined yet, and mainnet is a placeholder: neither can be made into a profile until it is live.
+ * The preset networks, reached by DNS name only, over HTTPS on port 443. Each network has the same
+ * layout: the relay's API at `/api` and the indexer's at `/indexer/api` on the base URL. The
+ * development network is live. The testnet (chain 17668, prefix `tice`) and mainnet have their
+ * endpoints defined, but neither can be made into a profile until it is live.
  */
 export const presets: Readonly<Record<NetworkPreset["id"], NetworkPreset>> = Object.freeze({
   devnet: Object.freeze({
     id: "devnet",
-    base: "http://api-devnet.iceroot.com",
-    relay: Object.freeze({ port: 27669 }),
-    indexer: Object.freeze({ port: 27670 }),
+    base: "https://api-devnet.iceroot.com",
+    relay: Object.freeze({ path: "/api" }),
+    indexer: Object.freeze({ path: "/indexer/api" }),
     chainId: "27668",
     hrp: "tice",
     live: true,
@@ -153,8 +154,8 @@ export const presets: Readonly<Record<NetworkPreset["id"], NetworkPreset>> = Obj
   testnet: Object.freeze({
     id: "testnet",
     base: "https://api-testnet.iceroot.com",
-    relay: Object.freeze({ placeholder: "the relay API path on the HTTPS edge is not defined yet" }),
-    indexer: Object.freeze({ placeholder: "the indexer API path on the HTTPS edge is not defined yet" }),
+    relay: Object.freeze({ path: "/api" }),
+    indexer: Object.freeze({ path: "/indexer/api" }),
     chainId: "17668",
     hrp: "tice",
     live: false,
@@ -162,8 +163,8 @@ export const presets: Readonly<Record<NetworkPreset["id"], NetworkPreset>> = Obj
   mainnet: Object.freeze({
     id: "mainnet",
     base: "https://api-mainnet.iceroot.com",
-    relay: Object.freeze({ placeholder: "mainnet is not live" }),
-    indexer: Object.freeze({ placeholder: "mainnet is not live" }),
+    relay: Object.freeze({ path: "/api" }),
+    indexer: Object.freeze({ path: "/indexer/api" }),
     chainId: "7668",
     hrp: "ice",
     live: false,
@@ -183,7 +184,7 @@ function presetProfile(preset: NetworkPreset): NetworkProfile {
   const relay = presetUrl(preset.base, preset.relay);
   const indexer = presetUrl(preset.base, preset.indexer);
   if (!preset.live || relay === undefined || indexer === undefined) {
-    throw new InvalidProfile(`the ${preset.id} is not live yet: its endpoints are not defined`, { network: preset.id });
+    throw new InvalidProfile(`the ${preset.id} is not live yet`, { network: preset.id });
   }
   return freeze({
     id: preset.id,

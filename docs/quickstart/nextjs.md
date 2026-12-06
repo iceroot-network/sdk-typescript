@@ -47,7 +47,7 @@ let connection: Promise<Connection> | null = null;
 
 export function iceroot(): Promise<Connection> {
   connection ??= (async () => {
-    const url = process.env["ICEROOT_RELAY"] ?? "http://127.0.0.1:27669/api";
+    const url = process.env["ICEROOT_RELAY"] ?? "https://api-devnet.iceroot.com/api";
     const profile = profiles.idDevnet({
       relays: [url],
       ...(process.env["ICEROOT_CHAIN_ID"] ? { chainId: process.env["ICEROOT_CHAIN_ID"] } : {}),         // pin the devnet in deployment settings

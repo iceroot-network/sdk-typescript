@@ -2,6 +2,17 @@
 
 A devnet is a private chain of the IceRoot network's own formats, started to develop against. The SDK has one profile, `id-devnet`. See the public [run-a-node guide](https://docs.iceroot.com/network/run-a-node/) for how a devnet is started; this page says what an application sees of one.
 
+## The public devnet
+
+The IceRoot network runs a public devnet that `profiles.idDevnet()` (without options) reaches. It is served over HTTPS with a public certificate, on the standard port:
+
+| Service | Base URL |
+|---|---|
+| Node API (relay) | `https://api-devnet.iceroot.com/api` |
+| Indexer | `https://api-devnet.iceroot.com/indexer/api` (the event stream is `GET /indexer/api/events`) |
+
+The edge answers CORS for any origin and passes only `POST` and, for `api.json` and the event stream, `GET`; every other path is a 404. The testnet and mainnet have the same layout at `api-testnet.iceroot.com` and `api-mainnet.iceroot.com`, and are not live yet. The older plain-HTTP addresses of the devnet, on ports 27669 and 27670, work for now and will be closed: switch to the HTTPS addresses.
+
 ## What a devnet is
 
 | Fact | Value | Read it from |
@@ -25,7 +36,7 @@ import { profiles } from "@iceroot-network/sdk/id";
 
 // The relay URL is the node's origin plus the base path /api; the indexer has its own URL.
 const profile = profiles.idDevnet({
-  relays: [process.env["ICEROOT_RELAY"] ?? "http://127.0.0.1:27669/api"],
+  relays: [process.env["ICEROOT_RELAY"] ?? "https://api-devnet.iceroot.com/api"],
   chainId: process.env["ICEROOT_CHAIN_ID"],           // undefined on first contact
   genesisHash: process.env["ICEROOT_GENESIS_HASH"],   // undefined on first contact
 });
@@ -51,7 +62,7 @@ The phrase is public: it protects nothing, on any network. Use it for tests and 
 
 <!-- sample: plain -->
 ```sh
-curl -s -X POST http://127.0.0.1:27669/api/network/list -H 'content-type: application/json' -d '{}'
+curl -s -X POST https://api-devnet.iceroot.com/api/network/list -H 'content-type: application/json' -d '{}'
 ```
 
 The answer names the network (`iceroot-devnet`); the next call, `/network/configuration`, gives the chain id and the genesis hash to pin.

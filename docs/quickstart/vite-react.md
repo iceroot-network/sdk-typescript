@@ -27,8 +27,8 @@ import react from "@vitejs/plugin-react";
 export default defineConfig({
   plugins: [react()],
   optimizeDeps: { exclude: ["@iceroot-network/sdk"] },
-  // A relay sends no CORS headers: in development the page asks its own origin, which forwards to the relay.
-  server: { proxy: { "/relay": { target: "http://127.0.0.1:27669", rewrite: (path) => path.replace(/^\/relay/, "") } } },
+  // A relay you run yourself sends no CORS headers: in development the page asks its own origin, which forwards to the relay.
+  server: { proxy: { "/relay": { target: "https://api-devnet.iceroot.com", rewrite: (path) => path.replace(/^\/relay/, "") } } },
 });
 ```
 
@@ -36,10 +36,10 @@ If the page sets a Content Security Policy, `script-src` needs `'wasm-unsafe-eva
 
 <!-- sample: plain -->
 ```html
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' http://127.0.0.1:27669; object-src 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https://api-devnet.iceroot.com; object-src 'none'; base-uri 'none'">
 ```
 
-A relay sends no CORS headers: a page on another origin reaches it through a proxy, or through the app-wiring endpoint of the devnet you use. In development the configuration above does it: the page asks its own origin under `/relay` (`openSession` below builds that address when `import.meta.env.DEV` is set) and Vite's `server.proxy` forwards the request to the relay. The page policy keeps `connect-src 'self'` for that; it names the relay's origin only for a build that talks to a relay or endpoint that sends CORS headers.
+The public devnet sends CORS headers, so a page may fetch it from any origin. A relay you run yourself sends none: a page on another origin reaches it through a proxy, or through the app-wiring endpoint of the devnet you use. In development the configuration above does it: the page asks its own origin under `/relay` (`openSession` below builds that address when `import.meta.env.DEV` is set) and Vite's `server.proxy` forwards the request to the relay. The page policy keeps `connect-src 'self'` for that; it names the relay's origin only for a build that talks to a relay or endpoint that sends CORS headers.
 
 ## 3. Load the SDK and connect once
 
@@ -71,7 +71,7 @@ function savedPin(): { chainId?: string; genesisHash?: string } {
 export async function openSession(): Promise<Session> {
   await init();     // the root module: recovery phrases
   await initId();   // the module of the chain's own formats
-  const configured = import.meta.env.VITE_ICEROOT_RELAY ?? "http://127.0.0.1:27669/api";
+  const configured = import.meta.env.VITE_ICEROOT_RELAY ?? "https://api-devnet.iceroot.com/api";
   // In development the page asks its own origin, which Vite forwards to the relay (vite.config.ts).
   const url = import.meta.env.DEV ? `${location.origin}/relay${new URL(configured).pathname}` : configured;
   const profile = profiles.idDevnet({ relays: [url], ...savedPin() });

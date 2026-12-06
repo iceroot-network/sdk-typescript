@@ -23,7 +23,7 @@ Save as `transfer.mjs`. The funding account is the development genesis's `genesi
 import { IceRootError, Mnemonic } from "@iceroot-network/sdk";
 import { FeeSchedule, IdBuilder, IdChain, IdKey, IdRelay, Root, profiles } from "@iceroot-network/sdk/id";
 
-const relayUrl = process.env.ICEROOT_RELAY ?? "http://127.0.0.1:27669/api";
+const relayUrl = process.env.ICEROOT_RELAY ?? "https://api-devnet.iceroot.com/api";
 const fundingPhrase = process.env.FUNDING_PHRASE;
 if (!fundingPhrase) throw new Error("Set FUNDING_PHRASE to the development genesis phrase.");
 

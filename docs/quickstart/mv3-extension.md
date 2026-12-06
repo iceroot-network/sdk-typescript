@@ -156,7 +156,7 @@ The sandbox answers one operation, `sign`. It is described a transfer as plain d
 <!-- extension/wallet.html -->
 <!doctype html>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' http://127.0.0.1:27669; frame-src 'self'; object-src 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https://api-devnet.iceroot.com; frame-src 'self'; object-src 'none'; base-uri 'none'">
 <title>IceRoot SDK quickstart</title>
 <form id="send">
   <label>Recovery phrase (devnet only) <input id="phrase" type="password" autocomplete="off"></label>
@@ -172,7 +172,7 @@ The sandbox answers one operation, `sign`. It is described a transfer as plain d
 <script src="wallet.js"></script>
 ```
 
-Replace `http://127.0.0.1:27669` with your devnet's origin; the relay must be reachable from the extension page (a relay sends no CORS headers: an extension page with the origin in `host_permissions` can fetch it).
+Replace `https://api-devnet.iceroot.com` with your devnet's origin; the relay must be reachable from the extension page (the public devnet sends CORS headers, but a relay you run yourself does not: an extension page with the origin in `host_permissions` can fetch either).
 
 <!-- sample: plain -->
 ```js
@@ -181,7 +181,7 @@ Replace `http://127.0.0.1:27669` with your devnet's origin; the relay must be re
   "use strict";
   const Id = globalThis.IceRootSdkId;
   const $ = (id) => document.getElementById(id);
-  const RELAY = "http://127.0.0.1:27669/api";
+  const RELAY = "https://api-devnet.iceroot.com/api";
   const frame = $("signer");
   let sequence = 0;
   const pending = new Map();

@@ -44,7 +44,7 @@ const PREFIX = "ICEROOT_E2E_";
 /** Every name the run reads, with what it is for. */
 export const NAMES = Object.freeze({
   MODE: "live (default) or dry: dry never contacts a chain",
-  RELAY: "the relay's URL with its API base path, for example http://127.0.0.1:27669/api (live)",
+  RELAY: "the relay's URL with its API base path, for example https://api-devnet.iceroot.com/api (live)",
   OTHER_RELAYS: "comma-separated URLs of the devnet's other relays; case 1 holds each to the same chain (the gate run names them all)",
   INDEXER: "the indexer's URL with its API base path (live)",
   CHAIN_ID: "the chain id the devnet serves, a decimal number (live)",
