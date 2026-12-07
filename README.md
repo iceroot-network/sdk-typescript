@@ -4,11 +4,11 @@ TypeScript and JavaScript SDK for **IceRoot**, a post-quantum Layer 1 blockchain
 
 Built by compiling the [IceRoot Rust SDK](https://github.com/iceroot-network/sdk-rust) to WebAssembly with a strict TypeScript wrapper. Runs across browsers, Next.js, Vite and React, Tauri webviews, Manifest V3 extensions, and Node 22.
 
-[Website](https://iceroot.com) · [Docs](https://docs.iceroot.com) · [Explorer](https://scan.iceroot.com) · [Downloads](https://iceroot.com/downloads) · [Whitepaper](https://docs.iceroot.com/reference/whitepaper/) · [Support](https://iceroot.com/support)
+[Website](https://iceroot.com) · [Docs](https://docs.iceroot.com) · [Explorer](https://scan.iceroot.com) · [Downloads](https://iceroot.com/downloads) · [Whitepaper](https://docs.iceroot.com/reference/whitepaper/) · [Telegram](https://t.me/monolabs_org) · [Support](https://iceroot.com/support)
 
 **Guides:** [SDK docs](https://docs.iceroot.com/developers/sdk/) · [Concepts](docs/concepts.md) · [Chain formats](docs/id.md) · [Installation](docs/installation.md) · [Development](docs/development.md)
 
-> **Status:** Pre-release. Only the IceRoot devnet profile is supported today, and the API may change before 1.0. The package is not published to npm and no release tarball is published yet; a verified tarball will accompany the first GitHub release.
+> **Status:** Pre-release; the API may change before 1.0 and the package is not published to npm yet. Public devnet (`https://api-devnet.iceroot.com/api`) and the sealed public testnet (`chain_id: 17668`, `tice`, `genesis_hash: 355df584875be7a1f2d5c581afc3e6cb161e70fc9ea114922336139c16a9f454`, `https://api-testnet.iceroot.com/api`, live at height 1 ahead of block production on Friday, 11 December 2026 at 18:00 UTC) are connectable via `profiles.idDevnet(...)`; mainnet remains inactive until launch. A verified tarball will accompany the first GitHub release.
 
 ---
 
@@ -102,7 +102,7 @@ Ownership proofs for Solar addresses (made prior to the IceRoot chain) live stri
 
 ## Documentation, Security & License
 
-- **Documentation:** [SDK documentation](https://docs.iceroot.com/developers/sdk/) · [Repository docs](docs/README.md) · [Concepts](docs/concepts.md) · [Chain formats](docs/id.md)
+- **Documentation:** [SDK documentation](https://docs.iceroot.com/developers/sdk/) · [Repository docs](docs/README.md) · [Concepts](docs/concepts.md) · [Chain formats](docs/id.md) · [Telegram](https://t.me/monolabs_org)
 - **Security:** Report vulnerabilities privately via [SECURITY.md](https://github.com/iceroot-network/.github/blob/prod/SECURITY.md). Do not open public issues for security bugs.
 - **Contributing:** See [CONTRIBUTING.md](https://github.com/iceroot-network/.github/blob/prod/CONTRIBUTING.md) and [Development](docs/development.md). Open pull requests against `dev`.
 - **License:** [Apache-2.0](LICENSE). See [NOTICE](NOTICE) for full Heartwood Core and Solar Core attribution.
