@@ -90,8 +90,8 @@
     "test:webkit": "playwright test --project=webkit",
     "example:build": "node scripts/example.mjs build",
     "example:dev": "node scripts/example.mjs dev",
-    "test:e2e": "make sdk-3b-e2e",
-    "test:e2e:dry": "make sdk-3b-e2e-dry"
+    "test:e2e": "make e2e",
+    "test:e2e:dry": "make e2e-dry"
   },
   "devDependencies": {
     "@noble/curves": "2.4.0",

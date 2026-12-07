@@ -1,5 +1,5 @@
 // The end-to-end run in Chromium (page.js), through the browser build of the package. Run by the
-// Makefile's sdk-3b-e2e target, which has built the package and chosen the artifacts directory:
+// Makefile's e2e target, which has built the package and chosen the artifacts directory:
 //
 //   ICEROOT_E2E_ENV_FILE=... ICEROOT_E2E_ARTIFACTS=... npx playwright test -c playwright.e2e.config.ts
 //

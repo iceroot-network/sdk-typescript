@@ -671,12 +671,12 @@ test("the live target refuses to start without an environment and the plan print
       delete clean[name];
     }
   }
-  const refused = spawnSync("make", ["sdk-3b-e2e"], { cwd: root, encoding: "utf8", env: clean });
+  const refused = spawnSync("make", ["e2e"], { cwd: root, encoding: "utf8", env: clean });
   assert.equal(refused.status, 2, refused.stdout + refused.stderr);
   assert.match(refused.stderr, /no environment/);
   const directory = mkdtempSync(join(tmpdir(), "e2e-make-"));
   try {
-    const plan = spawnSync("make", ["sdk-3b-e2e-plan", `E2E_ARTIFACTS=${directory}`], {
+    const plan = spawnSync("make", ["e2e-plan", `E2E_ARTIFACTS=${directory}`], {
       cwd: root,
       encoding: "utf8",
       env: { ...clean, ...LIVE },
@@ -686,12 +686,12 @@ test("the live target refuses to start without an environment and the plan print
     assert.match(plan.stdout, /chromium/);
     assert.match(plan.stdout, /--features e2e --test e2e/);
     assert.match(plan.stdout, /27668/);
-    const names = spawnSync("make", ["sdk-3b-e2e-env"], { cwd: root, encoding: "utf8", env: clean });
+    const names = spawnSync("make", ["e2e-env"], { cwd: root, encoding: "utf8", env: clean });
     assert.match(names.stdout, /ICEROOT_E2E_GENESIS_HASH/);
     // The gate target is always live: a mode of dry in the environment file does not make it a dry run.
     const file = join(directory, "dry.env");
     writeFileSync(file, `${Object.entries(LIVE).map(([name, value]) => `${name}=${value}`).join("\n")}\nICEROOT_E2E_MODE=dry\n`);
-    const target = spawnSync("make", ["-n", "sdk-3b-e2e", `E2E_ENV=${file}`, `E2E_ARTIFACTS=${directory}`], { cwd: root, encoding: "utf8", env: clean });
+    const target = spawnSync("make", ["-n", "e2e", `E2E_ENV=${file}`, `E2E_ARTIFACTS=${directory}`], { cwd: root, encoding: "utf8", env: clean });
     assert.match(target.stdout, /ICEROOT_E2E_MODE=live .*test\/e2e\/run\.mjs/);
     // Even then the process wins over the file: the run's settings are live.
     assert.equal(settingsFrom({ ICEROOT_E2E_MODE: "live" }, { ...readEnvironmentFile(file) }).live, true);

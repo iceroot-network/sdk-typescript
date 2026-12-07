@@ -53,7 +53,7 @@ npm run test:webkit    # WebKit (install WebKit first: npx playwright install we
 |---|---|
 | Node 22 | The Node build; the browser build with `init(bytes)`; the classic-script builds and embedded bytes in an isolated scope with `initSync`; the two modules, each loaded alone; the chain's formats, sign-in and indexer; the vote library and the keystore; no secret left in the modules' memory |
 | Chromium and macOS WebKit | The browser build fetched by URL under `script-src 'self' 'wasm-unsafe-eval'`: the core module and the ID module, each alone, and the core page refused without `'wasm-unsafe-eval'` |
-| The end-to-end run | `make sdk-3b-e2e` against a devnet, or `make sdk-3b-e2e-dry` against recorded answers: sixteen cases in Node, Chromium and native Rust, one verdict ([the end-to-end run](e2e.md)); `npm run test:node` tests the harness itself without a chain |
+| The end-to-end run | `make e2e` against a devnet, or `make e2e-dry` against recorded answers: sixteen cases in Node, Chromium and native Rust, one verdict ([the end-to-end run](e2e.md)); `npm run test:node` tests the harness itself without a chain |
 | Signatures made in WebAssembly | `check:signatures`: ten transactions signed in the module (the three transactions of the vectors check, one by a key the module generated, five carrying a proof of possession for each role, one in the genesis block) are read by Heartwood's decoder and every signature and proof is verified by Heartwood's verifier in native Rust |
 
 ### Continuous integration
