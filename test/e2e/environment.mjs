@@ -1,4 +1,4 @@
-// The environment of the end-to-end run (`make sdk-3b-e2e`), read from variables and from one
+// The environment of the end-to-end run (`make e2e`), read from variables and from one
 // environment file, and the settings that follow from it.
 //
 // A file is `NAME=value` lines (`#` starts a comment). A variable already set in the process wins

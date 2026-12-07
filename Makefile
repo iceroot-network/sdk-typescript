@@ -1,9 +1,9 @@
 # The end-to-end run of the SDK against a devnet of the IceRoot chain (docs/e2e.md).
 #
-#   make sdk-3b-e2e E2E_ENV=build/e2e.env       the live run: Node, Chromium, native Rust, the verdict
-#   make sdk-3b-e2e-plan E2E_ENV=...            print what the live run would do, run nothing
-#   make sdk-3b-e2e-dry                         the dry run: recorded answers, no chain; never a gate result
-#   make sdk-3b-e2e-env                         print the names the environment takes
+#   make e2e E2E_ENV=build/e2e.env       the live run: Node, Chromium, native Rust, the verdict
+#   make e2e-plan E2E_ENV=...            print what the live run would do, run nothing
+#   make e2e-dry                         the dry run: recorded answers, no chain; never a gate result
+#   make e2e-env                         print the names the environment takes
 #
 # The environment is one file (test/e2e/e2e.env.template is the template) and/or variables named
 # ICEROOT_E2E_*. The live run refuses to start without it, prints what it will run, and exits
@@ -29,25 +29,25 @@ ifneq ($(strip $(E2E_ENV)),)
 export ICEROOT_E2E_ENV_FILE := $(E2E_ENV)
 endif
 
-.PHONY: sdk-3b-e2e sdk-3b-e2e-plan sdk-3b-e2e-dry sdk-3b-e2e-env
+.PHONY: e2e e2e-plan e2e-dry e2e-env
 
 # The live run needs an environment: a file, or at least the relay in the variables. The target is always
 # live: a mode set to dry in the environment file does not turn it into a dry run.
-sdk-3b-e2e:
+e2e:
 	@if [ -z "$(E2E_ENV)" ] && [ -z "$$ICEROOT_E2E_RELAY" ]; then \
-	  echo "sdk-3b-e2e: no environment. Copy test/e2e/e2e.env.template, fill it in and run" >&2; \
-	  echo "  make sdk-3b-e2e E2E_ENV=<file>      (or set the ICEROOT_E2E_* variables; make sdk-3b-e2e-env lists them)" >&2; \
+	  echo "e2e: no environment. Copy test/e2e/e2e.env.template, fill it in and run" >&2; \
+	  echo "  make e2e E2E_ENV=<file>      (or set the ICEROOT_E2E_* variables; make e2e-env lists them)" >&2; \
 	  exit 2; \
 	fi
 	ICEROOT_E2E_MODE=live $(NODE) test/e2e/run.mjs
 
-sdk-3b-e2e-plan:
+e2e-plan:
 	@ICEROOT_E2E_MODE=$${ICEROOT_E2E_MODE:-live} $(NODE) test/e2e/run.mjs --print
 
 # The dry run: no chain is contacted. The recorded answers of the specification stand in; every step
 # that needs a chain is NOT RUN, and the summary says so.
-sdk-3b-e2e-dry:
+e2e-dry:
 	ICEROOT_E2E_MODE=dry ICEROOT_E2E_PHRASE_FILE=$${ICEROOT_E2E_PHRASE_FILE:-test/vectors/id/devnet-fixtures/devnet-phrase.txt} $(NODE) test/e2e/run.mjs
 
-sdk-3b-e2e-env:
+e2e-env:
 	@$(NODE) -e 'import("./test/e2e/environment.mjs").then((m) => { for (const [name, text] of Object.entries(m.NAMES)) console.log("ICEROOT_E2E_" + name.padEnd(20) + text); })'

@@ -51,7 +51,7 @@ A devnet started from the development genesis funds three accounts and registers
 
 | Index | Label | Holds |
 |---|---|---|
-| 0 | `team-placeholder-1` | a funded account |
+| 0 | `team-placeholder-1` | a funded account (genesis fixture label in `devnet-seeds.json`) |
 | 1 | `genesis-1` | a funded account |
 | 2 | `genesis-2` | a funded account |
 | 3 to 55 | the accounts of the 53 validators | the validators' own accounts; their consensus and node keys are the seeds in `devnet-seeds.json` |
