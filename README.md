@@ -1,14 +1,20 @@
-# IceRoot SDK (TypeScript)
+# IceRoot SDK for TypeScript
 
-The IceRoot SDK for TypeScript and JavaScript is the SDK's Rust crates compiled to WebAssembly with a typed wrapper, for the IceRoot network's own chain. It runs in browsers, Next.js, Vite and React, Tauri webviews, Manifest V3 extensions and Node.
+TypeScript and JavaScript SDK for **IceRoot**, a post-quantum Layer 1 blockchain for digital asset continuity using **ML-DSA-65 (FIPS 204)** signatures, **Bech32m** (`ice` / `tice`) addresses, **QDPoS** validator voting, and **Seedbed** fixed-supply native assets.
 
-## Status
+Built by compiling the [IceRoot Rust SDK](https://github.com/iceroot-network/sdk-rust) to WebAssembly with a strict TypeScript wrapper. Runs across browsers, Next.js, Vite and React, Tauri webviews, Manifest V3 extensions, and Node 22.
 
-> Pre-release. Only the IceRoot network's own chain (the devnet profile) is supported today. The API may change before 1.0. The package is not published to npm, and no release is available yet. A release tarball will be attached to the first GitHub release.
+[Website](https://iceroot.com) · [Docs](https://docs.iceroot.com) · [Explorer](https://scan.iceroot.com) · [Downloads](https://iceroot.com/downloads) · [Whitepaper](https://docs.iceroot.com/reference/whitepaper/) · [Support](https://iceroot.com/support)
 
-## Install
+**Guides:** [SDK docs](https://docs.iceroot.com/developers/sdk/) · [Concepts](docs/concepts.md) · [Chain formats](docs/id.md) · [Installation](docs/installation.md) · [Development](docs/development.md)
 
-Build from source today. First install the tools listed in [Development](docs/development.md#building-from-source), including Rust, wasm-bindgen and a wasm32-capable clang. Check out both repositories beside each other:
+> **Status:** Pre-release. Only the IceRoot devnet profile is supported today, and the API may change before 1.0. The package is not published to npm and no release tarball is published yet; a verified tarball will accompany the first GitHub release.
+
+---
+
+## Install (From Source)
+
+Install the build prerequisites listed in [Development](docs/development.md#building-from-source) (Rust, `wasm-bindgen`, and a `wasm32`-capable `clang`), then clone both repositories beside each other and pack a local tarball:
 
 <!-- sample: plain -->
 ```sh
@@ -21,11 +27,13 @@ npm run pack
 npm install ../sdk-typescript/build/pack/iceroot-network-sdk-0.1.0.tgz
 ```
 
-The release install line will follow the first release. The v0.1.0 download URL is not available yet. See [Installation](docs/installation.md) for package layouts and download verification.
+The release install command will follow the first tagged release; no `v0.1.0` download URL exists yet. See [Installation](docs/installation.md) for package layouts and download verification.
+
+---
 
 ## Quickstart
 
-Create a recovery phrase, derive an account from it and write its address. Keep the recovery phrase safe and out of logs.
+Generate a recovery phrase, derive an ML-DSA-65 account key, print its Bech32m `tice` address, and release native memory. Keep the recovery phrase safe and out of logs.
 
 <!-- sample: verified 0.1.0 -->
 ```ts
@@ -44,39 +52,57 @@ try {
 }
 ```
 
-## Entry points
+---
 
-| Entry | Build | How it loads |
-|---|---|---|
-| `@iceroot-network/sdk` in Node 22 | `dist/node` | Synchronously, when imported |
-| `@iceroot-network/sdk` in browsers and bundlers | `dist/web` | `await init()` fetches `iceroot_sdk_bg.wasm` next to the build; `init(source)` takes a URL, a `Response` or bytes instead |
-| `@iceroot-network/sdk/vote`, `@iceroot-network/sdk/keystore`, `@iceroot-network/sdk/id` | `dist/node`, `dist/web` | The vote library and the keystore load the core module; the ID entry loads the ID module (`initId()`) |
-| `@iceroot-network/sdk/iife` | `dist/iife/iceroot-sdk.js` | A classic script that defines one global, `IceRootSdk`, with the vote library and the keystore as `IceRootSdk.vote` and `IceRootSdk.keystore` |
-| `@iceroot-network/sdk/iife/bytes` | `dist/iife/iceroot-sdk-bytes.js` | A classic script that defines `IceRootSdkWasmBytes`, the module as bytes, for `IceRootSdk.initSync(IceRootSdkWasmBytes)` where fetching is not possible |
-| `@iceroot-network/sdk/iife/id`, `@iceroot-network/sdk/iife/id-bytes` | `dist/iife/iceroot-sdk-id.js`, `dist/iife/iceroot-sdk-id-bytes.js` | The classic script of the IceRoot chain's formats, which defines the global `IceRootSdkId` (`IceRootSdkId.initId()` fetches `iceroot-sdk-id_bg.wasm` next to the script), and its module as bytes (`IceRootSdkIdWasmBytes`) |
-| `@iceroot-network/sdk/wasm`, `@iceroot-network/sdk/wasm/id` | `dist/web/iceroot_sdk_bg.wasm`, `dist/web/iceroot_sdk_id_bg.wasm` | The modules themselves, for hosts that serve them elsewhere |
-| `@iceroot-network/sdk/tauri`, `/tauri/vote`, `/tauri/keystore` | `dist/tauri` | Calls the native plugin through Tauri IPC. `await init()` checks plugin access. `IdWallet` drafts and signs with keys held by the plugin |
+## Package Entry Points
 
-Each WebAssembly module is the same in all the builds (web, Node, classic script); `dist/SHA256SUMS` lists every file.
+| Entry Point | Build | Loading Behavior |
+| --- | --- | --- |
+| `@iceroot-network/sdk` (Node 22) | `dist/node` | Loads synchronously on import |
+| `@iceroot-network/sdk` (browsers & bundlers) | `dist/web` | `await init()` fetches `iceroot_sdk_bg.wasm` alongside the build (`init(source)` accepts a URL, `Response`, or bytes) |
+| `@iceroot-network/sdk/vote`, `/keystore`, `/id` | `dist/node`, `dist/web` | Vote library and keystore load the core module; `/id` loads the IceRoot chain module (`initId()`) |
+| `@iceroot-network/sdk/iife` | `dist/iife/iceroot-sdk.js` | Classic script exposing global `IceRootSdk` (with `IceRootSdk.vote` and `IceRootSdk.keystore`) |
+| `@iceroot-network/sdk/iife/bytes` | `dist/iife/iceroot-sdk-bytes.js` | Classic script exposing `IceRootSdkWasmBytes` for `IceRootSdk.initSync(IceRootSdkWasmBytes)` when fetching is unavailable |
+| `@iceroot-network/sdk/iife/id`, `/iife/id-bytes` | `dist/iife/iceroot-sdk-id.js`, `iceroot-sdk-id-bytes.js` | Classic script exposing global `IceRootSdkId` (`IceRootSdkId.initId()`) and embedded bytes (`IceRootSdkIdWasmBytes`) |
+| `@iceroot-network/sdk/wasm`, `/wasm/id` | `dist/web/iceroot_sdk_bg.wasm`, `iceroot_sdk_id_bg.wasm` | Raw WebAssembly binaries for custom hosting |
+| `@iceroot-network/sdk/tauri`, `/tauri/vote`, `/tauri/keystore` | `dist/tauri` | Calls the native Rust Tauri plugin over IPC (`await init()` checks plugin access; `IdWallet` drafts and signs natively) |
 
-The size check limits the core WebAssembly module to 450 KiB gzipped and the ID module to a budget of its own, set in `scripts/check-size.mjs`.
+Every build variant shares identical WebAssembly modules (`dist/SHA256SUMS` records every file). The size guard (`scripts/check-size.mjs`) enforces a 450 KiB gzipped ceiling on the core WebAssembly module and a dedicated budget on the ID module.
 
-## The legacy proof package
+---
 
-The ownership proofs of Solar addresses, for proofs made before the IceRoot chain, are a separate package, [`@iceroot-network/sdk-legacy`](legacy/README.md), built from this repository (`legacy/`). It is the only IceRoot package with the classical curve code and C code; this package, `@iceroot-network/sdk`, holds none of it. Read [the legacy page](docs/legacy.md) before installing it.
+## Development Checks
 
-## Documentation
+| Command | Purpose |
+| --- | --- |
+| `npm run build` | Build WebAssembly and TypeScript entry points |
+| `npm run check` | Verify docs, TypeScript samples, declarations, bundle sizes, vectors, differential parity, signatures, and notices |
+| `npm test` | Run Rust, Node, Chromium browser, and legacy package tests |
 
-Read the [SDK documentation](https://docs.iceroot.com/developers/sdk) or browse the repository's [docs folder](docs/README.md). Start with [Concepts](docs/concepts.md), then [the IceRoot chain's formats](docs/id.md).
+---
 
-## Security
+## Isolated Legacy Proof Package
 
-Report vulnerabilities using the [security policy](https://github.com/iceroot-network/.github/blob/prod/SECURITY.md). Do not open public issues for vulnerabilities.
+Ownership proofs for Solar addresses (made prior to the IceRoot chain) live strictly in a separate package, [`@iceroot-network/sdk-legacy`](legacy/README.md), built from `legacy/`. It is the only IceRoot package containing classical curve and C code; `@iceroot-network/sdk` contains none of it. Read [the legacy guide](docs/legacy.md) before installing it.
 
-## Contributing
+---
 
-See [Contributing](https://github.com/iceroot-network/.github/blob/prod/CONTRIBUTING.md). Pull requests go against `dev`. Build, test and release instructions are in [Development](docs/development.md).
+## IceRoot Ecosystem
 
-## Licence
+| Repository | Description |
+| --- | --- |
+| [heartwood-core](https://github.com/iceroot-network/heartwood-core) | Rust node implementation for IceRoot |
+| [desktop-wallet](https://github.com/iceroot-network/desktop-wallet) | Non-custodial post-quantum desktop wallet with native Rust ML-DSA-65 signing |
+| [sdk-rust](https://github.com/iceroot-network/sdk-rust) | Rust SDK core (source of the WebAssembly core) |
+| [sdk-typescript](https://github.com/iceroot-network/sdk-typescript) | TypeScript / JavaScript WebAssembly SDK (this repository) |
+| [sdk-go](https://github.com/iceroot-network/sdk-go) | Pure-Go SDK embedding the Rust WebAssembly core |
+| [programs](https://github.com/iceroot-network/programs) | Public community programs, security bounty record, monthly statements, and payout bindings |
 
-Licensed under [Apache-2.0](LICENSE). See [NOTICE](NOTICE) for the full Heartwood Core notice and its Solar Core credit.
+---
+
+## Documentation, Security & License
+
+- **Documentation:** [SDK documentation](https://docs.iceroot.com/developers/sdk/) · [Repository docs](docs/README.md) · [Concepts](docs/concepts.md) · [Chain formats](docs/id.md)
+- **Security:** Report vulnerabilities privately via [SECURITY.md](https://github.com/iceroot-network/.github/blob/prod/SECURITY.md). Do not open public issues for security bugs.
+- **Contributing:** See [CONTRIBUTING.md](https://github.com/iceroot-network/.github/blob/prod/CONTRIBUTING.md) and [Development](docs/development.md). Open pull requests against `dev`.
+- **License:** [Apache-2.0](LICENSE). See [NOTICE](NOTICE) for full Heartwood Core and Solar Core attribution.
