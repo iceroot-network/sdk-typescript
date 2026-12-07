@@ -37,9 +37,9 @@ test("the published build has no memory seam", async () => {
 });
 
 test("a released Solar key leaves no copy of the key", () => {
-  const passphrase = "a solar passphrase for proofs 8e41";
-  const secret = createHash("sha256").update(passphrase).digest();
-  const key = testLegacy.SolarKey.fromPassphrase(encode(passphrase));
+  const input = "a solar passphrase for proofs 8e41";
+  const secret = createHash("sha256").update(input).digest();
+  const key = testLegacy.SolarKey.fromPassphrase(encode(input));
   assert.equal(occurrences(secret, testLegacy), 1, "held once, in its handle");
   const message = testLegacy.OwnershipProof.build({
     address: key.address,
@@ -51,5 +51,5 @@ test("a released Solar key leaves no copy of the key", () => {
   assert.equal(occurrences(secret, testLegacy), 1);
   key.release();
   assert.equal(occurrences(secret, testLegacy), 0);
-  assert.equal(occurrences(encode(passphrase), testLegacy), 0);
+  assert.equal(occurrences(encode(input), testLegacy), 0);
 });

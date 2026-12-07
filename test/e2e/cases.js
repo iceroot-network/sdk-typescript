@@ -874,10 +874,15 @@
 
     function freshName() {
       var letters = "abcdefghijklmnopqrstuvwxyz";
-      var bytes = crypto.getRandomValues(new Uint8Array(12));
+      var buf = new Uint8Array(16);
       var name = "e";
-      for (var i = 0; i < 11; i += 1) {
-        name += letters[bytes[i] % 26];
+      while (name.length < 12) {
+        crypto.getRandomValues(buf);
+        for (var i = 0; i < buf.length && name.length < 12; i += 1) {
+          if (buf[i] < 234) {
+            name += letters[Math.floor(buf[i] / 9)];
+          }
+        }
       }
       return name;
     }

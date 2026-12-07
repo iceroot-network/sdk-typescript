@@ -115,7 +115,11 @@ function checkRelays(relays: readonly string[]): string[] {
       });
     }
     // Route paths are appended to the relay URL, which includes the API base path.
-    return relay.replace(/\/+$/, "");
+    let end = relay.length;
+    while (end > 0 && relay.charCodeAt(end - 1) === 47) {
+      end -= 1;
+    }
+    return relay.slice(0, end);
   });
 }
 

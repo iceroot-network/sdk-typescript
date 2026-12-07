@@ -218,7 +218,7 @@ test("a console error that is not listed fails the check, naming the case and st
   ]) {
     const { step } = verdict([started(7, "a step of case 7"), refused(SUBMIT, text)]);
     assert.equal(step.status, "FAIL", text);
-    assert.match(step.detail, new RegExp(`^1 error\\(s\\) not expected by their case: case 7, step "a step of case 7": console: ${text.replace(/[()]/g, "\\$&")}`));
+    assert.ok(step.detail.startsWith(`1 error(s) not expected by their case: case 7, step "a step of case 7": console: ${text}`), step.detail);
   }
   // In the right case and step of each entry, at the right address, another status or another text is not
   // the listed one: the entry is the whole text, not a prefix of it.
@@ -247,7 +247,7 @@ test("a console error that is not listed fails the check, naming the case and st
 test("a listed console error in another case or another step fails: the entry is tied to its case and its step", () => {
   const wrongCase = verdict([started(5, FEE.step), refused()]);
   assert.equal(wrongCase.step.status, "FAIL");
-  assert.match(wrongCase.step.detail, new RegExp(`case 5, step "${FEE.step}": console: ${REFUSED_422.replace(/[()]/g, "\\$&")}`));
+  assert.ok(wrongCase.step.detail.includes(`case 5, step "${FEE.step}": console: ${REFUSED_422}`), wrongCase.step.detail);
   // The right case, another step of it.
   assert.equal(verdict([started(4, "a transfer to one recipient with a memo"), refused()]).step.status, "FAIL");
   // The step of one entry with the case of another.
