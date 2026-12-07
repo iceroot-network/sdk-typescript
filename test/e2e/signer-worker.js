@@ -1,37 +1,34 @@
-// The second WebAssembly instance of the Chromium end-to-end test: a worker served with
-// connect-src 'none', so it can sign but never reach the network, as a Manifest V3 sandbox page.
-// It loads the classic-script build and the module's embedded bytes, as such a page does.
+// The second WebAssembly instance of the Chromium run: a module worker served with no network
+// access (connect-src 'none' through default-src 'none'), as a Manifest V3 sandbox page. The page
+// fetches the id module's bytes and hands them over; the worker is then described transfers to sign.
 //
-// Messages: { id, request: { draft, profile, phrase, account, index } } signs the serialized draft
-// with the account of the phrase and answers { signed, lines }; { id, request: { probe: url } }
-// answers { fetched } after trying to fetch the URL.
+// Messages: { id, request: { init: bytes } } loads the module; { id, request: { sign: description } }
+// answers { id, payload, hex }; { id, request: { probe: url } } answers { fetched } after trying to
+// fetch the URL (the answer is false when the worker has no network).
 
-/* global IceRootSdk, IceRootSdkWasmBytes */
-importScripts("/dist/iife/iceroot-sdk.js", "/dist/iife/iceroot-sdk-bytes.js");
-IceRootSdk.initSync(IceRootSdkWasmBytes);
+import * as id from "/dist/web/id.js";
+import { makeSigner } from "/test/e2e/signer.mjs";
 
-self.onmessage = async ({ data: { id, request } }) => {
+let sign;
+
+self.onmessage = async ({ data: { id: number, request } }) => {
   try {
-    if (request.probe !== undefined) {
+    if (request.init !== undefined) {
+      await id.initId(request.init);
+      sign = makeSigner(id);
+      self.postMessage({ id: number, result: { ready: true } });
+    } else if (request.probe !== undefined) {
       let fetched = true;
       try {
-        await fetch(request.probe);
+        await fetch(request.probe, { method: "POST" });
       } catch {
         fetched = false;
       }
-      self.postMessage({ id, result: { fetched } });
-      return;
-    }
-    const { draft, profile, phrase, account, index } = request;
-    const received = IceRootSdk.Draft.deserialize(draft, profile);
-    const key = IceRootSdk.Keys.fromPhrase(phrase, profile, { account, index });
-    try {
-      const signed = received.sign(key);
-      self.postMessage({ id, result: { signed: signed.serialize(), lines: received.summary.lines } });
-    } finally {
-      key.release();
+      self.postMessage({ id: number, result: { fetched } });
+    } else {
+      self.postMessage({ id: number, result: await sign(request.sign) });
     }
   } catch (error) {
-    self.postMessage({ id, error: `${error.code ?? error.name}: ${error.message}` });
+    self.postMessage({ id: number, error: `${error.code ?? error.name}: ${error.message}` });
   }
 };

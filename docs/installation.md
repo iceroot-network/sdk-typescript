@@ -5,7 +5,8 @@ The first release will be on GitHub. No release is available yet. Each release w
 | Asset | What it is |
 |---|---|
 | `iceroot-network-sdk-<version>.tgz` | The npm package, with the WebAssembly module already built |
-| `iceroot_sdk_bg.wasm`, `iceroot-sdk-bytes.js` | The WebAssembly module, and the same module as an embedded byte array, on their own for hosts that serve them separately |
+| `iceroot_sdk_bg.wasm`, `iceroot-sdk-bytes.js` | The core WebAssembly module, and the same module as an embedded byte array, on their own for hosts that serve them separately |
+| `iceroot_sdk_id_bg.wasm`, `iceroot-sdk-id-bytes.js` | The ID WebAssembly module (the IceRoot chain's own formats), and the same module as an embedded byte array, on their own for hosts that serve them separately |
 | `SHA256SUMS` | SHA-256 of each asset above |
 | Release notes | The `heartwood-crypto` version the release contains, the profiles and backends it supports, and the changes |
 
@@ -37,7 +38,7 @@ Imports use the package name, exactly as they will after the package reaches the
 
 <!-- sample: verified 0.1.0 -->
 ```ts
-import { init, connect, profiles } from "@iceroot-network/sdk";
+import { init, profiles } from "@iceroot-network/sdk";
 ```
 
 ### Check what you installed
@@ -61,30 +62,37 @@ Replace the version in both places of the URL and run `npm install` again. Read 
 
 | Import | Use it for |
 |---|---|
-| `@iceroot-network/sdk` | Everything. Node picks the Node build through the `node` export condition; browsers and bundlers get the web build |
+| `@iceroot-network/sdk` | The profile, recovery phrases and the errors. Node picks the Node build through the `node` export condition; browsers and bundlers get the web build |
 | `@iceroot-network/sdk/vote` | The vote selection library: the four vote modes, `check`, `split` and `validateVote` ([Vote selection](vote.md)) |
 | `@iceroot-network/sdk/keystore` | The keystore: a recovery phrase encrypted under a password ([Keystore](keystore.md)) |
-| `@iceroot-network/sdk/ownership` | Ownership proofs of Solar addresses, for the Legacy Signer and the services that check its proofs ([Ownership proofs](ownership.md)) |
-| `@iceroot-network/sdk/iife` | A classic script for pages without a bundler. It defines the global `IceRootSdk`, with the vote library, the keystore and the ownership proofs as its namespaces `vote`, `keystore` and `ownership` |
-| `@iceroot-network/sdk/iife/bytes` | The WebAssembly module as an embedded byte array (global `IceRootSdkWasmBytes`), for contexts that cannot fetch a file: a Manifest V3 sandbox page or service worker |
-| `@iceroot-network/sdk/wasm` | The `.wasm` file of the web build, for hosts that serve it from their own location and pass its URL to `init` |
-| `@iceroot-network/sdk/tauri` | The same interface backed by the native Tauri plugin, `tauri-plugin-iceroot` of sdk-rust, for Tauri apps: keys, signing, the keystore and node requests in Rust; the calls that compute return promises. `@iceroot-network/sdk/tauri/vote`, `/tauri/keystore` and `/tauri/ownership` are its vote library, keystore and ownership proofs ([Tauri quickstart](quickstart/tauri.md)) |
+| `@iceroot-network/sdk/id` | The IceRoot chain's own formats: ML-DSA-65 keys, Bech32m addresses, ROOT amounts, its transactions and the node API of version 2 ([The IceRoot chain's formats](id.md)). It has its own WebAssembly module, loaded by `initId()` in browsers and bundlers and not by the root's `init()`; an application that does not import it never fetches it |
+| `@iceroot-network/sdk/iife` | A classic script for pages without a bundler. It defines the global `IceRootSdk`, with the vote library and the keystore as its namespaces `vote` and `keystore` |
+| `@iceroot-network/sdk/iife/bytes` | The core WebAssembly module as an embedded byte array (global `IceRootSdkWasmBytes`), for contexts that cannot fetch a file: a Manifest V3 sandbox page or service worker |
+| `@iceroot-network/sdk/iife/id`, `@iceroot-network/sdk/iife/id-bytes` | The classic script of the IceRoot chain's formats (global `IceRootSdkId`, loaded by `IceRootSdkId.initId()`) and its WebAssembly module as an embedded byte array (global `IceRootSdkIdWasmBytes`) |
+| `@iceroot-network/sdk/wasm`, `@iceroot-network/sdk/wasm/id` | The `.wasm` files of the core and ID modules, for hosts that serve them from their own location and pass their URLs to `init` and `initId` |
+| `@iceroot-network/sdk/tauri` | The same interface backed by the native Tauri plugin, `tauri-plugin-iceroot` of sdk-rust, for Tauri apps: the recovery phrase, the keystore, the vote library (`/tauri/vote`, `/tauri/keystore`) in Rust; the calls that compute return promises |
+
+The ownership proofs of Solar addresses are not in this package. They are the separate package `@iceroot-network/sdk-legacy`, which carries the secp256k1 code and installs from its own tarball of the same release ([The legacy proof package](legacy.md)).
 
 Files in the tarball, for tools that copy them into an app (some wallets do):
 
 <!-- sample: verified 0.1.0 -->
 ```text
 package/dist/web/index.js              ES module for browsers and bundlers
-package/dist/web/iceroot_sdk_bg.wasm   its WebAssembly module
+package/dist/web/iceroot_sdk_bg.wasm   its WebAssembly module (the core module)
+package/dist/web/id.js                 the entry of the IceRoot chain's formats; it loads iceroot_sdk_id_bg.wasm (the ID module) on initId()
 package/dist/web/vote.js               the vote library's entry (keystore.js likewise); they share chunks/ with index.js
 package/dist/node/index.js             Node build
 package/dist/iife/iceroot-sdk.js       classic script (global IceRootSdk)
-package/dist/iife/iceroot-sdk_bg.wasm  its WebAssembly module (the same module)
+package/dist/iife/iceroot-sdk_bg.wasm  its WebAssembly module (the core module, the same as in dist/web and dist/node)
 package/dist/iife/iceroot-sdk-bytes.js the same module as a byte array (global IceRootSdkWasmBytes)
-package/dist/tauri/index.js            the Tauri entry (vote.js, keystore.js, ownership.js likewise): no WebAssembly
+package/dist/iife/iceroot-sdk-id.js    classic script of the IceRoot chain's formats (global IceRootSdkId)
+package/dist/iife/iceroot-sdk-id_bg.wasm  its WebAssembly module (the ID module)
+package/dist/iife/iceroot-sdk-id-bytes.js the same module as a byte array (global IceRootSdkIdWasmBytes)
+package/dist/tauri/index.js            the Tauri entry (vote.js, keystore.js likewise): no WebAssembly
 ```
 
-How each environment loads the module, and the settings it needs, is in its quickstart: [Node](quickstart/node.md), [Vite and React](quickstart/vite-react.md), [Next.js](quickstart/nextjs.md), [Manifest V3](quickstart/mv3-extension.md) and [Tauri](quickstart/tauri.md).
+How each environment loads a module, and the settings it needs, is in [Concepts](concepts.md#loading-a-module).
 
 ## Rust
 

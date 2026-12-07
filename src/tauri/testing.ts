@@ -1,24 +1,17 @@
 // Entry of the test build of the Tauri entry only: the published package never contains this
-// file. It carries the vote library, the keystore and the ownership proofs as the namespaces
-// `vote`, `keystore` and `ownership`, as the WebAssembly test entry does, and the seams of the
-// plugin's test build (`tauri-plugin-iceroot` with the feature `test-seams`): signatures and
-// proofs with fixed auxiliary bytes, the keystore vectors' salts and nonces, and the constants of
-// the vote library and the keystore.
+// file. It carries the vote library and the keystore as the namespaces `vote` and `keystore`,
+// and the seams of the plugin's test build (`tauri-plugin-iceroot` with the feature
+// `test-seams`): the keystore vectors' salts and nonces, and the constants of the vote library and
+// the keystore.
 
 import { InvalidArgument } from "../errors.js";
 import { messageBytes, toHex } from "../internal/hex.js";
-import { signWith, type Draft, type SignedTransaction } from "./build.js";
 import { pluginHasTestSeams } from "./init.js";
 import { bytesOf, hex, invoke } from "./invoke.js";
-import { keyOf, type Account } from "./keys.js";
-import type { OwnershipProof, SolarKey } from "./ownership.js";
-import { solarKeyOf } from "./solar-keys.js";
-import { proofOf } from "../internal/ownership-args.js";
 
 export * from "./index.js";
 export * as vote from "./vote.js";
 export * as keystore from "./keystore.js";
-export * as ownership from "./ownership.js";
 
 /** Keystore parameters, as the keystore vectors write them. */
 interface VectorParams {
@@ -32,33 +25,6 @@ export const testing = {
   /** Whether the plugin is its test build (`init()` must have run). */
   hasFixedAux(): boolean {
     return pluginHasTestSeams();
-  },
-
-  /** A message signature with these 32 auxiliary bytes instead of random ones, as hex. */
-  async signMessageWithAux(account: Account, message: string | Uint8Array, aux: Uint8Array): Promise<string> {
-    const text = await invoke<string>("seam_key_sign_message_with_aux", {
-      key: keyOf(account),
-      message: toHex(messageBytes(message)),
-      aux: hex(aux, "the auxiliary bytes"),
-    });
-    return (JSON.parse(text) as { signature: string }).signature;
-  },
-
-  /** `draft` signed with these 32 auxiliary bytes for every signature instead of random ones. */
-  async signDraftWithAux(draft: Draft, account: Account, aux: Uint8Array, secondKey?: Account): Promise<SignedTransaction> {
-    const auxHex = hex(aux, "the auxiliary bytes");
-    return signWith(draft, account, secondKey, (args) => invoke("seam_draft_sign_with_aux", { ...args, aux: auxHex }));
-  },
-
-  /** An ownership proof of `message` signed with `key` and these 32 auxiliary bytes, at `nowMs`. */
-  async signProofWithAux(key: SolarKey, message: string, nowMs: number, aux: Uint8Array): Promise<OwnershipProof> {
-    const json = await invoke<string>("seam_proof_key_sign_with_aux", {
-      key: solarKeyOf(key),
-      message,
-      nowMs,
-      aux: hex(aux, "the auxiliary bytes"),
-    });
-    return proofOf(json);
   },
 
   /** The module's memory: there is none with the plugin. */

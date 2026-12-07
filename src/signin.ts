@@ -1,22 +1,16 @@
 /**
- * Sign-in challenges, version 1.
+ * The shapes of a sign-in challenge.
  *
- * A website asks a wallet to sign a challenge message; the wallet checks it with `SignIn.parse`
- * before it asks the holder and signs it with `SignIn.sign`, which checks it again where the key
- * signs, and the website's server builds it with `SignIn.build` and checks it again before it
- * verifies the signature. Both sides call the same code in the SDK's Rust core, so they cannot
- * disagree. `Messages.sign` refuses sign-in text with `InvalidArgument`, including a lapsed
- * challenge or another network's: any text the sign-in parser accepts for some network, origin,
- * account and time.
+ * A website asks a wallet to sign a challenge message; the wallet checks it before it asks the
+ * holder and signs it where the key is held, and the website's server builds it and checks it
+ * again before it verifies the signature. The functions are `IdSignIn` in
+ * `@iceroot-network/sdk/id`. A plain message signature refuses sign-in text with
+ * `InvalidArgument`, including a lapsed challenge: any text the sign-in parser accepts, of
+ * version 1 or version 2, for some network, origin, account and time.
  *
  * @module
  */
 
-import { call, parse } from "./internal/bindings.js";
-import { expectedWire, fieldsFromWire, requestWire, signingWire } from "./internal/signin-args.js";
-import { keyHandleOf, type Account } from "./keys.js";
-import type { MessageSignature } from "./messages.js";
-import { profileHandleOf, type ProfileSource } from "./profiles.js";
 import type { Hex } from "./types.js";
 
 /** What a server puts in a new sign-in message. */
@@ -76,42 +70,3 @@ export interface SignInSigning {
   /** The current time. */
   readonly now: Date;
 }
-
-/** Building, checking and signing sign-in challenges. */
-export const SignIn = {
-  /** The twelve-line sign-in message of `request` on the network of `source`, for a server. */
-  build(request: SignInRequest, source: ProfileSource): string {
-    const profile = profileHandleOf(source);
-    const json = requestWire(request);
-    return call((module) => module.buildSignIn(profile, json));
-  },
-
-  /**
-   * The fields of the sign-in `message` on the network of `source`, after every check: the fixed
-   * lines, a secure origin with `URI` its `/login`, the network, the forms of the key, address and
-   * nonce, that the address is the key's, the expected origin, public key and address, and the
-   * times. A message that fails a check throws `InvalidSignIn` with the reason in
-   * `details.reason`; a missing expected field throws `InvalidArgument`.
-   */
-  parse(message: string, source: ProfileSource, expected: SignInExpectations): SignInFields {
-    const profile = profileHandleOf(source);
-    const { json, now } = expectedWire(expected);
-    return fieldsFromWire(call((module) => module.parseSignIn(profile, message, json, now)));
-  },
-
-  /**
-   * Signs the sign-in `message` with the key of `account`, for the page of `signing.origin`, at
-   * `signing.now`. The message is checked first, as `SignIn.parse` checks it, against that origin
-   * and the account's own public key and address, and signed only if every check passes: a
-   * challenge a page of another origin relays, one made for another account and a lapsed one are
-   * refused with `InvalidSignIn` and the reason in `details.reason`. A missing origin, an invalid
-   * time or a message that is not text is `InvalidArgument`. Sign a website's sign-in message
-   * this way. `Messages.sign` refuses any text the sign-in parser accepts with `InvalidArgument`,
-   * including a lapsed challenge or another network's.
-   */
-  sign(account: Account, message: string, signing: SignInSigning): MessageSignature {
-    const handle = keyHandleOf(account);
-    const args = signingWire(message, signing);
-    return Object.freeze(parse<MessageSignature>(call(() => handle.signSignIn(args.message, args.origin, args.now))));
-  },
-} as const;

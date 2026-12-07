@@ -4,9 +4,7 @@
  * Argon2id has the memory of the platform's preset (`"desktop"`: 256 MiB, `"mobile"`: 128 MiB)
  * and runs off the webview's thread.
  *
- * To open an account, prefer `Keys.fromKeystore` of `@iceroot-network/sdk/tauri`: it decrypts the
- * keystore and derives the key in the plugin, so the phrase never enters the webview. `decrypt`
- * gives the phrase to the page, for showing it to the holder.
+ * `decrypt` gives the phrase to the page, for showing it to the holder.
  *
  * Secrets are passed as `string` or as UTF-8 bytes; bytes are overwritten with zeros once the call
  * settles, whatever the outcome.
@@ -55,7 +53,7 @@ export async function encrypt(
  * Opens a keystore with `password` and gives back its recovery phrase, for a screen that shows it
  * again. The plugin's default permission set leaves this command out: the app's capability grants
  * it with `iceroot:allow-keystore-decrypt`, and without it the call is refused with
- * `SdkNotInitialized`. Opening an account needs no phrase: use `net.keys.fromKeystore`.
+ * `SdkNotInitialized`.
  */
 export async function decrypt(
   keystore: KeystoreData,

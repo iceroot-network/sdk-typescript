@@ -1,8 +1,8 @@
 # Quickstart: Node script
 
-A script that connects to a local devnet, creates an account, funds it from a devnet test account and sends a transfer with a memo. It ends with the transfer confirmed in a block. Use it to check that the SDK and the devnet work before wiring an app.
+A script that connects to a devnet, creates an account, funds it from a devnet test account and sends a transfer with a memo, ending with the transfer in a block. Use it to check that the SDK and the devnet work before wiring an app.
 
-Requirements: Node.js 22 or later, a running devnet (see [Devnet](../devnet.md)) and the passphrase of one of its funded test accounts.
+Requirements: Node.js 22 or later and a running devnet (see [Devnet](../devnet.md)): its relay URL, and its chain id and genesis hash (`/network/configuration` gives them).
 
 ## 1. Create the project
 
@@ -16,49 +16,68 @@ npm install https://github.com/iceroot-network/sdk-typescript/releases/download/
 
 ## 2. Write the script
 
-Save as `transfer.mjs`:
+Save as `transfer.mjs`. The funding account is the development genesis's `genesis-1`: its phrase is public (see [Devnet](../devnet.md#the-development-genesis-and-its-public-phrase)) and goes in `FUNDING_PHRASE`.
 
 <!-- sample: verified 0.1.0 -->
 ```js
-import { init, connect, profiles, Mnemonic, Amount, IceRootError, balanceOf } from "@iceroot-network/sdk";
+import { IceRootError, Mnemonic } from "@iceroot-network/sdk";
+import { FeeSchedule, IdBuilder, IdChain, IdKey, IdRelay, Root, profiles } from "@iceroot-network/sdk/id";
 
-const relay = process.env.ICEROOT_RELAY ?? "http://127.0.0.1:6003/api";
-const fundingPassphrase = process.env.DEVNET_FUNDING_PASSPHRASE;
-if (!fundingPassphrase) throw new Error("Set DEVNET_FUNDING_PASSPHRASE to a funded devnet test account's passphrase.");
+const relayUrl = process.env.ICEROOT_RELAY ?? "https://api-devnet.iceroot.com/api";
+const fundingPhrase = process.env.FUNDING_PHRASE;
+if (!fundingPhrase) throw new Error("Set FUNDING_PHRASE to the development genesis phrase.");
 
-await init();
-const net = await connect(profiles.devnet({ relays: [relay] }));
-const { decimals, symbol } = net.token;
-const show = (units) => `${Amount.format(units, decimals)} ${symbol}`;
-console.log(`Connected: stage ${net.stage}, network ${net.profile.chain.nethash}`);
+// Pin the chain you expect; leave both out on first contact and keep what the relay shows.
+const profile = profiles.idDevnet({
+  relays: [relayUrl],
+  chainId: process.env.ICEROOT_CHAIN_ID,
+  genesisHash: process.env.ICEROOT_GENESIS_HASH,
+});
+const relay = await IdRelay.connect(profile, relayUrl);
+const live = relay.configuration;
+console.log(`Connected: ${live.network}, chain ${live.chain_id}, genesis ${live.genesis_hash}`);
 
-// A devnet test account (legacy passphrase key, devnet only) and a new 24-word account.
-const funder = net.keys.fromLegacyPassphrase(fundingPassphrase);
+// The network description the builders need comes from the configuration the relay gave.
+const chain = IdChain.load(profile, {
+  name: live.network,
+  chainId: Number(live.chain_id),
+  hrp: live.hrp,
+  genesisHash: live.genesis_hash,
+  epoch: live.epoch,
+  token: live.token,
+  slip44: 1,
+});
+
+const funder = IdKey.fromPhrase(fundingPhrase, chain.profile, { index: 1 });   // genesis-1
 const phrase = Mnemonic.generate();
-const alice = net.keys.fromPhrase(phrase, { account: 0, index: 0 });
-console.log(`New account ${alice.address}. Devnet only: keep the phrase out of logs in real code.`);
+const alice = IdKey.fromPhrase(phrase, chain.profile);
+console.log(`New account ${alice.address(chain.hrp)}. Devnet only: keep a real phrase out of logs.`);
 
-async function send(from, to, amountText, memo) {
-  const draft = await net.build.transfer({
-    from,                                   // an Account here, since the script holds the keys; its public key works too, its address only once it has sent a transaction
-    to: [{ address: to, amount: Amount.parse(amountText, decimals) }],
-    memo,
-    fee: "minimum",
-  });
-  console.log("Review:", draft.summary, "fee", show(draft.fee));
-  const signed = draft.sign(from);
-  const result = await net.submit(signed);
-  if (result.status !== "accepted") throw new Error(`Refused: ${result.reason} (${result.nodeCode})`);
-  const outcome = await net.transactions.wait(signed.id, { until: "confirmed", timeoutMs: 120_000 });
-  if (outcome.state === "dropped") throw new Error(`${signed.id} was dropped from the pool`);
-  console.log(`${signed.id} ${outcome.state} with ${outcome.confirmations} confirmation(s)`);
+async function send(from, to, amount, memo) {
+  const address = from.address(chain.hrp);
+  const details = await relay.request("accountDetails", { address });
+  const nonce = BigInt(details.mempool_nonce) + 1n;
+  const fees = FeeSchedule.fromNextBlockFees(await relay.request("networkFees", {}));
+  const draft = IdBuilder.create(chain, fees, address, nonce, { memo }).transfer([{ address: to, amount }]);
+  console.log(`Review: ${Root.format(amount)} ROOT to ${to}, fee ${Root.format(draft.summary.fee)} ROOT`);
+  const transaction = draft.sign(from);
+  const answer = await relay.request("submit", { transactions: [transaction.hex] });
+  if (!answer.accepted.some((entry) => entry.hash === draft.id)) {
+    throw new Error(`Refused: ${JSON.stringify(answer.invalid[0]?.error)}`);
+  }
+  for (;;) {                                              // in a block when the confirmed nonce has passed
+    const now = await relay.request("accountDetails", { address });
+    if (BigInt(now.nonce) >= nonce) break;
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+  }
+  console.log(`${draft.id} is in a block`);
 }
 
 try {
-  await send(funder, alice.address, "100", "quickstart funding");
-  await send(alice, funder.address, "1.5", "hello from the SDK");
-  const info = await net.accounts.get(alice.address);
-  console.log(`Balance of the new account: ${show(balanceOf(info))}`);
+  await send(funder, alice.address(chain.hrp), Root.parse("100"), "quickstart funding");
+  await send(alice, funder.address(chain.hrp), Root.parse("1.5"), "hello from the SDK");
+  const balance = await relay.request("accountBalance", { address: alice.address(chain.hrp) });
+  console.log(`Balance of the new account: ${Root.format(BigInt(balance.balances[0].value))} ROOT`);
 } catch (error) {
   if (error instanceof IceRootError) console.error(`${error.code}: ${error.message}`, error.details);
   throw error;
@@ -72,21 +91,22 @@ try {
 
 <!-- sample: plain -->
 ```sh
-DEVNET_FUNDING_PASSPHRASE='<twelve words of a funded devnet test account>' node transfer.mjs
+FUNDING_PHRASE="$(cat devnet-phrase.txt)" node transfer.mjs
 ```
 
-The output ends with two transaction ids, each `confirmed`, and the new account's balance: 100 received, minus 1.5 sent, minus the fee shown in the second review. Amounts show the token's symbol as the network configures it, `dRT` on today's devnet.
+The output ends with two transaction ids, each in a block, and the new account's balance: 100 received, minus 1.5 sent, minus the fee shown in the second review.
 
 ## What to notice
 
-- `connect` pinned the devnet's identity. A real app stores `net.profile.chain.nethash` and passes it back as `nethash` next time.
-- `net.build.transfer` read the sender's nonce from the node and the next block's height, and checked the transfer against that block's rules before anything was signed.
-- Amounts are `bigint` base units from `Amount.parse`, and the fee comes from the draft. Nothing in the script knows the decimals or the fee.
-- `draft.summary` is what a review screen shows. A script prints it; an app renders it.
-- The status is `confirmed`, not `final`: today's devnet has no finality.
+- `IdRelay.connect` held the relay to the pinned chain. A real app stores the chain id and genesis hash and passes them back as the profile's pin.
+- The nonce comes from the node (`mempool_nonce` plus one) and the fee floor from the next block's fees, so the draft is checked against the rules that will judge it before anything is signed.
+- Amounts are `bigint` base units from `Root.parse`. The draft's `summary` is what a review screen shows; a script prints it, an app renders it.
+- The first transaction of an account carries its public key (nonce 1); the SDK does that by itself.
+- Keys stay in WebAssembly memory: `release()` wipes them.
 
 ## Next steps
 
-- Send to several recipients: pass up to 256 entries in `to`. One transaction pays them all, with one id and one memo.
-- Vote: `net.build.vote({ from, entries })`, with entries from `net.validators.list()`.
-- Wire an app: see the [integration guides](../README.md#reading-order).
+- Send to several recipients: up to 256 outputs in one `transfer`, one id and one memo.
+- Vote: `builder.vote([{ validator, basisPoints }])` with 20 to 53 validators from the relay's `validatorList`.
+- Read history: the [indexer](../id.md#the-indexer).
+- Wire an app: the other quickstarts in the [reading order](../README.md#reading-order).

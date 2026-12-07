@@ -1,10 +1,7 @@
 // The vote library: the selection vectors and fixtures of sdk-rust's iceroot-vote, every mode, the
-// reasons and notices, check, validateVote, split, the error codes, the snapshot of a node's
-// validator list through the node API client, and a selection signed as a vote.
+// reasons and notices, check, validateVote, split, the error codes.
 
-const RELAY = "http://127.0.0.1:4003/api";
 const VOTE_DATA = "rs/crates/iceroot-vote/tests/data";
-const API_FIXTURES = "rs/crates/iceroot-sdk-api/tests/fixtures/devnet";
 
 export default function suite(test, env) {
   const { sdk, vote, testSdk, assert } = env;
@@ -13,11 +10,6 @@ export default function suite(test, env) {
   // The devnet-shaped fixture is relay data in the library's own relay form, which the test build reads.
   const devnetShaped = async () =>
     vote.VoteSnapshot.deserialize(await testSdk.testing.voteSnapshotFromRelay(await env.read(`${VOTE_DATA}/devnet-relay.json`)));
-
-  async function devnetChain() {
-    const profile = sdk.profiles.devnet({ relays: [RELAY] });
-    return sdk.Chain.load(profile, await env.read("ts/wasm/examples/devnet-configuration.json"));
-  }
 
   /** The reproducible part of a selection, in the vectors' form. */
   function output(selection) {
@@ -255,61 +247,6 @@ export default function suite(test, env) {
 
   // ---- a node's validator list ---------------------------------------------------------------
 
-  test("VoteSnapshot.fromNode reads every validator, the registrations and first forged blocks", async () => {
-    // The lookups fromNode makes are answered by the recorded node's vote behaviors.
-    const node = await env.node({
-      "GET /transactions": { behavior: "vote-registrations" },
-      "GET /delegates/*/blocks": { behavior: "vote-first-forged" },
-    });
-    const net = await sdk.connect(sdk.profiles.devnet({ relays: [node.relay] }), { ...node.options, rateLimit: false });
-    const since = (await node.requests()).length;
-    const paths = async (from) => (await node.requests()).slice(from).map((request) => `${request.path}${request.query === "" ? "" : `?${request.query}`}`);
-    const snapshot = await vote.VoteSnapshot.fromNode(net);
-    assert.equal(snapshot.source, "relay-approximate");
-    assert.equal(snapshot.height, 80n);
-    assert.equal(snapshot.seats, 53);
-    assert.equal(snapshot.blockTimeSeconds, 8);
-    // 56 registered validators; the one that has not resigned and whose node was never seen is left
-    // out, since a node refuses a vote naming it.
-    assert.equal(snapshot.records.length, 55);
-    assert.equal(snapshot.records.find((record) => record.name === "tx1n2290"), undefined);
-    await vote.VoteSnapshot.validate(snapshot);
-
-    const genesis5 = snapshot.records.find((record) => record.name === "genesis_5");
-    assert.equal(genesis5.status, "active");
-    assert.equal(genesis5.seated, true);
-    assert.equal(genesis5.rank, 1);
-    assert.equal(typeof genesis5.voteWeight, "bigint");
-    assert.equal(genesis5.penalties, null);
-    // Seated days from the first forged block (height 11) to the node's height 80: under a day.
-    assert.equal(genesis5.seatedDaysInWindow, 0);
-    const registered = snapshot.records.filter((record) => record.registeredHeight !== null);
-    assert.ok(registered.length > 0);
-
-    const read = await paths(since);
-    const blockLookups = read.filter((request) => /^\/delegates\/[^/]+\/blocks/.test(request));
-    const forged = snapshot.records.filter((record) => record.production !== null && record.production.forged > 0);
-    assert.equal(blockLookups.length, forged.length);
-    assert.ok(read.some((request) => request.startsWith("/delegates?page=1&limit=100")));
-
-    // Without the lookups, only the validator list is read.
-    const before = (await node.requests()).length;
-    const plain = await vote.VoteSnapshot.fromNode(net, { firstForged: false, registrations: false });
-    assert.ok(plain.records.every((record) => record.registeredHeight === null));
-    assert.ok((await paths(before)).every((request) => !request.includes("/blocks") && !request.startsWith("/transactions")));
-
-    // The devnet's own rules, and a valid vote in every mode; the modes the devnet cannot serve top up.
-    const rules = await vote.VoteRules.of(net);
-    assert.deepEqual({ ...rules }, { ...vote.VoteRules.SOLAR_COMPATIBLE });
-    for (const mode of vote.MODES) {
-      const selection = await vote.select(snapshot, { mode, account: "dZ1W1GsDCSyhR148oMhuHy3PkhnnSGCqVn", rules });
-      assert.deepEqual(await vote.validateVote(selection.vote, rules), [], mode);
-      if (mode !== "diversity") {
-        assert.ok(selection.toppedUp > 0, mode);
-        assert.notEqual(selection.topUpNotice, null);
-      }
-    }
-  });
 
   const answer = (status, body) => ({ status, headers: {}, body: typeof body === "string" ? body : JSON.stringify(body) });
 
@@ -324,157 +261,7 @@ export default function suite(test, env) {
     assert.deepEqual({ ...error.details }, { reason: "too-many-records", count: 10_001, maximum: 10_000 });
   });
 
-  test("VoteSnapshot.fromNode keeps a relay's names out of every object's prototype", async () => {
-    const validators = await readJson(`${API_FIXTURES}/delegates-page.json`);
-    validators.data[0].username = "constructor";
-    validators.data[2].username = "__proto__";
-    const registrations = await readJson(`${API_FIXTURES}/transactions-validator-registration.json`);
-    const template = registrations.data[0];
-    const registration = (name, height, index) => ({
-      ...template,
-      id: template.id.slice(0, 62) + String(index).padStart(2, "0"),
-      blockHeight: height,
-      asset: { delegate: { username: name } },
-    });
-    registrations.data = [registration("__proto__", 10, 1), registration("constructor", 11, 2), registration("genesis_17", 12, 3)];
-    registrations.meta = { ...registrations.meta, count: 3, pageCount: 1, totalCount: 3, next: null };
-    const blocks = await readJson(`${API_FIXTURES}/delegate-blocks.json`);
-    const firstBlock = answer(200, { meta: { ...blocks.meta, count: 1, pageCount: 2, totalCount: 2, next: null }, data: [{ ...blocks.data[0], height: 15 }] });
-    const node = await env.node({
-      "GET /delegates": answer(200, validators),
-      "GET /transactions": answer(200, registrations),
-      "GET /delegates/constructor/blocks": firstBlock,
-      "GET /delegates/__proto__/blocks": firstBlock,
-      "GET /delegates/*/blocks": { behavior: "vote-first-forged" },
-    });
-    const net = await sdk.connect(sdk.profiles.devnet({ relays: [node.relay] }), { ...node.options, rateLimit: false });
-    try {
-      const snapshot = await vote.VoteSnapshot.fromNode(net);
-      assert.equal({}.registeredHeight, undefined);
-      assert.equal({}.firstForgedHeight, undefined);
-      assert.equal(Object.registeredHeight, undefined);
-      assert.equal(Object.firstForgedHeight, undefined);
-      const named = (name) => snapshot.records.find((record) => record.name === name);
-      assert.equal(named("constructor").registeredHeight, 11n);
-      assert.notEqual(named("constructor").seatedDaysInWindow, null);
-      assert.equal(named("genesis_17").registeredHeight, 12n);
-    } finally {
-      for (const target of [Object.prototype, Object]) {
-        delete target.registeredHeight;
-        delete target.firstForgedHeight;
-      }
-    }
-  });
 
-  test("VoteSnapshot.fromNode refuses a listing without end or a page longer than asked for, and keeps one record per name", async () => {
-    const page = await readJson(`${API_FIXTURES}/delegates-page.json`);
-    const template = page.data[0];
-    const profile = sdk.profiles.devnet({ relays: [RELAY] });
-    const validator = (index, key) => ({
-      ...template,
-      username: `v${index}`,
-      rank: index + 1,
-      blocks: { produced: 0 },
-      ...(key === undefined ? {} : { address: key.address, publicKey: key.publicKey }),
-    });
-    const listing = (items, next) =>
-      answer(200, {
-        meta: { ...page.meta, count: items.length, pageCount: 100, totalCount: 10_000, next: next ? "/delegates?page=2&limit=100" : null },
-        data: items,
-      });
-    const snapshotOf = async (routes) => {
-      const node = await env.node(routes);
-      const net = await sdk.connect(sdk.profiles.devnet({ relays: [node.relay] }), { ...node.options, rateLimit: false });
-      return vote.VoteSnapshot.fromNode(net, { registrations: false, firstForged: false });
-    };
-    const refused = async (routes, reason) => {
-      const error = await refusal(() => snapshotOf(routes));
-      assert.ok(error instanceof sdk.BadResponse, String(error));
-      if (reason !== undefined) {
-        assert.equal(error.details.reason, reason);
-      }
-    };
 
-    // More than 2,000 validators, a new hundred on every page.
-    const pages = [];
-    for (let number = 0; number < 21; number += 1) {
-      pages.push(listing(Array.from({ length: 100 }, (_, i) => validator(number * 100 + i)), true));
-    }
-    await refused({ "GET /delegates": { sequence: pages } }, "too-many");
-    // A page with more items than asked for (which the node API client may refuse first).
-    await refused({ "GET /delegates": listing(Array.from({ length: 101 }, (_, i) => validator(i)), false) });
 
-    // A validator that moved to the next page between two reads is kept once.
-    const keys = [];
-    for (let i = 0; i < 150; i += 1) {
-      const account = await sdk.Keys.fromLegacyPassphrase(`vote page ${i}`, profile);
-      keys.push({ address: account.address, publicKey: account.publicKey });
-      await account.release();
-    }
-    const shifted = await snapshotOf({
-      "GET /delegates": {
-        sequence: [
-          listing(keys.slice(0, 100).map((key, i) => validator(i, key)), true),
-          listing(keys.slice(99).map((key, i) => validator(i + 99, key)), false),
-        ],
-      },
-    });
-    assert.equal(shifted.records.length, 150);
-    await vote.VoteSnapshot.validate(shifted);
-  });
-
-  test("production counts a JavaScript number cannot hold exactly are refused", async () => {
-    const text = await env.read(`${API_FIXTURES}/delegates-page.json`);
-    assert.ok(text.includes('"produced":2,'));
-    const node = await env.node({ "GET /delegates": answer(200, text.replace('"produced":2,', '"produced":9007199254740993,')) });
-    const net = await sdk.connect(sdk.profiles.devnet({ relays: [node.relay] }), { ...node.options, rateLimit: false });
-    const error = await refusal(() => vote.VoteSnapshot.fromNode(net, { registrations: false, firstForged: false }));
-    assert.ok(error instanceof vote.InvalidSnapshot, String(error));
-    assert.equal(error.reason, "inconsistent");
-    assert.equal(error.details.field, "production");
-  });
-
-  test("VoteSnapshot.fromValidators and a selection signed as a vote", async () => {
-    const chain = await devnetChain();
-    assert.deepEqual({ ...(await vote.VoteRules.of(chain, 2)) }, { ...vote.VoteRules.SOLAR_COMPATIBLE });
-    const answer = (await readJson(`${API_FIXTURES}/delegates-page.json`)).data;
-    // The node API client's records for the list, as net.validators.list gives them.
-    const validators = answer.map((each) => ({
-      name: each.username,
-      address: each.address,
-      publicKey: each.publicKey,
-      ...(each.rank === undefined ? {} : { rank: each.rank }),
-      status: each.isResigned ? "resigned-permanent" : each.rank <= 53 ? "active" : "standby",
-      voteWeight: BigInt(each.votesReceived.votes),
-      voteShareBasisPoints: 0,
-      voters: BigInt(each.votesReceived.voters),
-      production: { produced: BigInt(each.blocks.produced), missed: 0n },
-      earnings: { rewards: 0n, fees: 0n, burnedFees: 0n, donations: 0n, total: 0n },
-      ...(each.version === undefined ? {} : { version: each.version }),
-    }));
-    const snapshot = await vote.VoteSnapshot.fromValidators(chain, 80, validators, { genesis_5: { registeredHeight: 1n, firstForgedHeight: 2n } });
-    // Every validator but the one without a node version that has not resigned.
-    const votable = validators.filter((each) => each.status.startsWith("resigned") || each.version !== undefined);
-    assert.equal(votable.length, validators.length - 1);
-    assert.deepEqual(
-      snapshot.records.map((record) => record.name).sort(),
-      votable.map((each) => each.name).sort(),
-    );
-    // Without versions, only the resigned validators remain.
-    const unseen = await vote.VoteSnapshot.fromValidators(chain, 80, validators.map(({ version: _, ...rest }) => rest));
-    assert.ok(unseen.records.length > 0 && unseen.records.every((record) => record.status.startsWith("resigned")));
-    const genesis5 = snapshot.records.find((record) => record.name === "genesis_5");
-    assert.equal(genesis5.registeredHeight, 1n);
-
-    const account = await sdk.Keys.fromLegacyPassphrase("vote library holder", chain.profile);
-    const selection = await vote.select(snapshot, { mode: "diversity", account: account.address, rules: await vote.VoteRules.of(chain, 81) });
-    const draft = await sdk.Draft.build(
-      chain,
-      { operation: { kind: "vote", entries: selection.vote }, fee: 100_000_000n },
-      { sender: account, nonce: 1n, height: 81 },
-    );
-    const signed = await draft.sign(account);
-    assert.match(signed.id, /^[0-9a-f]{64}$/);
-    await account.release();
-  });
 }

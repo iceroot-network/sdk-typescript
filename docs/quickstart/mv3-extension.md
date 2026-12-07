@@ -4,19 +4,21 @@ A Chromium extension with three isolated contexts:
 
 - a **wallet page** (an extension page) that talks to the network and builds drafts;
 - a **sandbox page** that holds a key only while it signs, and has no network access at all (`connect-src 'none'`);
-- a **service worker** that checks website sign-in messages with the SDK's parser.
+- a **service worker** that can check website sign-in messages with the SDK's parser (loaded the same way as the sandbox; this page does not repeat it).
 
-The wallet page builds a transfer, the sandbox signs it from serialized bytes, and the wallet page submits it. The example ends with the transfer confirmed in a block.
+The wallet page reviews a transfer, describes it to the sandbox, the sandbox builds the same draft again, checks that it is the one reviewed, and signs it, and the wallet page submits the result.
 
 Requirements: Node.js 22 or later, Chromium or Chrome 120 or later, and a devnet (see [Devnet](../devnet.md)).
 
 ## How each context loads the SDK
 
-| Context | Build | Loading | Why |
-|---|---|---|---|
-| Wallet page | Classic script `iceroot-sdk.js` | `await IceRootSdk.init(url)` fetches the `.wasm` file | Extension pages may fetch their own files |
-| Sandbox page | Classic script plus `iceroot-sdk-bytes.js` | `IceRootSdk.initSync(IceRootSdkWasmBytes)` | `connect-src 'none'` also blocks fetching the module |
-| Service worker | `importScripts` of the same two files | `IceRootSdk.initSync(IceRootSdkWasmBytes)` | Synchronous compilation is allowed off the main thread |
+The chain's formats are a module of their own, `iceroot_sdk_id_bg.wasm`, with a classic-script build `iceroot-sdk-id.js` (global `IceRootSdkId`) and its bytes in `iceroot-sdk-id-bytes.js` (global `IceRootSdkIdWasmBytes`).
+
+| Context | Loading | Why |
+|---|---|---|
+| Wallet page | `await IceRootSdkId.initId(url)` fetches the `.wasm` file | Extension pages may fetch their own files |
+| Sandbox page | `IceRootSdkId.initIdSync(IceRootSdkIdWasmBytes)` | `connect-src 'none'` also blocks fetching the module |
+| Service worker | `importScripts` of the same two files, then `initIdSync` | Synchronous compilation is allowed off the main thread |
 
 All three need `'wasm-unsafe-eval'` in their Content Security Policy.
 
@@ -29,7 +31,6 @@ iceroot-mv3-quickstart/
   scripts/copy-sdk.mjs
   extension/
     manifest.json
-    background.js
     wallet.html
     wallet.js
     sandbox.html
@@ -49,18 +50,18 @@ npm install https://github.com/iceroot-network/sdk-typescript/releases/download/
 
 An extension cannot load files from `node_modules`. Copy the classic-script build into the extension at build time:
 
-<!-- sample: verified 0.1.0 -->
+<!-- sample: plain -->
 ```js
 // scripts/copy-sdk.mjs
 import { cp, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const script = fileURLToPath(import.meta.resolve("@iceroot-network/sdk/iife"));
+const script = fileURLToPath(import.meta.resolve("@iceroot-network/sdk/iife/id"));
 const source = path.dirname(script);
 const target = path.resolve("extension/vendor/iceroot-sdk");
 await mkdir(target, { recursive: true });
-for (const file of ["iceroot-sdk.js", "iceroot-sdk_bg.wasm", "iceroot-sdk-bytes.js"]) {
+for (const file of ["iceroot-sdk-id.js", "iceroot-sdk-id_bg.wasm", "iceroot-sdk-id-bytes.js"]) {
   await cp(path.join(source, file), path.join(target, file));
 }
 console.log(`Copied the SDK into ${target}`);
@@ -70,7 +71,7 @@ Add `extension/vendor/` to `.gitignore`, and run `npm run build` after every SDK
 
 ## 3. Manifest
 
-<!-- sample: verified 0.1.0 -->
+<!-- sample: plain -->
 ```json
 {
   "manifest_version": 3,
@@ -78,7 +79,6 @@ Add `extension/vendor/` to `.gitignore`, and run `npm run build` after every SDK
   "version": "0.1.0",
   "minimum_chrome_version": "120",
   "action": { "default_title": "Open the wallet" },
-  "background": { "service_worker": "background.js" },
   "sandbox": { "pages": ["sandbox.html"] },
   "content_security_policy": {
     "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; frame-src 'self'",
@@ -87,83 +87,76 @@ Add `extension/vendor/` to `.gitignore`, and run `npm run build` after every SDK
 }
 ```
 
-The service worker must be a classic worker (no `"type": "module"`), because the SDK's classic build is loaded with `importScripts`.
-
 ## 4. Sandbox page: keys only, no network
 
-<!-- sample: verified 0.1.0 -->
+<!-- sample: plain -->
 ```html
 <!-- extension/sandbox.html -->
 <!doctype html>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'none'; object-src 'none'; base-uri 'none'">
-<script src="vendor/iceroot-sdk/iceroot-sdk.js"></script>
-<script src="vendor/iceroot-sdk/iceroot-sdk-bytes.js"></script>
+<script src="vendor/iceroot-sdk/iceroot-sdk-id.js"></script>
+<script src="vendor/iceroot-sdk/iceroot-sdk-id-bytes.js"></script>
 <script src="sandbox.js"></script>
 ```
 
-The sandbox answers three operations. `address` returns the address and public key of a phrase. `review` returns the summary recomputed from the draft's bytes, so the approval screen shows what will really be signed. The sandbox has no network, so the fee floor in that summary is the one of the configuration the draft carries, and a fee at it reads `unverified`: the approval screen shows the fee as an amount, never as "the network minimum". `sign` reads the bytes again, and signs them only if they still give the summary that was approved and the phrase gives the saved address. It uses a key derived for this one operation and wipes it. Deriving a key needs the profile only, so none of this needs a network.
+The sandbox answers one operation, `sign`. It is described a transfer as plain data (the network description, the fee values, the sender, the nonce, the outputs and the memo), builds the draft itself, and signs it only if its id and signing payload are the ones the wallet page showed the holder. It derives the key for this one operation and wipes it. Deriving a key needs no network.
 
-<!-- sample: verified 0.1.0 -->
+<!-- sample: plain -->
 ```js
 // extension/sandbox.js
 (function () {
   "use strict";
-  const Sdk = globalThis.IceRootSdk;
-  Sdk.initSync(globalThis.IceRootSdkWasmBytes);
+  const Id = globalThis.IceRootSdkId;
+  Id.initIdSync(globalThis.IceRootSdkIdWasmBytes);
 
-  const toJson = (value) => JSON.parse(JSON.stringify(value, (_key, item) => (typeof item === "bigint" ? item.toString() : item)));
+  const toHex = (bytes) => Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 
-  // What the holder approved, as text to compare: the network, sender, nonce, every line, the amount, the fee and the total.
-  const reviewText = (summary) => JSON.stringify([
-    summary.nethash, summary.kind, summary.from, summary.publicKey, String(summary.nonce),
-    summary.lines, String(summary.amount), String(summary.total), String(summary.fee.amount), summary.secondSignature,
-  ]);
-
-  // `profile` is the wallet page's net.profile, a plain object; the sandbox never contacts its relays.
   const ops = {
-    address({ profile, phrase }) {
-      const account = Sdk.Keys.fromPhrase(phrase, profile, { account: 0, index: 0 });
-      try { return { address: account.address, publicKey: account.publicKey }; } finally { account.release(); }
-    },
-    review({ profile, draft }) {
-      const parsed = Sdk.Draft.deserialize(draft, profile);   // refuses a draft for another network
-      return { summary: toJson(parsed.summary), fee: parsed.fee.toString() };
-    },
-    // `address` is the one the wallet saved; `reviewed` is the summary `review` returned and the holder approved.
-    sign({ profile, draft, phrase, address, reviewed }) {
-      const parsed = Sdk.Draft.deserialize(draft, profile);
-      if (reviewText(toJson(parsed.summary)) !== reviewText(reviewed)) throw new Error("This is not the transaction you reviewed. Review it again.");
-      const account = Sdk.Keys.fromPhrase(phrase, profile, { account: 0, index: 0 });
+    // `request` is the description the wallet page reviewed, with the id and the payload it showed.
+    sign(request) {
+      const profile = Id.profiles.idDevnet({
+        relays: ["http://127.0.0.1:1/api"],   // never contacted: the sandbox has no network
+        chainId: String(request.network.chainId),
+        genesisHash: request.network.genesisHash,
+      });
+      const chain = Id.IdChain.load(profile, request.network);
+      const key = Id.IdKey.fromPhrase(request.phrase, chain.profile, { account: 0, index: request.index });
       try {
-        if (account.address !== address) throw new Error("This recovery phrase belongs to another wallet.");
-        return { signed: parsed.sign(account).serialize() };
+        if (key.address(chain.hrp) !== request.sender) throw new Error("This recovery phrase belongs to another wallet.");
+        const fees = Id.FeeSchedule.fromValues(request.fees);
+        const builder = Id.IdBuilder.create(chain, fees, request.sender, BigInt(request.nonce), { memo: request.memo });
+        const draft = builder.transfer(request.outputs.map((output) => ({ address: output.address, amount: BigInt(output.amount) })));
+        if (draft.id !== request.expectedId || toHex(draft.signingPayload) !== request.expectedPayload) {
+          throw new Error("This is not the transaction you reviewed. Review it again.");
+        }
+        return { id: draft.id, hex: draft.sign(key).hex };
       } finally {
-        account.release();
+        key.release();
       }
     },
   };
 
   window.addEventListener("message", (event) => {
     if (event.source !== window.parent) return;   // only the embedding wallet page may drive the sandbox
-    const { __quickstart, id, op, args } = event.data || {};
-    if (__quickstart !== 1 || !Object.hasOwn(ops, op)) return;
+    const { id, op, args } = event.data || {};
+    if (!Object.hasOwn(ops, op)) return;
     let reply;
-    try { reply = { __quickstart: 1, id, ok: true, result: ops[op](args) }; }
-    catch (error) { reply = { __quickstart: 1, id, ok: false, error: String(error?.message ?? error) }; }
+    try { reply = { id, ok: true, result: ops[op](args) }; }
+    catch (error) { reply = { id, ok: false, error: String(error?.message ?? error) }; }
     event.source.postMessage(reply, "*");   // a sandbox page has an opaque origin
   });
 })();
 ```
 
-## 5. Wallet page: network, drafts and submission
+## 5. Wallet page: network, review and submission
 
-<!-- sample: verified 0.1.0 -->
+<!-- sample: plain -->
 ```html
 <!-- extension/wallet.html -->
 <!doctype html>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' http://127.0.0.1:6003; frame-src 'self'; object-src 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https://api-devnet.iceroot.com; frame-src 'self'; object-src 'none'; base-uri 'none'">
 <title>IceRoot SDK quickstart</title>
 <form id="send">
   <label>Recovery phrase (devnet only) <input id="phrase" type="password" autocomplete="off"></label>
@@ -175,131 +168,88 @@ The sandbox answers three operations. `address` returns the address and public k
 <button id="confirm" hidden>Sign and send</button>
 <p id="status" role="status"></p>
 <iframe id="signer" src="sandbox.html" hidden></iframe>
-<script src="vendor/iceroot-sdk/iceroot-sdk.js"></script>
+<script src="vendor/iceroot-sdk/iceroot-sdk-id.js"></script>
 <script src="wallet.js"></script>
 ```
 
-Replace `http://127.0.0.1:6003` with your devnet's origin.
+Replace `https://api-devnet.iceroot.com` with your devnet's origin; the relay must be reachable from the extension page (the public devnet sends CORS headers, but a relay you run yourself does not: an extension page with the origin in `host_permissions` can fetch either).
 
-<!-- sample: verified 0.1.0 -->
+<!-- sample: plain -->
 ```js
 // extension/wallet.js
 (async function () {
   "use strict";
-  const Sdk = globalThis.IceRootSdk;
+  const Id = globalThis.IceRootSdkId;
   const $ = (id) => document.getElementById(id);
-  // An input error and the sandbox's refusals name what to fix; the network's errors get the wallet's own words.
-  const NETWORK_ERRORS = ["NodeUnavailable", "Timeout", "RateLimited", "BadResponse", "Refused", "NotFound", "NetworkMismatch"];
-  const problem = (error, what) =>
-    error instanceof Sdk.IceRootError && NETWORK_ERRORS.includes(error.code) ? `${what}. Try again in a moment.` : `${what}: ${error.message}`;
+  const RELAY = "https://api-devnet.iceroot.com/api";
   const frame = $("signer");
   let sequence = 0;
   const pending = new Map();
+  const toHex = (bytes) => Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 
   function sandbox(op, args) {
     return new Promise((resolve, reject) => {
-      const id = ++sequence;
-      pending.set(id, { resolve, reject });
-      frame.contentWindow.postMessage({ __quickstart: 1, id, op, args }, "*");
+      sequence += 1;
+      pending.set(sequence, { resolve, reject });
+      frame.contentWindow.postMessage({ id: sequence, op, args }, "*");
     });
   }
   window.addEventListener("message", (event) => {
-    if (event.source !== frame.contentWindow || event.data?.__quickstart !== 1) return;
-    const entry = pending.get(event.data.id);
-    if (!entry) return;
-    pending.delete(event.data.id);
-    event.data.ok ? entry.resolve(event.data.result) : entry.reject(new Error(event.data.error));
+    if (event.source !== frame.contentWindow) return;
+    const waiting = pending.get(event.data?.id);
+    pending.delete(event.data?.id);
+    if (waiting) event.data.ok ? waiting.resolve(event.data.result) : waiting.reject(new Error(event.data.error));
   });
 
-  await Sdk.init(new URL("vendor/iceroot-sdk/iceroot-sdk_bg.wasm", location.href));   // or init(): it fetches the file next to the script
-  const net = await Sdk.connect(Sdk.profiles.devnet({ relays: ["http://127.0.0.1:6003/api"] }));
-  const profile = net.profile;   // sent to the sandbox with every operation
-  const { decimals, symbol } = net.token;
-  let draftBytes = null;
-  let approved = null;   // { address, summary }: what the holder is shown, and the address it is from
+  await Id.initId(new URL("vendor/iceroot-sdk/iceroot-sdk-id_bg.wasm", location.href));
+  const profile = Id.profiles.idDevnet({ relays: [RELAY] });
+  const relay = await Id.IdRelay.connect(profile, RELAY);
+  const live = relay.configuration;
+  const network = { name: live.network, chainId: Number(live.chain_id), hrp: live.hrp, genesisHash: live.genesis_hash, epoch: live.epoch, token: live.token, slip44: 1 };
+  const chain = Id.IdChain.load(profile, network);
+  let prepared = null;
 
   $("send").addEventListener("submit", async (event) => {
     event.preventDefault();
-    $("status").textContent = "";
     try {
-      // Keys exist only in the sandbox; the wallet page asks it for the public key.
-      // A wallet saves both when the account is created, and builds from the saved public key.
-      const { publicKey, address } = await sandbox("address", { profile, phrase: $("phrase").value });
-      const draft = await net.build.transfer({
-        from: publicKey,   // the builder reads the nonce and the height from the node
-        to: [{ address: Sdk.Address.parse($("to").value.trim(), net), amount: Sdk.Amount.parse($("amount").value.trim(), decimals) }],
-      });
-      draftBytes = draft.serialize();
-      const reviewed = await sandbox("review", { profile, draft: draftBytes });
-      approved = { address, summary: reviewed.summary };
-      $("review").textContent = JSON.stringify(reviewed.summary, null, 2) + `\nFee: ${Sdk.Amount.format(BigInt(reviewed.fee), decimals)} ${symbol}`;
+      const phrase = $("phrase").value;
+      const key = Id.IdKey.fromPhrase(phrase, chain.profile);   // only to find the sender's address; released at once
+      const sender = key.address(chain.hrp);
+      key.release();
+      const outputs = [{ address: $("to").value.trim(), amount: Id.Root.parse($("amount").value) }];
+      const details = await relay.request("accountDetails", { address: sender });
+      const feeValues = Id.FeeSchedule.fromNextBlockFees(await relay.request("networkFees", {}));
+      const nonce = BigInt(details.mempool_nonce) + 1n;
+      const draft = Id.IdBuilder.create(chain, feeValues, sender, nonce, { memo: "" }).transfer(outputs);
+      prepared = {
+        network, fees: feeValues.toJSON(), sender, nonce: String(nonce), memo: "", index: 0, phrase,
+        outputs: outputs.map((output) => ({ address: output.address, amount: String(output.amount) })),
+        expectedId: draft.id, expectedPayload: toHex(draft.signingPayload),
+      };
+      $("review").textContent = `Send ${$("amount").value} ROOT to ${outputs[0].address}\nfee ${Id.Root.format(draft.summary.fee)} ROOT\nid ${draft.id}`;
       $("confirm").hidden = false;
     } catch (error) {
-      $("status").textContent = problem(error, "Could not prepare the transfer");
+      $("status").textContent = `The transfer could not be prepared: ${error.message}`;
     }
   });
 
   $("confirm").addEventListener("click", async () => {
-    $("confirm").hidden = true;
     try {
-      const { signed } = await sandbox("sign", { profile, draft: draftBytes, phrase: $("phrase").value, address: approved.address, reviewed: approved.summary });
-      const transaction = Sdk.SignedTransaction.deserialize(signed, net.profile);
-      const result = await net.submit(transaction);
-      if (result.status !== "accepted") throw new Error(`Refused: ${result.reason}`);
-      $("status").textContent = "Submitted. Waiting for a block.";
-      const outcome = await net.transactions.wait(transaction.id, { until: "confirmed" });
-      $("status").textContent = outcome.state === "dropped"
-        ? "The network dropped the transaction. Send it again."
-        : `Confirmed (${outcome.confirmations} confirmation). Not final: this devnet has no finality.`;
+      const signed = await sandbox("sign", prepared);
+      const answer = await relay.request("submit", { transactions: [signed.hex] });
+      $("status").textContent = answer.accepted.some((entry) => entry.hash === signed.id) ? `Sent: ${signed.id}` : "The node refused the transfer.";
     } catch (error) {
-      $("status").textContent = problem(error, "The transfer failed");
+      $("status").textContent = `The transfer could not be sent: ${error.message}`;
     } finally {
-      draftBytes = null;
-      approved = null;
+      prepared = null;
+      $("confirm").hidden = true;
     }
   });
 })();
 ```
 
-In a real wallet the phrase comes from an encrypted vault that the trusted page unlocks, and it is passed to the sandbox per operation. The address and public key are stored with the account when it is created, so the wallet page builds from the saved public key and never asks the sandbox for them again. Every later `sign` passes the saved address, and the sandbox refuses a phrase that gives another. Chain text that a real wallet shows (memos, names) must be escaped first; see [Rules](../rules.md).
+## What to notice
 
-## 6. Service worker: the sign-in check
-
-<!-- sample: verified 0.1.0 -->
-```js
-// extension/background.js
-importScripts("vendor/iceroot-sdk/iceroot-sdk.js", "vendor/iceroot-sdk/iceroot-sdk-bytes.js");
-IceRootSdk.initSync(IceRootSdkWasmBytes);
-// Never contacted: the worker uses the profile only for the devnet's network name and address format.
-const devnet = IceRootSdk.profiles.devnet({ relays: ["http://127.0.0.1:6003/api"] });
-
-chrome.action.onClicked.addListener(() => chrome.tabs.create({ url: chrome.runtime.getURL("wallet.html") }));
-
-// A content script on an allowed website would forward { type: "check-sign-in", message, publicKey, address };
-// this example registers no content script, so the listener shows only the check itself.
-chrome.runtime.onMessage.addListener((request, sender, reply) => {
-  if (request?.type !== "check-sign-in" || !sender.origin) return false;
-  try {
-    const fields = IceRootSdk.SignIn.parse(request.message, devnet, {
-      origin: sender.origin,   // the real requesting origin, never one the page claims
-      publicKey: request.publicKey,
-      address: request.address,
-      now: new Date(),
-    });
-    reply({ ok: true, fields });
-  } catch (error) {
-    reply({ ok: false, error: error.message });
-  }
-  return false;
-});
-```
-
-`importScripts` must run at the top level of the worker, during its first evaluation. The worker checks the message before it opens any approval screen; the sandbox signs only after the holder approves.
-
-## 7. Load and run
-
-1. Run `npm run build`.
-2. Open `chrome://extensions`, enable Developer mode, choose **Load unpacked** and select the `extension` folder.
-3. Click the extension's toolbar button. Enter a funded devnet account's phrase (a 24-word phrase; see the [Node quickstart](node.md) to fund one), a recipient and an amount, then **Review** and **Sign and send**.
-
-The page ends with the transfer confirmed in a block. Open the sandbox frame's console: it made no network request, and cannot.
+- The recovery phrase goes to the sandbox with the description and is used there only; the page's own use (the sender's address) releases its key at once. A real extension keeps the phrase in the keystore and unlocks it in the sandbox.
+- The sandbox builds the draft again and compares the id and the signing payload, so a compromised wallet page cannot get it to sign a transaction the holder did not review.
+- The sandbox has no network: even a bug there cannot send a key out.

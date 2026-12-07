@@ -26,10 +26,6 @@
  * @module
  */
 
-import type { VoteEntry } from "./build.js";
-import { handleOf as chainHandleOf, type Chain } from "./chain.js";
-import type { Page, ValidatorInfo } from "./client.js";
-import { InvalidArgument } from "./errors.js";
 import { call, parse } from "./internal/bindings.js";
 import {
   DEFAULT_PICKS,
@@ -40,14 +36,18 @@ import {
   selectionFromWire,
   selectWire,
   snapshotFromWire,
-  snapshotHeight,
-  snapshotInputs,
   toWire,
   type Wire,
 } from "./internal/vote-wire.js";
-import type { Network } from "./network.js";
 
-export type { VoteEntry } from "./build.js";
+/** One entry of a vote: a validator, by name, and its share in basis points. */
+export interface VoteEntry {
+  /** The validator's name. */
+  readonly validator: string;
+  /** The share in whole basis points (10,000 is the whole vote). */
+  readonly basisPoints: number;
+}
+
 export * from "./vote-errors.js";
 export { DEFAULT_PICKS, LIBRARY_VERSION, MAX_PICKS, MIN_PICKS, MODE_NAMES, MODES } from "./internal/vote-wire.js";
 
@@ -86,23 +86,6 @@ export const VoteRules = Object.freeze({
 
   /** Today's devnet formats: 1 to 53 entries, any share, 1,024 bytes, the devnet's names, and validators may vote. */
   SOLAR_COMPATIBLE: RULE_PRESETS.SOLAR_COMPATIBLE,
-
-  /**
-   * The vote rules in force on a network: at the next block of `net`, or at `height` of `chain`.
-   * The limits come from the milestone in force, the name rule and whether validators may vote
-   * from the format stage. Pass these to {@link select} and {@link validateVote} rather than
-   * writing rules by hand.
-   */
-  of(source: Network | Chain, height?: number): VoteRules {
-    const isNetwork = "nextHeight" in source;
-    const chain = isNetwork ? source.chain : source;
-    const at = height ?? (isNetwork ? source.nextHeight : undefined);
-    if (at === undefined || !Number.isInteger(at) || at < 1 || at > 0xffffffff) {
-      throw new InvalidArgument("the vote rules of a chain need a height from 1 to 4294967295", { height: at });
-    }
-    const handle = chainHandleOf(chain);
-    return Object.freeze(parse<VoteRules>(call((module) => module.voteRulesAt(handle, at))));
-  },
 });
 
 /** A validator's registration status. */
@@ -112,7 +95,7 @@ export type ValidatorStatus = "active" | "standby" | "resigned-temporary" | "res
 export type SnapshotSource =
   /** An indexer that keeps windowed production, penalties, declarations and measured payouts. */
   | "indexer"
-  /** A node's API, which has lifetime counters only: see {@link VoteSnapshot.fromNode}. */
+  /** A node's API, which has lifetime counters only: see the relay-form snapshot of the library. */
   | "relay-approximate";
 
 /** What a selection knows about one validator. Fields a source cannot supply are `null`. */
@@ -174,85 +157,10 @@ export interface VoteSnapshot {
   readonly records: readonly ValidatorRecord[];
 }
 
-/** What {@link VoteSnapshot.fromNode} looks up besides the validator list. */
-export interface SnapshotOptions {
-  /**
-   * Look up each validator's first forged block, one request per validator that forged, which
-   * gives its seated days (at most the 30-day window). Without it, a validator that forged has no
-   * seated days and Reliability's pool is empty. `true` by default.
-   */
-  readonly firstForged?: boolean;
-  /** Look up each validator's registration height from the registrations, a few paged requests. `true` by default. */
-  readonly registrations?: boolean;
-}
-
-/** What an app looked up about one validator of a node's list. Heights are block heights. */
-export interface ValidatorLookup {
-  /** The height of the validator's registration. */
-  readonly registeredHeight?: bigint;
-  /** The height of the first block the validator forged. */
-  readonly firstForgedHeight?: bigint;
-}
-
 /** Snapshots of validator data. */
 export const VoteSnapshot = Object.freeze({
   /** The window of windowed data, in days. */
   WINDOW_DAYS: 30,
-
-  /**
-   * A snapshot of a node's validators at its last block, marked `relay-approximate`: every page of
-   * `net.validators.list`, the registrations and each validator's first forged block (see
-   * {@link SnapshotOptions}), with the seats and block time of the milestone in force.
-   *
-   * A node has lifetime counters only, so production is the lifetime produced blocks against
-   * produced plus missed, seated days are the days since the first forged block (at most 30), and
-   * there are no declarations, payouts or penalties. So Diversity works on rank bands alone,
-   * Maximum Rewards and Support Newcomers top up from Diversity and say so, and on a young chain
-   * Reliability's pool is empty until validators have 7 days of seated history. Every selection
-   * records the source.
-   *
-   * The snapshot holds only validators a vote may name now. A node refuses a vote naming a
-   * validator that has not resigned and whose node it has not seen running (`ERR_OFFLINE`); the
-   * list shows such a validator without a `version`, and the snapshot leaves it out, so no
-   * selection names it and a later {@link check} reports a pick left out this way.
-   *
-   * The listings are read 100 items per page, and a validator that moves to the next page between
-   * two reads is kept once. A relay that lists more than 2,000 validators or 10,000 registrations,
-   * or serves a page with more items than asked for, is refused with `BadResponse`. Only names a
-   * network allows are looked up, and a production count above 2^53 - 1 is refused with
-   * `InvalidSnapshot`.
-   */
-  async fromNode(net: Network, options: SnapshotOptions = {}): Promise<VoteSnapshot> {
-    const inputs = await snapshotInputs(net, options);
-    return snapshotFromWire(
-      parse<Wire>(
-        call((module) =>
-          module.voteSnapshotFromValidators(chainHandleOf(net.chain), inputs.height, inputs.validators, inputs.lookups),
-        ),
-      ),
-    );
-  },
-
-  /**
-   * A snapshot of validators an app read itself (every page of `net.validators.list`) at `height`
-   * of `chain`, with what it looked up per validator name. As in {@link VoteSnapshot.fromNode}, a
-   * validator that has not resigned and has no `version` is left out: a node refuses a vote
-   * naming it.
-   */
-  fromValidators(
-    chain: Chain,
-    height: number | bigint,
-    validators: readonly ValidatorInfo[],
-    lookups: Readonly<Record<string, ValidatorLookup>> = {},
-  ): VoteSnapshot {
-    const at = snapshotHeight(height);
-    const handle = chainHandleOf(chain);
-    return snapshotFromWire(
-      parse<Wire>(
-        call((module) => module.voteSnapshotFromValidators(handle, at, toWire(validators), toWire(lookups))),
-      ),
-    );
-  },
 
   /**
    * Checks a snapshot as every function of the library does before using it: a 30-day window,
@@ -403,7 +311,7 @@ export interface SelectRequest {
   readonly mode: Mode;
   /** The voting account's address; part of the seed. */
   readonly account: string;
-  /** The network's vote rules, from {@link VoteRules.of}. */
+  /** The network's vote rules, such as {@link VoteRules.ICEROOT}. */
   readonly rules: VoteRules;
   /** The number of picks, from 20 to 53; {@link DEFAULT_PICKS} by default. */
   readonly count?: number;

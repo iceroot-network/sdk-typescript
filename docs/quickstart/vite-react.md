@@ -1,6 +1,6 @@
 # Quickstart: Vite and React wallet
 
-A small React wallet page: restore an account from a phrase, show its balance and history, send a transfer through a review screen and follow it to a block. Desktop and mobile applications can use the same pattern inside Tauri; see the [Tauri quickstart](tauri.md) for the settings a webview adds.
+A small React wallet page: open an account from a recovery phrase, show its balance, send a transfer through a review screen and sign in to a website. The full wallet is [`examples/vite-react-wallet`](../../examples/vite-react-wallet/README.md); the code below is its core. Desktop and mobile applications can use the same pattern in a Tauri webview; see the [Tauri quickstart](tauri.md).
 
 Requirements: Node.js 22 or later, and a devnet (see [Devnet](../devnet.md)).
 
@@ -16,7 +16,7 @@ npm install https://github.com/iceroot-network/sdk-typescript/releases/download/
 
 ## 2. Configure Vite
 
-Vite's dependency pre-bundling rewrites the module and breaks the URL of its `.wasm` file. Exclude the SDK from it:
+Vite's dependency pre-bundling moves the SDK's JavaScript away from its `.wasm` files. Exclude the SDK from it:
 
 <!-- sample: verified 0.1.0 -->
 ```ts
@@ -27,43 +27,73 @@ import react from "@vitejs/plugin-react";
 export default defineConfig({
   plugins: [react()],
   optimizeDeps: { exclude: ["@iceroot-network/sdk"] },
+  // A relay you run yourself sends no CORS headers: in development the page asks its own origin, which forwards to the relay.
+  server: { proxy: { "/relay": { target: "https://api-devnet.iceroot.com", rewrite: (path) => path.replace(/^\/relay/, "") } } },
 });
 ```
 
-If the page sets a Content Security Policy, `script-src` needs `'wasm-unsafe-eval'`, and `connect-src` needs the devnet's origin:
+If the page sets a Content Security Policy, `script-src` needs `'wasm-unsafe-eval'`, and `connect-src` needs the relay's origin:
 
 <!-- sample: plain -->
 ```html
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' http://127.0.0.1:6003; object-src 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https://api-devnet.iceroot.com; object-src 'none'; base-uri 'none'">
 ```
+
+The public devnet sends CORS headers, so a page may fetch it from any origin. A relay you run yourself sends none: a page on another origin reaches it through a proxy, or through the app-wiring endpoint of the devnet you use. In development the configuration above does it: the page asks its own origin under `/relay` (`openSession` below builds that address when `import.meta.env.DEV` is set) and Vite's `server.proxy` forwards the request to the relay. The page policy keeps `connect-src 'self'` for that; it names the relay's origin only for a build that talks to a relay or endpoint that sends CORS headers.
 
 ## 3. Load the SDK and connect once
 
-Load the module before the first render, and share one connected network through a context:
+The page loads both WebAssembly modules (the root's, for recovery phrases, and the chain's own, for keys and transactions), connects to the relay held to the chain pinned last time, and shares the connection:
 
 <!-- sample: verified 0.1.0 -->
-```tsx
-// src/network.tsx
-import { createContext, useContext } from "react";
-import { init, connect, profiles, type Network } from "@iceroot-network/sdk";
+```ts
+// src/chain.ts
+import { IdChain, IdRelay, initId, profiles } from "@iceroot-network/sdk/id";
+import { init } from "@iceroot-network/sdk";
 
-const NETHASH_KEY = "iceroot.devnet.nethash";   // public network identity, not a secret
-
-export async function openNetwork(): Promise<Network> {
-  await init();
-  const net = await connect(profiles.devnet({
-    relays: [import.meta.env.VITE_ICEROOT_RELAY ?? "http://127.0.0.1:6003/api"],
-    nethash: localStorage.getItem(NETHASH_KEY) ?? undefined,
-  }));
-  localStorage.setItem(NETHASH_KEY, net.chain.nethash);
-  return net;
+/** The connection the pages share: a relay held to the pinned chain, and the chain's description. */
+export interface Session {
+  readonly relay: IdRelay;
+  readonly chain: IdChain;
 }
 
-export const NetworkContext = createContext<Network | null>(null);
-export function useNetwork(): Network {
-  const net = useContext(NetworkContext);
-  if (!net) throw new Error("useNetwork outside NetworkContext");
-  return net;
+const PIN_KEY = "iceroot.devnet.pin";   // the public identity of the chain, not a secret
+
+function savedPin(): { chainId?: string; genesisHash?: string } {
+  try {
+    return JSON.parse(localStorage.getItem(PIN_KEY) ?? "{}") as { chainId?: string; genesisHash?: string };
+  } catch {
+    return {};
+  }
+}
+
+/** Loads the two WebAssembly modules, connects to the relay and holds it to the chain pinned last time. */
+export async function openSession(): Promise<Session> {
+  await init();     // the root module: recovery phrases
+  await initId();   // the module of the chain's own formats
+  const configured = import.meta.env.VITE_ICEROOT_RELAY ?? "https://api-devnet.iceroot.com/api";
+  // In development the page asks its own origin, which Vite forwards to the relay (vite.config.ts).
+  const url = import.meta.env.DEV ? `${location.origin}/relay${new URL(configured).pathname}` : configured;
+  const profile = profiles.idDevnet({ relays: [url], ...savedPin() });
+  const relay = await IdRelay.connect(profile, url);
+  const live = relay.configuration;
+  const chain = IdChain.load(profile, {
+    name: live.network,
+    chainId: Number(live.chain_id),
+    hrp: live.hrp,
+    genesisHash: live.genesis_hash,
+    epoch: live.epoch,
+    token: live.token,
+    slip44: 1,
+  });
+  localStorage.setItem(PIN_KEY, JSON.stringify({ chainId: String(live.chain_id), genesisHash: live.genesis_hash }));
+  return { relay, chain };
+}
+
+/** The ROOT balance of an address, in base units. */
+export async function balanceOf(session: Session, address: string): Promise<bigint> {
+  const answer = await session.relay.request("accountBalance", { address });
+  return BigInt(answer.balances[0]?.value ?? "0");
 }
 ```
 
@@ -73,204 +103,268 @@ export function useNetwork(): Network {
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { IceRootError } from "@iceroot-network/sdk";
-import { NetworkContext, openNetwork } from "./network";
 import { App } from "./App";
+import { openSession } from "./chain";
+import "./styles.css";
 
 const root = createRoot(document.getElementById("root")!);
-openNetwork().then(
-  (net) => root.render(
-    <StrictMode>
-      <NetworkContext.Provider value={net}><App /></NetworkContext.Provider>
-    </StrictMode>,
-  ),
-  (error) => root.render(
-    <p role="alert">
-      {error instanceof IceRootError && error.code === "NetworkMismatch"
-        ? "The devnet was reset. Clear its saved identity to continue."
-        : "The network is unavailable. Reload to try again."}
-    </p>,
-  ),
+openSession().then(
+  (session) =>
+    root.render(
+      <StrictMode>
+        <App session={session} />
+      </StrictMode>,
+    ),
+  (error: unknown) =>
+    root.render(
+      <p role="alert">
+        {error instanceof IceRootError && error.code === "WrongChain"
+          ? "The devnet was reset. Clear its saved identity to continue."
+          : "The network is unavailable. Reload to try again."}
+      </p>,
+    ),
 );
 ```
 
-## 4. Restore an account
+A devnet that is reset has a new genesis; the saved pin then refuses it with `WrongChain`, and the page tells the holder instead of reading a different chain.
 
-For this quickstart the phrase is held in memory for the session only. A real wallet stores keys encrypted (see [rules](../rules.md#security-notes)).
+## 4. Open an account
 
-<!-- sample: verified 0.1.0 -->
-```tsx
-// src/Restore.tsx
-import { useState } from "react";
-import { Mnemonic, type Account } from "@iceroot-network/sdk";
-import { useNetwork } from "./network";
-
-export function Restore({ onAccount }: { onAccount: (account: Account) => void }) {
-  const net = useNetwork();
-  const [text, setText] = useState("");
-  const [problem, setProblem] = useState("");
-  function restore() {
-    const check = Mnemonic.check(text);
-    if (!check.ok) return setProblem(`This phrase is not valid (${check.reason}).`);
-    onAccount(net.keys.fromPhrase(text.trim(), { account: 0, index: 0 }));
-    setText("");
-  }
-  return (
-    <form onSubmit={(event) => { event.preventDefault(); restore(); }}>
-      <label>Recovery phrase (18, 21 or 24 words)
-        <textarea value={text} onChange={(event) => setText(event.target.value)} autoComplete="off" spellCheck={false} />
-      </label>
-      {problem && <p role="alert">{problem}</p>}
-      <button type="submit">Restore</button>
-    </form>
-  );
-}
-```
-
-## 5. Balance and history
-
-<!-- sample: verified 0.1.0 -->
-```tsx
-// src/Overview.tsx
-import { useEffect, useState } from "react";
-import { Amount, balanceOf, type TxRecord } from "@iceroot-network/sdk";
-import { useNetwork } from "./network";
-
-export function Overview({ address }: { address: string }) {
-  const net = useNetwork();
-  const [balance, setBalance] = useState<bigint | null>(null);
-  const [history, setHistory] = useState<TxRecord[]>([]);
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    let live = true;
-    Promise.all([net.accounts.get(address), net.history.forAccount(address, { page: 1, limit: 20 })])
-      .then(([info, page]) => { if (live) { setBalance(balanceOf(info)); setHistory([...page.items]); setFailed(false); } })
-      .catch(() => { if (live) setFailed(true); });
-    return () => { live = false; };
-  }, [net, address]);
-  if (failed) return <p role="alert">The network is unavailable. Try again in a moment.</p>;
-  if (balance === null) return <p>Loading</p>;
-  const { decimals, symbol } = net.token;
-  return (
-    <section>
-      <h2>{Amount.format(balance, decimals, { grouping: true })} {symbol}</h2>
-      <ul>
-        {history.map((tx) => (
-          <li key={tx.id}>{tx.details.kind} {tx.direction} {tx.block ? `block ${tx.block.height}` : "pending"} fee {Amount.format(tx.fee, decimals)} {symbol}</li>
-        ))}
-      </ul>
-    </section>
-  );
-}
-```
-
-## 6. Send with a review screen
-
-The form builds a draft; the review screen shows the draft; only the confirm button signs.
-
-<!-- sample: verified 0.1.0 -->
-```tsx
-// src/Send.tsx
-import { useState } from "react";
-import { Address, Amount, IceRootError, type Account, type Draft } from "@iceroot-network/sdk";
-import { useNetwork } from "./network";
-
-export function Send({ account }: { account: Account }) {
-  const net = useNetwork();
-  const [to, setTo] = useState("");
-  const [amount, setAmount] = useState("");
-  const [memo, setMemo] = useState("");
-  const [draft, setDraft] = useState<Draft | null>(null);
-  const [message, setMessage] = useState("");
-  const { decimals, symbol } = net.token;
-
-  async function review() {
-    setMessage("");
-    const address = Address.check(to, net);
-    if (!address.ok) return setMessage(`Check the address (${address.reason}).`);
-    try {
-      setDraft(await net.build.transfer({
-        from: account.publicKey,   // building needs no key; the key is used only in confirm()
-        to: [{ address: Address.parse(to, net), amount: Amount.parse(amount, decimals) }],
-        memo,
-      }));
-    } catch (error) {
-      // An input error names what to fix; the network's errors get the wallet's own words.
-      const network = ["NodeUnavailable", "Timeout", "RateLimited", "BadResponse", "Refused", "NotFound", "NetworkMismatch"];
-      setMessage(error instanceof IceRootError && !network.includes(error.code) ? error.message : "Could not prepare the transfer. Try again in a moment.");
-    }
-  }
-
-  async function confirm() {
-    if (!draft) return;
-    try {
-      const signed = draft.sign(account);
-      const result = await net.submit(signed);
-      if (result.status !== "accepted") {
-        return setMessage(result.reason === "nonce" ? "The account sent another transaction meanwhile. Review the transfer again." : `The network refused the transfer (${result.reason}).`);
-      }
-      setMessage("Submitted. Waiting for a block.");
-      const outcome = await net.transactions.wait(signed.id, { until: "confirmed" });
-      setMessage(outcome.state === "dropped"
-        ? "The network dropped the transfer. Review it again."
-        : `Confirmed in a block (${outcome.confirmations} confirmation). Not final: this devnet has no finality.`);
-    } catch (error) {
-      setMessage(error instanceof IceRootError && error.code === "Timeout" ? "No block has included the transfer yet. Check the history later." : "The transfer failed.");
-    } finally {
-      setDraft(null);
-    }
-  }
-
-  if (draft) {
-    return (
-      <section>
-        <h2>Review transfer</h2>
-        <pre>{JSON.stringify(draft.summary, (_key, value) => typeof value === "bigint" ? value.toString() : value, 2)}</pre>
-        <p>Fee: {Amount.format(draft.fee, decimals)} {symbol}</p>
-        <button onClick={confirm}>Sign and send</button>
-        <button onClick={() => setDraft(null)}>Edit</button>
-      </section>
-    );
-  }
-  return (
-    <form onSubmit={(event) => { event.preventDefault(); void review(); }}>
-      <input value={to} onChange={(event) => setTo(event.target.value)} placeholder="Recipient address" spellCheck={false} />
-      <input value={amount} onChange={(event) => setAmount(event.target.value)} placeholder={`Amount in ${symbol}`} inputMode="decimal" />
-      <input value={memo} onChange={(event) => setMemo(event.target.value)} placeholder="Memo (optional)" />
-      {message && <p role="status">{message}</p>}
-      <button type="submit">Review</button>
-    </form>
-  );
-}
-```
-
-A real review screen renders the summary's fields (recipients with amounts, total, fee, memo) instead of JSON. The lines of `draft.summary` are already safe to show. Text that comes from the chain in other places, such as a history memo or a validator name, is not: write control and bidirectional characters as escapes before showing it ([rule 16](../rules.md)). The [example wallet](../../examples/vite-react-wallet/README.md) does this in `src/format.ts`.
-
-## 7. Put it together
+For this quickstart the key is held in memory for the session only. A real wallet keeps the recovery phrase encrypted under the holder's password with the [keystore](../keystore.md).
 
 <!-- sample: verified 0.1.0 -->
 ```tsx
 // src/App.tsx
-import { useEffect, useState } from "react";
-import type { Account } from "@iceroot-network/sdk";
-import { Restore } from "./Restore";
+import { useState } from "react";
+import { Mnemonic } from "@iceroot-network/sdk";
+import { IdKey } from "@iceroot-network/sdk/id";
+import type { Session } from "./chain";
 import { Overview } from "./Overview";
 import { Send } from "./Send";
+import { SignIn } from "./SignIn";
 
-export function App() {
-  const [account, setAccount] = useState<Account | null>(null);
-  useEffect(() => () => account?.release(), [account]);
-  if (!account) return <Restore onAccount={setAccount} />;
+export function App({ session }: { session: Session }) {
+  const [key, setKey] = useState<IdKey | null>(null);
+  const [text, setText] = useState("");
+  const [problem, setProblem] = useState("");
+
+  function open(phrase: string) {
+    const check = Mnemonic.check(phrase);
+    if (!check.ok) return setProblem(`This phrase is not valid (${check.reason}).`);
+    // Held in WebAssembly memory only: the page keeps no phrase and no key outside it.
+    setKey(IdKey.fromPhrase(phrase.trim(), session.chain.profile));
+    setText("");
+    setProblem("");
+  }
+
+  function lock() {
+    key?.release();
+    setKey(null);
+  }
+
+  if (key === null) {
+    return (
+      <main>
+        <h1>IceRoot example wallet</h1>
+        <p className="notice">Devnet only. This wallet keeps the key in memory while it is open and nothing else.</p>
+        <section>
+          <h2>Create</h2>
+          <button onClick={() => setText(Mnemonic.generate())}>New 24-word phrase</button>
+        </section>
+        <section>
+          <h2>Restore</h2>
+          <label>
+            Recovery phrase (18, 21 or 24 words)
+            <textarea value={text} onChange={(event) => setText(event.target.value)} autoComplete="off" spellCheck={false} />
+          </label>
+          <button disabled={text.trim() === ""} onClick={() => open(text)}>Open</button>
+          {problem !== "" && <p role="alert">{problem}</p>}
+        </section>
+      </main>
+    );
+  }
   return (
     <main>
-      <p>{account.address}</p>
-      <Overview address={account.address} />
-      <Send account={account} />
-      <button onClick={() => setAccount(null)}>Lock</button>
+      <h1>IceRoot example wallet</h1>
+      <Overview session={session} address={key.address(session.chain.hrp)} />
+      <Send session={session} keyOf={key} />
+      <SignIn session={session} keyOf={key} />
+      <button onClick={lock}>Lock</button>
     </main>
   );
 }
 ```
 
-Run `npm run dev`, restore a devnet account that holds some ROOT (fund one with the [Node quickstart](node.md)), and send a transfer. The screen ends with the transfer confirmed in a block.
+## 5. Show the balance and send
 
-The [example wallet](../../examples/vite-react-wallet/README.md) grows this page into a wallet: a keystore that keeps the phrase encrypted, votes in the four modes with a review screen, and sign-in.
+<!-- sample: verified 0.1.0 -->
+```tsx
+// src/Overview.tsx
+import { useEffect, useState } from "react";
+import { Root } from "@iceroot-network/sdk/id";
+import { balanceOf, type Session } from "./chain";
+
+export function Overview({ session, address }: { session: Session; address: string }) {
+  const [balance, setBalance] = useState<bigint | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    const read = () =>
+      balanceOf(session, address).then(
+        (value) => live && (setBalance(value), setFailed(false)),
+        () => live && setFailed(true),
+      );
+    void read();
+    const timer = setInterval(read, 8000);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  }, [session, address]);
+
+  return (
+    <section>
+      <h2>Account</h2>
+      <dl>
+        <dt>Address</dt>
+        <dd className="mono">{address}</dd>
+        <dt>Balance</dt>
+        <dd>{balance === null ? "..." : `${Root.format(balance, { maxFraction: 4 })} ROOT`}</dd>
+      </dl>
+      {failed && <p role="alert">The network is unavailable. Try again in a moment.</p>}
+    </section>
+  );
+}
+```
+
+The draft is built first and nothing is signed: the review screen shows the fee, and the key signs only when the holder confirms.
+
+<!-- sample: verified 0.1.0 -->
+```tsx
+// src/Send.tsx
+import { useState } from "react";
+import { FeeSchedule, IdBuilder, Root, type IdDraft, type IdKey } from "@iceroot-network/sdk/id";
+import type { Session } from "./chain";
+
+export function Send({ session, keyOf }: { session: Session; keyOf: IdKey }) {
+  const [to, setTo] = useState("");
+  const [amount, setAmount] = useState("");
+  const [memo, setMemo] = useState("");
+  const [draft, setDraft] = useState<IdDraft | null>(null);
+  const [state, setState] = useState("");
+
+  const { relay, chain } = session;
+  const address = keyOf.address(chain.hrp);
+
+  // Build: the nonce and the fee floor come from the node, and nothing is signed yet.
+  async function review() {
+    try {
+      const details = await relay.request("accountDetails", { address });
+      const fees = FeeSchedule.fromNextBlockFees(await relay.request("networkFees", {}));
+      const nonce = BigInt(details.mempool_nonce) + 1n;
+      const builder = IdBuilder.create(chain, fees, address, nonce, { memo });
+      setDraft(builder.transfer([{ address: to.trim(), amount: Root.parse(amount) }]));
+      setState("");
+    } catch (error) {
+      setDraft(null);
+      setState(error instanceof Error ? error.message : "The transfer could not be prepared.");
+    }
+  }
+
+  // Sign what was reviewed, then submit it.
+  async function confirm() {
+    if (draft === null) return;
+    try {
+      const answer = await relay.request("submit", { transactions: [draft.sign(keyOf).hex] });
+      setState(answer.accepted.some((entry) => entry.hash === draft.id) ? `Sent: ${draft.id}` : "The node refused the transfer.");
+      setDraft(null);
+    } catch (error) {
+      setState(error instanceof Error ? error.message : "The transfer could not be sent.");
+    }
+  }
+
+  return (
+    <section>
+      <h2>Send</h2>
+      <label>
+        To
+        <input type="text" value={to} onChange={(event) => setTo(event.target.value)} placeholder={`${chain.hrp}1...`} />
+      </label>
+      <label>
+        Amount (ROOT)
+        <input type="text" value={amount} onChange={(event) => setAmount(event.target.value)} inputMode="decimal" />
+      </label>
+      <label>
+        Memo
+        <input type="text" value={memo} onChange={(event) => setMemo(event.target.value)} />
+      </label>
+      <button onClick={() => void review()} disabled={to.trim() === "" || amount === ""}>Review</button>
+      {draft !== null && (
+        <div className="notice">
+          <p>
+            Send {amount} ROOT to <span className="mono">{to.trim()}</span>, fee {Root.format(draft.summary.fee)} ROOT.
+          </p>
+          <button onClick={() => void confirm()}>Sign and send</button>
+        </div>
+      )}
+      {state !== "" && <p role="status">{state}</p>}
+    </section>
+  );
+}
+```
+
+## 6. Sign in to a website
+
+A website asks for a sign-in message (version 2); the wallet signs it only for the website that asks. `IdSignIn.sign` checks the message against the origin the browser reports, this account and this chain, and the times, before the key signs:
+
+<!-- sample: verified 0.1.0 -->
+```tsx
+// src/SignIn.tsx
+import { useState } from "react";
+import { IdSignIn, type IdKey } from "@iceroot-network/sdk/id";
+import type { Session } from "./chain";
+
+export function SignIn({ session, keyOf }: { session: Session; keyOf: IdKey }) {
+  const [message, setMessage] = useState("");
+  const [origin, setOrigin] = useState("");
+  const [answer, setAnswer] = useState("");
+  const [problem, setProblem] = useState("");
+
+  function sign() {
+    try {
+      // The origin is the website's own as the browser reports it; the SDK checks the message for it,
+      // for this account and for this chain before it signs.
+      const signed = IdSignIn.sign(keyOf, session.chain, message, { origin, now: new Date() });
+      setAnswer(signed.signature);
+      setProblem("");
+    } catch (error) {
+      setAnswer("");
+      setProblem(error instanceof Error ? error.message : "The message could not be signed.");
+    }
+  }
+
+  return (
+    <section>
+      <h2>Sign in to a website</h2>
+      <label>
+        Website origin
+        <input type="text" value={origin} onChange={(event) => setOrigin(event.target.value)} placeholder="https://validators.example" />
+      </label>
+      <label>
+        Sign-in message
+        <textarea value={message} onChange={(event) => setMessage(event.target.value)} spellCheck={false} />
+      </label>
+      <button onClick={sign} disabled={message === "" || origin === ""}>Sign</button>
+      {answer !== "" && <p className="mono">{answer}</p>}
+      {problem !== "" && <p role="alert">{problem}</p>}
+    </section>
+  );
+}
+```
+
+## What to notice
+
+- Text from the chain (a memo, a name) is untrusted: show it escaped, never as markup.
+- The nonce comes from the node and the fee floor from the next block's fees, so a review shows what the chain will charge.
+- A transaction is in a block when the account's confirmed nonce has passed its nonce; poll `accountDetails`, as the [Node quickstart](node.md) does.

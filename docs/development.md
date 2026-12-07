@@ -6,7 +6,7 @@ A clean clone needs the following tools and the sibling Rust checkout:
 
 - Rust 1.98 with the `wasm32-unknown-unknown` target;
 - the `wasm-bindgen` CLI at the exact version of the `wasm-bindgen` crate in `wasm/Cargo.lock` (`cargo install wasm-bindgen-cli --version 0.2.129 --locked`);
-- clang and llvm-ar with the wasm32 target, for libsecp256k1 (found as `clang` or `clang-N`, or set `CC_wasm32_unknown_unknown` and `AR_wasm32_unknown_unknown`);
+- clang and llvm-ar with the wasm32 target, for libsecp256k1, which only the legacy package builds (found as `clang` or `clang-N`, or set `CC_wasm32_unknown_unknown` and `AR_wasm32_unknown_unknown`);
 - a checkout of [sdk-rust](https://github.com/iceroot-network/sdk-rust) next to this repository (`../sdk-rust`), which `wasm/Cargo.toml` uses by path. Use its `dev` branch for this development checkout; CI uses the target branch and release builds use the matching version tag. The Node client tests also read its recorded devnet answers;
 - access to the public `https://github.com/iceroot-network/heartwood-core.git` dependency over HTTPS;
 - Node 22 and `npm install`, which brings esbuild, TypeScript and `wasm-opt` (binaryen).
@@ -16,16 +16,19 @@ A clean clone needs the following tools and the sibling Rust checkout:
 <!-- sample: plain -->
 ```sh
 npm install
-npm run build          # dist/: the three builds, the embedded-bytes file, the Tauri entry, declarations, SHA256SUMS
+npm run build          # dist/: the three builds, the embedded-bytes files, the Tauri entry, declarations, SHA256SUMS
 npm run build:test     # build/test/dist/: the same with reproducible signatures, for tests only
-npm run pack           # build/pack/: the tarball, the module and SHA256SUMS for a release
+npm run pack           # build/pack/: the tarball, the modules and SHA256SUMS for a release
+npm run build:legacy   # legacy/dist/: the same for the legacy package (also build:legacy:test and pack:legacy)
 ```
 
-The build compiles `wasm/` for `wasm32-unknown-unknown` (the test build with the test seams: reproducible signatures, and the keystore vectors' salts, nonces and lowered parameter floor), runs `wasm-bindgen` for the `web`, `experimental-nodejs-module` and `no-modules` targets, optimizes the module once with `wasm-opt -Oz`, bundles the wrapper for each target with esbuild and emits the declarations with TypeScript. The WebAssembly build uses libsecp256k1's small precomputed tables (`lowmemory`); keys and signatures are identical with either table size.
+The legacy package, `@iceroot-network/sdk-legacy`, is in `legacy/`: its own manifest, sources, tests and size budget. It is built by the same script (`node scripts/build.mjs --package legacy`) from the same crate in `wasm/` with only the `legacy` feature, so `dist/` of the main package holds no secp256k1 and no C code, which the build checks (no file named legacy, no mention of the legacy package and no `secp256k1` in any file or module). Both packages have one version. Its WebAssembly module is built from the same crate; its JavaScript shares the error classes' sources with the main package, so an application that uses both has two copies of them (see [the legacy page](legacy.md#errors)).
+
+The build compiles `wasm/` for `wasm32-unknown-unknown` (the test build with the test seams: reproducible signatures, and the keystore vectors' salts, nonces and lowered parameter floor), runs `wasm-bindgen` for the `web`, `experimental-nodejs-module` and `no-modules` targets, optimizes each module once with `wasm-opt -Oz`, bundles the wrapper for each target with esbuild and emits the declarations with TypeScript. The WebAssembly build uses libsecp256k1's small precomputed tables (`lowmemory`); keys and signatures are identical with either table size.
 
 ## Tests and checks
 
-The tests compare every environment with native Rust. `test/vectors/wasm-native.json` holds what the SDK's Rust core computes natively (`wasm/examples/vectors.rs`): keys from legacy passphrases and from recovery phrases, addresses and address checks, phrase checks, amounts, message signatures, drafts of every operation with their signed transactions on a devnet chain, vote selections in every mode, and a keystore with the phrase it holds. Each environment runs the same checks (`test/shared/vector-checks.js`) and must reproduce them. The test build can sign with the vectors' fixed auxiliary bytes, so it also compares signature and transaction bytes; the published build cannot choose that randomness, so there the vectors' signatures and transactions must verify, and fresh signatures and transactions must verify over the native unsigned bytes. Every environment also sends a draft through its serialized form and signs it again.
+The tests compare every environment with native Rust. `test/vectors/wasm-native-id.json` holds what the chain's formats compute natively (`wasm/examples/id_vectors.rs`) and the specification's vectors are replayed record by record; the vote library's selections, the keystore's vectors and the ownership proofs' vectors (sdk-rust's `vectors/sdk`) are run through the modules too. The test build can sign with fixed auxiliary bytes where a vector asks for it; the published build cannot choose that randomness.
 
 <!-- sample: plain -->
 ```sh
@@ -35,33 +38,27 @@ npm run check:rust     # rustfmt, clippy (native and wasm32) with warnings as er
 npm run test:rust      # the bindings' unit tests in native Rust
 npm run check:vectors  # the vector file equals what native Rust produces now
 npm run check:differential  # 10,000 random cases and 10,000 random vote snapshots give the same results natively and in WebAssembly
+npm run check:signatures    # the transactions the WebAssembly module signs verify in native Rust, signatures and proofs of possession
 npm run check:types    # sources and an application's use of the declarations, TypeScript 7.0 and 5.7
-npm run check:size     # the module at most 425 KiB gzipped
-npm run check:notice   # NOTICE matches wasm/Cargo.lock and package-lock.json
-npm run test:node      # Node: the Node, browser and classic-script builds; drafts across instances; @noble cross-check; the node API client
-npm run test:browser   # Chromium: a page, a Vite and React app, a Manifest V3 extension
-npm run test:webkit    # WebKit: a page and a Vite and React app (install WebKit first: npx playwright install webkit)
-npm run test:tauri     # a Tauri 2 webview (WebKitGTK) under tauri-driver, in a container
-npm run test:tauri-plugin  # the Tauri plugin (sdk-rust's tauri-plugin-iceroot) in the Tauri example, same container
-npm run test:e2e       # Node, Chromium, the Tauri plugin, the quickstarts and the Rust SDK against a local devnet (see below)
+npm run check:size     # the core module at most 450 KiB gzipped, the ID module within its own budget; the legacy package's module at most 112 KiB (npm --prefix legacy run check:size)
+npm run check:notice   # NOTICE and legacy/NOTICE match wasm/Cargo.lock and package-lock.json
+npm run test:node      # Node: the Node, browser and classic-script builds; the two modules; the chain's formats; the vote library and the keystore (`npm --prefix legacy run test:node` for the legacy proofs)
+npm run test:browser   # Chromium: the core and ID modules in pages (`npm --prefix legacy run test:browser` for the legacy module)
+npm run example:build  # the example wallet: the packed package installed into it, type-checked with TypeScript 7.0 and 5.7, built by Vite
+npm run test:e2e:dry   # the end-to-end run against recorded answers, no chain (docs/e2e.md); npm run test:e2e is the live run
+npm run test:webkit    # WebKit (install WebKit first: npx playwright install webkit)
 ```
 
 | Environment | What runs |
 |---|---|
-| Node 22 | The Node build; the browser build with `init(bytes)`; the classic-script build and embedded bytes in an isolated scope with `initSync`; a transfer and a vote built and signed byte for byte as native Rust; a draft built in one module instance and signed in another; the wrapper's errors, phrases, amounts, capabilities and sign-in; the missing-randomness path; an independent check of the vectors with `@noble/curves`; the node API client against the devnet answers recorded in sdk-rust's `iceroot-sdk-api` fixtures (connect and the chain's identity, every read, relays, timeouts, the request budget and HTTP 429, submission within the pool's limits, waiting for inclusion, builders that read their facts from the node); 1,000 legacy passphrase keys, addresses and message signatures checked against `@noble/curves`, and 1,000 hardened derivations of 18, 21 and 24 words against `@scure/bip39` and `@scure/bip32`; the vote library's selection vectors and fixtures from sdk-rust (every mode's pools, weights and rank bands against an independently computed file), its reasons, notices, `check`, errors and `VoteSnapshot.fromNode` over the recorded devnet answers; every record of sdk-rust's keystore vectors (the published functions, and the test build's fixed salts and nonces), round trips and the wiping of every secret passed as bytes |
-| Chromium and macOS WebKit | The browser build fetched by URL under `script-src 'self' 'wasm-unsafe-eval'`, with the vote library's selections and a keystore opened, and refused without `'wasm-unsafe-eval'` |
-| Vite and React in Chromium and macOS WebKit | The package installed from its tarball; the production build under the page policy, and the development server |
-| Manifest V3 extension | Playwright's persistent context: the wallet page (fetch), the sandbox page (`connect-src 'none'` kept, embedded bytes) and the service worker (embedded bytes); the same extension without `'wasm-unsafe-eval'` fails in all three |
-| Tauri 2 on Linux | A Tauri application driven by `tauri-driver` and WebKitWebDriver: the vectors in the webview, and `connect` with the Tauri HTTP plugin's `fetch` as the transport, to a relay the webview's own policy does not allow; the same application without `'wasm-unsafe-eval'` fails |
-| Tauri 2 on Linux, native plugin | `test:tauri-plugin`: the Tauri example (examples/tauri-plugin) built on sdk-rust's `tauri-plugin-iceroot` and driven by `tauri-driver`: its own page against a recorded devnet node; the native vectors through the published plugin, which refuses every test seam; then, through the plugin's test build (feature `test-seams`), the vectors byte for byte and the SDK's test suites (`test/suites`, the code the Node tests run through WebAssembly: the API, transactions, the vote library, the keystore, ownership proofs, the `@noble` and `@scure` cross-checks and the node API client against recorded nodes served over HTTP), and the plugin's own checks (relays limited to the capability, the page's own `fetch` reaching no node, released keys gone from the plugin, drafts read again from their bytes). The build runs in the container of `test:tauri`, as the invoking user, with the host's Cargo home fetched first |
-| Native and WebAssembly | `check:differential`: 10,000 random phrases, passphrase keys and message signatures, amounts, addresses, transfers and votes through the bindings compiled natively and through the WebAssembly build behind the wrapper; then 10,000 random vote snapshots, each with a selection in a random mode and vote rules, a check against a changed snapshot, an evaluation, a vote validated and names split, compared as canonical JSON with every reason's sentence; results and errors must be identical |
-| A local devnet | `test:e2e`, in Node and in Chromium at the same time, then through the Tauri plugin in the Tauri example: a new account from a recovery phrase, funded from a genesis wallet; a validator registration and a resignation, and a revoke that the node refuses because the new validator operates no node; transfers with a memo and to 256 recipients; a burn; a second key; votes; a transfer built in one WebAssembly instance and signed in another that cannot reach the network; the fee floor and one base unit below it. Every transaction is read back from the node and compared with what was signed. Then the documentation's quickstarts, assembled from their samples as a reader copies them and installed from the packed tarball: the Node script, the Manifest V3 extension in Playwright's persistent context, the Vite and React wallet, and the Next.js routes and client component (a webpack production build and the Turbopack development server). Then the Rust SDK's own devnet test, which also verifies the messages the TypeScript runs signed |
-
-The live-devnet end-to-end test is maintainers-only. Its `ICEROOT_DEVNET_TOOLS` tooling is not public. It needs a local devnet of the reference implementation. `npm run test:e2e` starts one through sdk-rust's `tools/e2e/devnet.sh` (from the sdk-rust checkout next to this repository, or `SDK_RUST_DIR`), with `ICEROOT_DEVNET_TOOLS` pointing at the devnet tooling, and stops and removes it when the tests end; the chain never runs more than five rounds. The scenario reaches the node through the package's own client: `connect` (and a profile pinned to another chain, refused), the builders of `net.build`, which read each draft's facts from the node, `net.submit`, `net.transactions.wait` and the reads of histories, blocks, names and supply. Only the node's raw JSON of each forged transaction, which the test compares with what was signed, is read directly over `fetch` (`test/e2e/node-json.js`).
+| Node 22 | The Node build; the browser build with `init(bytes)`; the classic-script builds and embedded bytes in an isolated scope with `initSync`; the two modules, each loaded alone; the chain's formats, sign-in and indexer; the vote library and the keystore; no secret left in the modules' memory |
+| Chromium and macOS WebKit | The browser build fetched by URL under `script-src 'self' 'wasm-unsafe-eval'`: the core module and the ID module, each alone, and the core page refused without `'wasm-unsafe-eval'` |
+| The end-to-end run | `make sdk-3b-e2e` against a devnet, or `make sdk-3b-e2e-dry` against recorded answers: sixteen cases in Node, Chromium and native Rust, one verdict ([the end-to-end run](e2e.md)); `npm run test:node` tests the harness itself without a chain |
+| Signatures made in WebAssembly | `check:signatures`: ten transactions signed in the module (the three transactions of the vectors check, one by a key the module generated, five carrying a proof of possession for each role, one in the genesis block) are read by Heartwood's decoder and every signature and proof is verified by Heartwood's verifier in native Rust |
 
 ### Continuous integration
 
-`.github/workflows/ci.yml` runs on pull requests to `dev` and `prod` and on pushes to `prod`. It checks out sdk-rust next to this repository at the branch the change targets, then runs every check and test above except the devnet test; the Tauri checks, of the webview and of the plugin, run as a job of their own, and the WebKit tests as another, on macOS. The packed tarball of each run is kept as a workflow artifact for a week.
+`.github/workflows/ci.yml` runs on pull requests to `dev` and `prod` and on pushes to `prod`. It checks out sdk-rust next to this repository at the branch the change targets, then runs every check and test above; the WebKit tests run as a job of their own, on macOS. The packed tarball of each run is kept as a workflow artifact for a week.
 
 The WebKit job (`macos-webkit`) runs on `macos-15`. Apple's clang cannot compile for wasm32, so it builds the module with Homebrew's LLVM 18, the version the Linux jobs use. It runs `test:webkit`: a page and a Vite and React app under the page policy, and the refusal without `'wasm-unsafe-eval'`, in Playwright's build of current WebKit. It does not check Safari itself, older Safari releases, iOS or the Tauri plugin on macOS.
 

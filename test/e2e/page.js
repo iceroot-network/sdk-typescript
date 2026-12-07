@@ -1,18 +1,16 @@
-// The devnet end-to-end scenario in Chromium, through the browser build of the package, under the
-// page policy script-src 'self' 'wasm-unsafe-eval' with the devnet's API in connect-src.
+// The end-to-end run in Chromium, through the browser build of the package, under the page policy
+// script-src 'self' 'wasm-unsafe-eval'. The chain's services are reached through the server of the
+// run (server.mjs) on the page's own origin.
 //
-// The second WebAssembly instance runs in a worker served with connect-src 'none', as a Manifest
-// V3 sandbox page is: it loads the classic-script build and its embedded bytes, receives drafts as
-// bytes and the recovery phrase, and returns signed transactions as bytes. The page first shows
-// that the worker cannot reach the network.
-//
-// Query: relay, funder (a genesis wallet's passphrase), label, maxHeight.
+// The second WebAssembly instance runs in a worker served with no network access at all, as a
+// Manifest V3 sandbox page has. The page fetches the module's bytes and hands them to it; the worker
+// is described a transfer, builds the draft again, checks it is the one reviewed and signs it.
 
 import * as sdk from "/dist/web/index.js";
+import * as id from "/dist/web/id.js";
+import * as vote from "/dist/web/vote.js";
+import { STEP_MARKER } from "/test/e2e/console-check.mjs";
 
-import { runScenario } from "./scenario.js";
-
-const params = new URLSearchParams(location.search);
 const output = document.getElementById("report");
 const logArea = document.getElementById("log");
 
@@ -21,8 +19,16 @@ function log(line) {
   logArea.textContent += `${line}\n`;
 }
 
-function signingWorker() {
-  const worker = new Worker("/sandboxed/test/e2e/signer-worker.js");
+async function text(path) {
+  const response = await fetch(path);
+  if (!response.ok) {
+    throw new Error(`${path}: HTTP ${response.status}`);
+  }
+  return response.text();
+}
+
+function signingWorker(wasm) {
+  const worker = new Worker("/sandboxed/test/e2e/signer-worker.js", { type: "module" });
   const pending = new Map();
   let next = 0;
   worker.onmessage = ({ data }) => {
@@ -40,39 +46,54 @@ function signingWorker() {
     }
     pending.clear();
   };
-  return (request) =>
+  const call = (request, transfer = []) =>
     new Promise((resolve, reject) => {
       next += 1;
       pending.set(next, { resolve, reject });
-      worker.postMessage({ id: next, request });
+      worker.postMessage({ id: next, request }, transfer);
     });
+  return call({ init: wasm }, [wasm.buffer]).then(() => ({
+    sign: (request) => call({ sign: request }),
+    probe: () => call({ probe: `${location.origin}/relay/network/list` }).then((answer) => answer.fetched),
+  }));
 }
 
 async function main() {
+  const config = await (await fetch("/config.json")).json();
   await sdk.init();
-  const relay = params.get("relay");
-  const worker = signingWorker();
-  const probe = await worker({ probe: `${relay}/node/status` });
-  const report = await runScenario({
+  await id.initId();
+  const wasm = new Uint8Array(await (await fetch("/dist/web/iceroot_sdk_id_bg.wasm")).arrayBuffer());
+  const worker = await signingWorker(wasm);
+  const env = {
+    ...config,
+    relay: config.live ? `${location.origin}/relay` : undefined,
+    otherRelays: Array.from({ length: config.live ? config.otherRelays : 0 }, (_, index) => `${location.origin}/relay${index + 1}`),
+    indexer: config.live ? `${location.origin}/indexer` : undefined,
+    endpoint: config.hasEndpoint ? `${location.origin}/endpoint` : undefined,
+  };
+  return globalThis.IceRootE2e.run({
+    runner: "chromium",
+    label: "web",
+    env,
     sdk,
-    relay,
-    label: params.get("label"),
-    funderPassphrase: params.get("funder"),
-    maxHeight: Number(params.get("maxHeight")),
-    signElsewhere: worker,
+    id,
+    vote,
+    seeds: await text("/test/vectors/id/devnet-fixtures/devnet-seeds.json"),
+    recorded: (name) => text(`/test/fixtures/v2/${name}`),
+    signer: worker.sign,
+    probe: worker.probe,
+    stepStarted: (number, name) => console.log(STEP_MARKER + JSON.stringify([number, name])),
     log,
   });
-  return { ...report, workerReachedNetwork: probe.fetched };
 }
 
 main().then(
   (report) => {
-    output.textContent = JSON.stringify(report, (_, value) => (typeof value === "bigint" ? value.toString() : value));
+    output.textContent = JSON.stringify(report);
     output.dataset.done = "true";
   },
   (error) => {
-    log(`FAILED: ${error?.stack ?? error}`);
-    output.textContent = JSON.stringify({ error: String(error?.message ?? error) });
+    output.textContent = JSON.stringify({ runner: "chromium", error: `${error?.code ?? error?.name ?? "Error"}: ${error?.message ?? error}`, cases: {} });
     output.dataset.done = "true";
   },
 );

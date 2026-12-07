@@ -1,4 +1,4 @@
-// The Node build (the package's "node" condition) against the native vectors.
+// The Node build (the package's "node" condition).
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -7,7 +7,6 @@ import * as sdk from "../../dist/node/index.js";
 import * as keystore from "../../dist/node/keystore.js";
 import * as vote from "../../dist/node/vote.js";
 import * as testSdk from "../../build/test/dist/node/index.js";
-import { assertReport, checks, vectors } from "./helpers.mjs";
 
 test("the Node build loads on import", async () => {
   assert.equal(sdk.isInitialized(), true);
@@ -17,17 +16,13 @@ test("the Node build loads on import", async () => {
   assert.equal(sdk.bindingsVersion(), "0.1.0");
 });
 
-test("the published Node build matches native Rust", async () => {
-  const report = await checks.run({ ...sdk, vote, keystore }, vectors, "node");
-  assert.equal(report.hasFixedAux, false);
-  assertReport(assert, report, { fixedAux: false, voteAndKeystore: true });
-});
-
-test("the test Node build signs byte for byte as native Rust", async () => {
-  // The test build carries the vote library and the keystore as namespaces of its root.
-  const report = await checks.run(testSdk, vectors, "node-test");
-  assert.equal(report.hasFixedAux, true);
-  assertReport(assert, report, { fixedAux: true, voteAndKeystore: true });
+test("the published Node build makes and checks recovery phrases", async () => {
+  const phrase = sdk.Mnemonic.generate();
+  assert.equal(phrase.split(" ").length, 24);
+  assert.equal(sdk.Mnemonic.check(phrase).ok, true);
+  assert.equal(sdk.Mnemonic.check("abandon abandon").ok, false);
+  assert.equal(typeof vote.select, "function");
+  assert.equal(typeof keystore.encrypt, "function");
 });
 
 test("the published build has no keystore seam and no vote test helpers", async () => {
@@ -36,11 +31,14 @@ test("the published build has no keystore seam and no vote test helpers", async 
   assert.equal(testSdk.testing.hasKeystoreSeam(), true);
 });
 
-test("the published build has no way to choose the signature randomness", async () => {
+test("the published build has no test seams", async () => {
   assert.equal("testing" in sdk, false);
-  const account = sdk.Keys.fromLegacyPassphrase("probe passphrase", sdk.profiles.devnet({ relays: ["http://127.0.0.1:4003/api"] }));
-  const one = sdk.Messages.sign(account, "same message");
-  const two = sdk.Messages.sign(account, "same message");
-  assert.notEqual(one.signature, two.signature);
-  account.release();
+});
+
+test("the retired classical interface is gone from the root entry", async () => {
+  for (const name of ["Account", "Keys", "Address", "Amount", "Chain", "Draft", "Messages", "SignIn", "Network", "connect"]) {
+    assert.equal(name in sdk, false, name);
+  }
+  assert.equal("devnet" in sdk.profiles, false);
+  assert.equal(typeof sdk.profiles.idDevnet, "function");
 });

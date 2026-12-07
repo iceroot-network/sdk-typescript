@@ -1,8 +1,8 @@
 # Quickstart: Next.js explorer or portal
 
-Next.js 15 apps use the SDK in two places: server code (route handlers and server components) with the Node build, and client components with the web build. This page builds a validators page read on the server, an address search box checked in the browser, and a wallet sign-in verified on the server.
+Next.js 15 apps use the SDK in two places: server code (route handlers and server components) with the Node build, and client components with the web build. This page builds a validators page read on the server, an address search box checked in the browser, and the server side of a wallet sign-in.
 
-An application can use a Rust backend to read the network. In that setup the Next.js side needs no SDK for reads: the backend uses the [Rust SDK](rust-backend.md) and Next.js keeps proxying `/api/v1/*`. Use this page for what runs in Next.js itself: client-side checks, and server routes where there is no Rust backend.
+An application can use a Rust backend to read the network. In that setup the Next.js side needs no SDK for reads: the backend uses the [Rust SDK](rust-backend.md) and Next.js keeps proxying its API. Use this page for what runs in Next.js itself: client-side checks, and server routes where there is no Rust backend.
 
 Requirements: Node.js 22 or later, Next.js 15 with the App Router, and a devnet (see [Devnet](../devnet.md)).
 
@@ -13,7 +13,7 @@ Requirements: Node.js 22 or later, Next.js 15 with the App Router, and a devnet 
 npm install https://github.com/iceroot-network/sdk-typescript/releases/download/v0.1.0/iceroot-network-sdk-0.1.0.tgz
 ```
 
-Keep the SDK out of the server bundle, so Node loads its Node build and `.wasm` file directly:
+Keep the SDK out of the server bundle, so Node loads its Node build and `.wasm` files directly:
 
 <!-- sample: verified 0.1.0 -->
 ```ts
@@ -30,22 +30,46 @@ If the app sends a Content Security Policy header, add `'wasm-unsafe-eval'` to `
 
 ## 2. One connection for server code
 
-Route handlers that use the SDK run on the Node.js runtime, never the Edge runtime. Share one connection per server process:
+Route handlers that use the SDK run on the Node.js runtime, never the Edge runtime. Share one connection per server process, held to the chain your deployment pins:
 
 <!-- sample: verified 0.1.0 -->
 ```ts
 // lib/iceroot.server.ts
-import "server-only";
-import { connect, profiles, type Network } from "@iceroot-network/sdk";
+// Server code only: import it from route handlers and server components.
+import { IdChain, IdRelay, profiles } from "@iceroot-network/sdk/id";
 
-let network: Promise<Network> | null = null;
+export interface Connection {
+  readonly relay: IdRelay;
+  readonly chain: IdChain;
+}
 
-export function iceroot(): Promise<Network> {
-  network ??= connect(profiles.devnet({
-    relays: [process.env.ICEROOT_RELAY ?? "http://127.0.0.1:6003/api"],
-    nethash: process.env.ICEROOT_NETHASH,   // pin the devnet in deployment settings
-  })).catch((error) => { network = null; throw error; });
-  return network;
+let connection: Promise<Connection> | null = null;
+
+export function iceroot(): Promise<Connection> {
+  connection ??= (async () => {
+    const url = process.env["ICEROOT_RELAY"] ?? "https://api-devnet.iceroot.com/api";
+    const profile = profiles.idDevnet({
+      relays: [url],
+      ...(process.env["ICEROOT_CHAIN_ID"] ? { chainId: process.env["ICEROOT_CHAIN_ID"] } : {}),         // pin the devnet in deployment settings
+      ...(process.env["ICEROOT_GENESIS_HASH"] ? { genesisHash: process.env["ICEROOT_GENESIS_HASH"] } : {}),
+    });
+    const relay = await IdRelay.connect(profile, url);
+    const live = relay.configuration;
+    const chain = IdChain.load(profile, {
+      name: live.network,
+      chainId: Number(live.chain_id),
+      hrp: live.hrp,
+      genesisHash: live.genesis_hash,
+      epoch: live.epoch,
+      token: live.token,
+      slip44: 1,
+    });
+    return { relay, chain };
+  })().catch((error: unknown) => {
+    connection = null;
+    throw error;
+  });
+  return connection;
 }
 
 /** JSON cannot hold bigint: send base units as decimal strings. */
@@ -60,18 +84,19 @@ export function toJson(value: unknown): string {
 ```ts
 // app/api/validators/route.ts
 import { IceRootError } from "@iceroot-network/sdk";
-import { iceroot, toJson } from "../../../lib/iceroot.server";
+import { iceroot } from "../../../lib/iceroot.server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET() {
   try {
-    const net = await iceroot();
-    const validators = await net.validators.list();
-    return new Response(toJson({ data: validators, meta: { network: net.profile.id, stage: net.stage } }), {
-      headers: { "content-type": "application/json", "cache-control": "no-store" },
-    });
+    const { relay, chain } = await iceroot();
+    const list = await relay.request("validatorList", { statuses: ["active"], page: { offset: 0, limit: 100 } });
+    return Response.json(
+      { data: list["validators"], meta: { network: chain.summary.name } },
+      { headers: { "cache-control": "no-store" } },
+    );
   } catch (error) {
     const code = error instanceof IceRootError ? error.code : "Unexpected";
     return Response.json({ error: { code, message: "The network is unavailable. Please try again." } }, { status: 503 });
@@ -79,33 +104,37 @@ export async function GET() {
 }
 ```
 
-A server component can call `iceroot()` the same way and render the list directly.
+A server component can call `iceroot()` the same way and render the list directly. A list of many validators is read page after page with the `page` argument (`offset`, `limit`); the answer's `next_offset` names the next page.
 
 ## 4. A client component: address search
 
-Client components load the web build with `init()`. Here a search box tells an address from a block height or a validator name, without a request:
+Client components load the chain's module with `initId()`. Here a search box tells an address from a block height or a validator name, without a request:
 
 <!-- sample: verified 0.1.0 -->
 ```tsx
 // components/Search.tsx
 "use client";
 import { useEffect, useState } from "react";
-import { init, Address, profiles } from "@iceroot-network/sdk";
-
-// Used only for the address format; the browser never contacts the relay here.
-const profile = profiles.devnet({
-  relays: [process.env.NEXT_PUBLIC_ICEROOT_RELAY ?? "http://127.0.0.1:6003/api"],
-  nethash: process.env.NEXT_PUBLIC_ICEROOT_NETHASH,
-});
+import { IdAddress, initId } from "@iceroot-network/sdk/id";
 
 export function Search({ onSearch }: { onSearch: (kind: "address" | "height" | "name", value: string) => void }) {
   const [ready, setReady] = useState(false);
   const [text, setText] = useState("");
-  useEffect(() => { init().then(() => setReady(true)); }, []);
+  useEffect(() => {
+    void initId().then(() => setReady(true));
+  }, []);
+  function isAddress(value: string): boolean {
+    try {
+      IdAddress.bytes("tice", value);   // a refusal is InvalidAddress, with the reason in details.reason
+      return true;
+    } catch {
+      return false;
+    }
+  }
   function submit() {
     const value = text.trim();
     if (/^\d+$/.test(value)) return onSearch("height", value);
-    if (ready && Address.check(value, profile).ok) return onSearch("address", value);
+    if (ready && isAddress(value)) return onSearch("address", value);
     onSearch("name", value.toLowerCase());
   }
   return (
@@ -116,39 +145,36 @@ export function Search({ onSearch }: { onSearch: (kind: "address" | "height" | "
 }
 ```
 
-## 5. Wallet sign-in verified on the server
+The prefix is the chain's: `tice` on a devnet, `ice` on the main network. Read it from the connection (`chain.hrp`) where you can, and pass it down.
 
-This example assumes a wallet provider at `window.iceroot` that offers `connect` and `signMessage`. The server builds a single-use challenge with `SignIn.build` and verifies the signature with `Messages.verify`. The wallet signs the challenge with `SignIn.sign`, which checks the requesting page's origin and the account; `Messages.sign` refuses sign-in text with `InvalidArgument`, including a lapsed challenge or another network's. The page needs no SDK for this; only the server does. Route files may export only handlers, so the helpers live in `lib/signin.server.ts`.
+## 5. Wallet sign-in: the server's side
+
+The server builds a single-use challenge with `IdSignIn.build`. The wallet checks it with `IdSignIn.parse` and signs it with `IdSignIn.sign`, which checks the requesting page's origin and the account. When the signed answer comes back, the server checks the message again with `IdSignIn.parse` and compares the nonce with the one it issued. The WebAssembly module does not verify ML-DSA-65 signatures (the verifier would add about 600,000 bytes to the module): the signature itself is verified by the [Rust SDK](rust-backend.md), in the backend that already serves your API, or by a small service of its own.
 
 <!-- sample: verified 0.1.0 -->
 ```ts
 // lib/signin.server.ts
-import "server-only";
+// Server code only.
 import { randomBytes } from "node:crypto";
-import { Address, Messages, SignIn, messageAlgorithmOf, messageNetworkOf } from "@iceroot-network/sdk";
+import { IdSignIn } from "@iceroot-network/sdk/id";
 import { iceroot } from "./iceroot.server";
 
-const ORIGIN = process.env.PUBLIC_ORIGIN!;   // for example https://validators.example
+const ORIGIN = process.env["PUBLIC_ORIGIN"] ?? "";   // for example https://validators.example
 
 export async function issueChallenge(publicKey: string) {
-  const net = await iceroot();
-  const address = Address.fromPublicKey(publicKey, net).toString();   // refuses a key that is not a valid point
+  const { chain } = await iceroot();
   const issuedAt = new Date();
   const expiresAt = new Date(issuedAt.getTime() + 5 * 60_000);
-  const message = SignIn.build(
-    { origin: ORIGIN, publicKey, nonce: randomBytes(32).toString("hex"), issuedAt, expiresAt },
-    net,
-  );
+  const message = IdSignIn.build(chain, { origin: ORIGIN, publicKey, nonce: randomBytes(32).toString("hex"), issuedAt, expiresAt });
   // Store { message, publicKey, expiresAt } under a random challenge id, bound to this browser, usable once.
-  return { message, address, network: messageNetworkOf(net), expiresAt: expiresAt.toISOString() };
+  return { message, network: chain.summary.name, expiresAt: expiresAt.toISOString() };
 }
 
-export async function checkSignature(stored: { message: string; publicKey: string }, signature: string) {
-  const net = await iceroot();
-  return Messages.verify({
-    message: stored.message, publicKey: stored.publicKey, signature,
-    algorithm: messageAlgorithmOf(net), network: messageNetworkOf(net),
-  }, net);
+/** Checks the stored message again and returns its nonce, to compare with the one issued. */
+export async function checkMessage(stored: { message: string; publicKey: string; address: string }) {
+  const { chain } = await iceroot();
+  const fields = IdSignIn.parse(chain, stored.message, { origin: ORIGIN, publicKey: stored.publicKey, address: stored.address, now: new Date() });
+  return fields.nonce;
 }
 ```
 
@@ -161,34 +187,21 @@ import { issueChallenge } from "../../../../lib/signin.server";
 export const runtime = "nodejs";
 
 export async function POST(request: Request) {
-  const { publicKey } = await request.json().catch(() => ({}));
+  const { publicKey } = (await request.json().catch(() => ({}))) as { publicKey?: unknown };
   if (typeof publicKey !== "string") return Response.json({ error: "Send a public key." }, { status: 400 });
   try {
     return Response.json(await issueChallenge(publicKey), { headers: { "cache-control": "no-store" } });
   } catch (error) {
-    if (error instanceof IceRootError && error.code === "InvalidKey") {
-      return Response.json({ error: "This public key is not valid on this network." }, { status: 400 });
+    if (error instanceof IceRootError && error.code === "InvalidSignIn") {
+      return Response.json({ error: "This public key cannot sign in here." }, { status: 400 });
     }
     return Response.json({ error: "The network is unavailable. Please try again." }, { status: 503 });
   }
 }
 ```
 
-The page side is the provider call:
-
-<!-- sample: plain -->
-```ts
-const identity = await window.iceroot.request({ method: "connect" });
-const challenge = await post("/api/auth/challenge", { publicKey: identity.publicKey });
-const proof = await window.iceroot.request({
-  method: "signMessage",
-  params: { message: challenge.message, publicKey: identity.publicKey, network: challenge.network },
-});
-await post("/api/auth/verify", { challengeId: challenge.challengeId, signature: proof.signature });
-```
-
 Keep the usual protections around the check: bind the challenge to the browser, store the exact message, consume it once, expire it after five minutes, and rate-limit.
 
 ## 6. Check it
 
-Run `npm run dev` (Turbopack) and `npm run build && npm start` (webpack): both must load the SDK. Open `/api/validators`: the response lists the devnet's validators in rank order, with vote weights as decimal strings.
+Run `npm run dev` (Turbopack) and `npm run build && npm start` (webpack): both must load the SDK. Open `/api/validators`: the response lists the devnet's active validators in rank order, with vote weights as decimal strings.

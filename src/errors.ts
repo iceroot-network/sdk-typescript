@@ -9,9 +9,9 @@
  * same meaning and details in both.
  *
  * The classes of the vote library's codes are exported by `@iceroot-network/sdk/vote`, those of
- * the keystore's codes by `@iceroot-network/sdk/keystore`, and `InvalidProof` by
- * `@iceroot-network/sdk/ownership`, with the functions that raise them. `InvalidLink` is exported
- * with `Link`, which raises it.
+ * the keystore's codes by `@iceroot-network/sdk/keystore`, with the functions that raise them,
+ * and the classes of the IceRoot chain's own codes (`InvalidSeed`, `ChainMismatch`, `BuildRefused`, `Node` as `NodeError`
+ * ...) by `@iceroot-network/sdk/id`. `InvalidLink` is exported with `Link`, which raises it.
  *
  * @module
  */
@@ -37,6 +37,7 @@ export type ErrorCode =
   | "InvalidDraft"
   | "InvalidTransaction"
   | "InvalidSignIn"
+  // Raised by the separate package for ownership proofs, which carries its own class.
   | "InvalidProof"
   | "InvalidLink"
   | "InvalidRequest"
@@ -79,7 +80,26 @@ export type ErrorCode =
   | "ParamsOutOfRange"
   | "InvalidPayload"
   | "InvalidPassword"
-  | "OutOfMemory";
+  | "OutOfMemory"
+  // The IceRoot chain's own formats (`@iceroot-network/sdk/id`)
+  | "InvalidSeed"
+  | "DerivationFailed"
+  | "InvalidAsset"
+  | "InvalidNetwork"
+  | "ChainMismatch"
+  | "FeeBelowFloor"
+  | "BuildRefused"
+  | "NameListUnavailable"
+  | "DecodeRefused"
+  | "InvalidPublicKey"
+  | "InvalidSignature"
+  | "Node"
+  | "WrongChain"
+  | "RelayNotChecked"
+  | "Indexer"
+  | "InvalidDeclaration"
+  | "SnapshotPages"
+  | "EventStream";
 
 /** Structured details of an error. */
 export type ErrorDetails = Readonly<Record<string, unknown>>;
@@ -128,7 +148,10 @@ export class InvalidAddress extends IceRootError {
   readonly position: number | undefined;
 
   constructor(reason: AddressProblem, message: string, position?: number, details: ErrorDetails = {}) {
-    super("InvalidAddress", message, { ...details, reason, ...(position === undefined ? {} : { position }) });
+    // `details.reason` keeps the specific reason when there is one (the IceRoot chain's Bech32m
+    // addresses give `mixed_case`, `bad_format`, `bad_checksum`, `wrong_network`, `bad_length` or
+    // `bad_padding`); `reason` is the problem it falls under.
+    super("InvalidAddress", message, { reason, ...details, ...(position === undefined ? {} : { position }) });
     this.reason = reason;
     this.position = position;
   }

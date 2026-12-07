@@ -18,23 +18,19 @@ When a mode has fewer eligible validators than the picks asked for, the rest com
 
 ## A snapshot of the validators
 
-A selection is computed from a snapshot: validator data at one height. `VoteSnapshot.fromNode` reads it through the connected network.
+A selection is computed from a snapshot: validator data at one height. On the IceRoot chain the indexer gives it: `voteSnapshotFromIndexer(pages)` of [`@iceroot-network/sdk/id`](id.md) turns the pages of one read of the indexer's validator snapshot into the snapshot as text, and `VoteSnapshot.deserialize` reads that text.
 
 <!-- sample: verified 0.1.0 -->
 ```ts
 import { VoteSnapshot } from "@iceroot-network/sdk/vote";
 
-const snapshot = await VoteSnapshot.fromNode(net);
-snapshot.source;              // "relay-approximate"
+const snapshot = VoteSnapshot.deserialize(snapshotText);
+snapshot.source;              // "indexer"
 snapshot.records.length;      // every registered validator
 ```
 
-- **What it reads.** Every page of the validator list, the validator registrations (for registration heights) and, for each validator that forged, its first forged block (for its seated days, at most 30). On today's devnet that is one request per such validator; `fromNode(net, { firstForged: false, registrations: false })` reads the list alone.
-- **What a vote may name.** A validator that has not resigned and is listed without a `version` is left out: a node refuses a vote naming it until it sees the validator's node running (see [Signing the vote](#signing-the-vote)).
-- **Who the snapshot trusts.** The relay that answers supplies every figure of the snapshot, the height and the seat count included, and the draws' seed rounds that height to an election interval. With genuine data a relay can therefore choose between the seeds of about two neighbouring intervals, by reporting a height that is not the latest; with false data it can shape the snapshot as it likes. Read snapshots from a relay you trust, and offer "Draw again".
-- **What a node cannot give.** A node has lifetime counters only, so production is the lifetime count and the snapshot is marked `relay-approximate`, which every selection records. There are no declarations, payouts or penalty records: Diversity works on rank bands alone, Maximum Rewards and Support Newcomers top up from Diversity and say so, and on a young chain Reliability's pool is empty until validators have 7 days of seated history. An indexer supplies these figures in a later release.
-- **Its size.** A snapshot holds at most 10,000 validators. `VoteSnapshot.validate`, and every function that takes a snapshot, refuses a larger one with `InvalidSnapshot` (`too-many-records`), and `fromNode` refuses a relay that lists more than 2,000 validators with `BadResponse`.
-- **Offline.** `VoteSnapshot.fromValidators(chain, height, validators, lookups)` builds the same snapshot from records the app read itself. `VoteSnapshot.serialize` and `VoteSnapshot.deserialize` turn a snapshot into text and back (heights and weights as decimal strings), for a cache or a worker.
+- **Its size.** A snapshot holds at most 10,000 validators. `VoteSnapshot.validate`, and every function that takes a snapshot, refuses a larger one with `InvalidSnapshot` (`too-many-records`), and so for an inconsistent record.
+- **Storing it.** `VoteSnapshot.serialize` and `VoteSnapshot.deserialize` turn a snapshot into JSON text and back, for a worker or a store; `VoteSnapshot.validate` checks one.
 
 ## Selecting
 
@@ -42,21 +38,21 @@ snapshot.records.length;      // every registered validator
 ```ts
 import { VoteRules, select } from "@iceroot-network/sdk/vote";
 
-const selection = select(snapshot, {
+const chosen = select(snapshot, {
   mode: "diversity",
-  account: account.address,     // part of the seed
-  rules: VoteRules.of(net),     // the vote rules in force; never write them by hand
+  account: address,             // part of the seed
+  rules: VoteRules.ICEROOT,     // the vote rules of the chain; never write them by hand
   count: 20,                    // optional: 20 to 53, 20 by default (500 basis points each on IceRoot)
   draw: 0,                      // optional: one more for each "Draw again"
 });
 
-selection.entries;              // the picks in the protocol's order: validator, basisPoints, source, step, reasons
-selection.vote;                 // the vote to sign: { validator, basisPoints }[]
-selection.topUpNotice;          // a sentence when picks came from Diversity, else null
-selection.sizeNotice;           // a sentence when fewer picks than asked for fit the vote's byte limit, else null
+chosen.entries;                 // the picks in the protocol's order: validator, basisPoints, source, step, reasons
+chosen.vote;                    // the vote to sign: { validator, basisPoints }[]
+chosen.topUpNotice;             // a sentence when picks came from Diversity, else null
+chosen.sizeNotice;              // a sentence when fewer picks than asked for fit the vote's byte limit, else null
 ```
 
-`VoteRules.of(net)` gives the rules in force at the next block: the limits of the milestone and the name rule of the format stage (today's devnet names on the devnet, lowercase letters from the IceRoot genesis). `VoteRules.ICEROOT` and `VoteRules.SOLAR_COMPATIBLE` are the two stages' rules, for tests and previews.
+`VoteRules.ICEROOT` is the rule set of the IceRoot chain: 20 to 53 entries of at most 500 basis points each, 1,280 bytes, lowercase names and no vote from a validator's account. `VoteRules.SOLAR_COMPATIBLE` is the library's rule set for the names and limits of the earlier, classical devnet, kept for snapshots in that form.
 
 ### The review screen
 
@@ -72,21 +68,10 @@ for (const pick of selection.entries) {
 }
 ```
 
-Heights, days since registration, vote weights, payouts and draw weights are `bigint`; every other value is a `number`. Offer "Draw again" by selecting again with `draw` one higher. The [example wallet](../examples/vite-react-wallet/README.md)'s `src/Vote.tsx` is a complete review screen, from the snapshot to the check of a kept selection.
-
+Heights, days since registration, vote weights, payouts and draw weights are `bigint`; every other value is a `number`. Offer "Draw again" by selecting again with `draw` one higher. 
 ### Signing the vote
 
-The selection's vote is an ordinary vote: build it, show the draft's summary, and sign what the holder reviewed.
-
-<!-- sample: verified 0.1.0 -->
-```ts
-const draft = await net.build.vote({ from: account, entries: selection.vote });
-showForApproval(draft.summary);
-const signed = draft.sign(account);
-await net.submit(signed);
-```
-
-A node refuses a vote that names a validator which has not resigned and whose node it has not seen running in the last rounds (node code `ERR_OFFLINE`, "genesis_7 is not operating a node on the network"): a validator registered without a node, one whose node stopped, and on a new devnet every validator until its node is seen. `net.validators.list()` shows such a validator without a `version`, and `VoteSnapshot.fromNode` and `fromValidators` leave it out of the snapshot, so no selection names it. A validator can still stop between the snapshot and the submission: show the node's message when a vote is rejected, and offer to read the validators again.
+The selection's vote is an ordinary vote: pass `selection.vote` to the vote builder of `IdBuilder` ([the ID page](id.md)), show the draft's summary, and sign what the holder reviewed. A node refuses a vote that names a validator which has not resigned and whose node it has not seen running in the last rounds: a validator registered without a node, or whose node stopped, is left out of the indexer's snapshot, so no selection names it.
 
 ## Checking a vote later
 
@@ -98,7 +83,7 @@ import { Selection, VoteSnapshot, check } from "@iceroot-network/sdk/vote";
 
 const saved = Selection.serialize(selection);    // store it with the account's settings
 
-const findings = check(Selection.deserialize(saved), await VoteSnapshot.fromNode(net));
+const findings = check(Selection.deserialize(saved), VoteSnapshot.deserialize(newerSnapshotText));
 for (const finding of findings.filter((each) => !each.stillMeets)) {
   showRefusal(`${finding.validator}: ${finding.why}`);   // for example "Validator resigned for good"
 }
@@ -113,7 +98,7 @@ A pick from the mode is judged by the mode, a top-up by Diversity. A validator t
 import { VoteRules, split, validateVote, voterOf } from "@iceroot-network/sdk/vote";
 
 const entries = split(["genesis_1", "genesis_2", "genesis_3"]);   // 3334, 3333 and 3333 basis points
-const problems = validateVote(entries, VoteRules.of(net), voterOf(snapshot, account.address));
+const problems = validateVote(entries, VoteRules.ICEROOT, voterOf(snapshot, address));
 for (const problem of problems) {
   showRefusal(problem.text);   // problem.reason: "too-few-entries", "share-too-large", "name", ...
 }
@@ -137,4 +122,4 @@ The vote library's errors are `IceRootError`s with these codes; their classes ar
 
 ## In a classic script
 
-The classic-script build carries the library as the namespace `vote` of its global: `IceRootSdk.vote.select(snapshot, request)`, `IceRootSdk.vote.VoteRules.of(net)` and so on.
+The classic-script build carries the library as the namespace `vote` of its global: `IceRootSdk.vote.select(snapshot, request)`, `IceRootSdk.vote.VoteRules.ICEROOT` and so on.

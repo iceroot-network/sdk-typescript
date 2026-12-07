@@ -18,6 +18,19 @@ import type { ConnectOptions, RateLimit, Transport } from "../client.js";
 import { BadResponse, IceRootError, InvalidArgument, NodeUnavailable, Timeout } from "../errors.js";
 import { call, type RequestBudgetHandle } from "./bindings.js";
 
+/**
+ * The few functions of a WebAssembly module that the transport needs: both modules of the package
+ * export them, and each runs them in its own memory.
+ */
+export interface RelayModule {
+  checkRelay(relay: string): string;
+  backoffDelay(attempt: number, retryAfterMs?: number | null): unknown;
+  RequestBudgetHandle: new (requests: number, windowMs: number) => RequestBudgetHandle;
+}
+
+/** Runs `f` with a module, as `call` does for the first module and `idCall` for the ID module. */
+export type RelayHost = <T>(f: (module: RelayModule) => T) => T;
+
 /** A request as the Rust client writes it. */
 export interface RequestJson {
   readonly method: "GET" | "POST";
@@ -41,10 +54,15 @@ interface Received extends Answer {
   readonly height: string | null;
   /** Its `Retry-After` in milliseconds, when it is whole seconds (see {@link retryAfterMs}). */
   readonly retryAfterMs: number | undefined;
+  /** The live response of an event stream, whose body was not read: only {@link Relays.openStream} asks for it. */
+  readonly live?: { readonly response: Response; readonly controller: AbortController | undefined };
 }
 
 /** The headers of an answer the Rust client reads. */
 const ANSWER_HEADERS = ["retry-after", "x-block-height"] as const;
+
+/** The headers the Rust client reads of the head of an event stream: its kind as well. */
+const STREAM_HEADERS = [...ANSWER_HEADERS, "content-type"] as const;
 
 /** The default allowance: the reference implementation's 100 requests per 60 seconds. */
 export const DEFAULT_RATE_LIMIT: RateLimit = { requests: 100, windowMs: 60_000 };
@@ -231,6 +249,8 @@ export class Relays {
   readonly #headers: Readonly<Record<string, string>>;
   readonly #timeoutMs: number;
   readonly #budget: RequestBudgetHandle | undefined;
+  /** The retries of HTTP 429 on one relay for one request. */
+  readonly #retries: number;
   /** Checks a relay's chain identity, once {@link Relays.requireIdentity} set it. */
   #identify: ((relay: string) => Promise<void>) | undefined;
   /** Relays whose identity was checked. */
@@ -243,6 +263,8 @@ export class Relays {
   #answered: string | undefined;
   /** The highest block height a node reported in an answer's `X-Block-Height`. */
   latestHeight: bigint | undefined;
+  /** The module that checks relay URLs, keeps the request allowance and gives the backoff. */
+  readonly #host: RelayHost;
 
   constructor(
     relays: readonly string[],
@@ -250,18 +272,22 @@ export class Relays {
     headers: Readonly<Record<string, string>>,
     rateLimit: RateLimit | false,
     timeoutMs: number,
+    retries: number = MAX_RETRIES,
+    host: RelayHost = call,
   ) {
     if (relays.length === 0) {
       throw new InvalidArgument("a network needs at least one relay URL");
     }
-    this.#relays = relays.map((relay) => call((module) => module.checkRelay(relay)));
+    this.#host = host;
+    this.#relays = relays.map((relay) => host((module) => module.checkRelay(relay)));
     this.#transport = transport;
     this.#headers = { ...headers };
     this.#timeoutMs = timeoutMs;
+    this.#retries = Math.min(retries, MAX_RETRIES);
     this.#budget =
       rateLimit === false
         ? undefined
-        : call((module) => new module.RequestBudgetHandle(rateLimit.requests, rateLimit.windowMs));
+        : host((module) => new module.RequestBudgetHandle(rateLimit.requests, rateLimit.windowMs));
   }
 
   /** The relay URLs, in the order they are tried. */
@@ -328,6 +354,75 @@ export class Relays {
     throw attempt.error;
   }
 
+  /**
+   * Sends `request` (a `GET` of an event stream) to `relay` and gives the body as it arrives. The
+   * head of the response is judged by `open` (the stream handle's `open`), which throws the typed
+   * error of a refusal; an HTTP 429 is waited out once, as {@link Relays.sendTo} does, and any other
+   * refusal, a redirect or a transport failure is thrown. The time allowed for the request covers
+   * the head only: a stream that is silent is the host's to judge, and `signal` ends it.
+   */
+  async openStream(
+    relay: string,
+    request: RequestJson,
+    open: (answer: Answer) => void,
+    signal?: AbortSignal,
+  ): Promise<StreamBody> {
+    for (let attempt = 0; ; attempt += 1) {
+      await this.#spend(signal);
+      const answer = await this.#fetch(relay, request, { signal });
+      const live = answer.live;
+      if (live !== undefined && !(isWebStream(live.response.body) || isAsyncIterable(live.response.body))) {
+        // A stream is read as it arrives; a transport that gives no body to read in chunks cannot serve one.
+        this.#drop(answer);
+        throw new BadResponse(`${request.method} ${relay + request.target} did not answer with a body that can be read as it arrives`, {
+          url: relay,
+        });
+      }
+      try {
+        open(answer);
+      } catch (error) {
+        this.#drop(answer);
+        if (error instanceof IceRootError && error.code === "RateLimited") {
+          if (!(await this.#backoff(error, answer, attempt, signal))) {
+            throw error;
+          }
+          continue;
+        }
+        throw error;
+      }
+      if (live === undefined) {
+        throw new BadResponse(`${request.method} ${relay + request.target} did not answer with a stream`, { url: relay });
+      }
+      this.#answered = relay;
+      this.#note(answer.height);
+      return streamBody(live.response, live.controller);
+    }
+  }
+
+  /**
+   * After HTTP 429: waits as the retries and the budget allow (the header's wait, else the one the node's
+   * error names in its body), and says whether to send the request again.
+   */
+  async #backoff(error: IceRootError, answer: Received, attempt: number, signal?: AbortSignal): Promise<boolean> {
+    const delay = retryDelay(attempt, answer.retryAfterMs ?? bodyWait(error), this.#retries, this.#host);
+    if (delay === undefined) {
+      return false;
+    }
+    this.#budget?.blockFor(now(), delay);
+    if (this.#budget === undefined) {
+      await sleep(delay, signal);
+    }
+    return true;
+  }
+
+  /** Stops reading the body of a live response that is not used. */
+  #drop(answer: Received): void {
+    if (answer.live !== undefined) {
+      discard(answer.live.response.body);
+      answer.live.controller?.abort();
+    }
+  }
+
   /** Checks `relay`'s chain identity, once, when checks are required. */
   #identity(relay: string): Promise<void> {
     const identify = this.#identify;
@@ -374,13 +469,8 @@ export class Relays {
         value = decode(answer);
       } catch (error) {
         if (error instanceof IceRootError && error.code === "RateLimited") {
-          const delay = retryDelay(attempt, answer.retryAfterMs);
-          if (delay === undefined) {
+          if (!(await this.#backoff(error, answer, attempt))) {
             return { ok: false, error };
-          }
-          this.#budget?.blockFor(now(), delay);
-          if (this.#budget === undefined) {
-            await sleep(delay);
           }
           continue;
         }
@@ -397,7 +487,7 @@ export class Relays {
     }
   }
 
-  async #spend(): Promise<void> {
+  async #spend(signal?: AbortSignal): Promise<void> {
     const budget = this.#budget;
     if (budget === undefined) {
       return;
@@ -407,16 +497,22 @@ export class Relays {
       if (wait === 0) {
         return;
       }
-      await sleep(wait);
+      await sleep(wait, signal);
     }
   }
 
-  async #fetch(relay: string, request: RequestJson): Promise<Received> {
+  async #fetch(relay: string, request: RequestJson, stream?: { readonly signal: AbortSignal | undefined }): Promise<Received> {
     const headers: Record<string, string> = { ...this.#headers };
     for (const [name, value] of request.headers) {
       headers[name] = value;
     }
     const controller = typeof AbortController === "function" ? new AbortController() : undefined;
+    if (stream?.signal !== undefined) {
+      if (stream.signal.aborted) {
+        throw abortError(stream.signal);
+      }
+      stream.signal.addEventListener("abort", () => controller?.abort(), { once: true });
+    }
     const init: RequestInit & { maxRedirections: number } = {
       method: request.method,
       headers,
@@ -445,9 +541,13 @@ export class Relays {
         const message = `${request.method} ${url} answered with a redirect${status}, which the client does not follow`;
         throw new NodeUnavailable(message, { url });
       }
-      const body = await Promise.race([readBody(response, `${request.method} ${url}`, url, controller), timeout]);
+      // The body of an event stream is read by the caller, as it arrives.
+      const live = stream !== undefined && response.status === 200;
+      const body = live
+        ? new Uint8Array(0)
+        : await Promise.race([readBody(response, `${request.method} ${url}`, url, controller), timeout]);
       const pairs: [string, string][] = [];
-      for (const name of ANSWER_HEADERS) {
+      for (const name of stream === undefined ? ANSWER_HEADERS : STREAM_HEADERS) {
         const value = response.headers.get(name);
         if (value !== null) {
           pairs.push([name, value]);
@@ -459,6 +559,7 @@ export class Relays {
         body,
         height: response.headers.get("x-block-height"),
         retryAfterMs: retryAfterMs(response.headers.get("retry-after")),
+        ...(live ? { live: { response, controller } } : {}),
       };
     } catch (error) {
       if (error instanceof IceRootError) {
@@ -485,6 +586,76 @@ export class Relays {
   }
 }
 
+/** The body of an event stream: the chunks as they arrive, and a way to stop reading. */
+export interface StreamBody {
+  /** The chunks of the body, ending when the connection does; a failure of the connection is thrown. */
+  readonly chunks: AsyncIterable<Uint8Array>;
+  /** Stops the transfer; the chunks end. Safe to call at any time, more than once. */
+  cancel(): void;
+}
+
+/** A chunk of an event stream as bytes; a transport that gives anything else gave no stream. */
+function streamChunk(chunk: unknown): Uint8Array {
+  try {
+    return chunkBytes(chunk);
+  } catch (error) {
+    throw new BadResponse("the transport gave a chunk of the event stream that is not bytes", { reason: describe(error) });
+  }
+}
+
+/** The body of the live `response` as a {@link StreamBody}. */
+function streamBody(response: Response, controller: AbortController | undefined): StreamBody {
+  const body: unknown = response.body;
+  let cancelled = false;
+  let reader: ReadableStreamDefaultReader<unknown> | undefined;
+  const cancel = (): void => {
+    cancelled = true;
+    if (reader !== undefined) {
+      Promise.resolve(reader.cancel()).catch(() => undefined);
+    } else {
+      discard(body);
+    }
+    controller?.abort();
+  };
+  async function* chunks(): AsyncGenerator<Uint8Array, void, undefined> {
+    try {
+      if (isWebStream(body)) {
+        reader = body.getReader();
+        try {
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done || cancelled) {
+              return;
+            }
+            yield streamChunk(value);
+          }
+        } finally {
+          Promise.resolve(reader.cancel()).catch(() => undefined);
+        }
+      } else if (isAsyncIterable(body)) {
+        for await (const value of body) {
+          if (cancelled) {
+            return;
+          }
+          yield streamChunk(value);
+        }
+      }
+    } catch (error) {
+      if (cancelled) {
+        return;
+      }
+      throw error;
+    }
+  }
+  return { chunks: chunks(), cancel };
+}
+
+/** The wait in milliseconds a rate-limit error names (`details.retryAfterSeconds`), if it names one. */
+function bodyWait(error: IceRootError): number | undefined {
+  const seconds = error.details["retryAfterSeconds"];
+  return typeof seconds === "number" && Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : undefined;
+}
+
 /**
  * The wait before retry number `attempt` (from 0) of HTTP 429, when the node asked for `asked`
  * milliseconds (its `Retry-After`) or for nothing: the module's backoff (2 s doubling up to 30 s,
@@ -492,11 +663,16 @@ export class Relays {
  * next relay is asked, once the retries are spent, when the node asks for more than a minute, and
  * for a wait the module gives that is not a number of milliseconds up to a minute.
  */
-function retryDelay(attempt: number, asked: number | undefined): number | undefined {
-  if (attempt >= MAX_RETRIES || (asked !== undefined && asked > MAX_RETRY_WAIT_MS)) {
+function retryDelay(
+  attempt: number,
+  asked: number | undefined,
+  retries: number,
+  host: RelayHost,
+): number | undefined {
+  if (attempt >= retries || (asked !== undefined && asked > MAX_RETRY_WAIT_MS)) {
     return undefined;
   }
-  const delay: unknown = call((module) => module.backoffDelay(attempt, asked));
+  const delay: unknown = host((module) => module.backoffDelay(attempt, asked));
   return typeof delay === "number" && delay >= 0 && delay <= MAX_RETRY_WAIT_MS ? delay : undefined;
 }
 

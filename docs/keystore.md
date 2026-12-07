@@ -36,14 +36,14 @@ const text = armor(stored);                          // "irks:...", for a store 
 
 <!-- sample: verified 0.1.0 -->
 ```ts
-import { Keys } from "@iceroot-network/sdk";
+import { IdKey } from "@iceroot-network/sdk/id";
 import { WrongPasswordOrCorrupt, decrypt } from "@iceroot-network/sdk/keystore";
 
 try {
   const opened = decrypt(stored, password);          // bytes or the "irks:" text
   opened.words;                                      // 18, 21 or 24
-  const account = Keys.fromPhrase(opened.phrase, net.profile);   // wipes opened.phrase
-  void account;
+  const key = IdKey.fromPhrase(opened.phrase, profile);   // wipes opened.phrase
+  void key;
 } catch (error) {
   if (error instanceof WrongPasswordOrCorrupt) {
     showRefusal("Wrong password.");
@@ -53,34 +53,25 @@ try {
 }
 ```
 
-`opened.phrase` is the canonical phrase (words joined by single spaces) as UTF-8 bytes, a new array the app owns: pass it to `Keys.fromPhrase`, which overwrites it with zeros, or overwrite it yourself (`opened.phrase.fill(0)`) once shown for a backup.
+`opened.phrase` is the canonical phrase (words joined by single spaces) as UTF-8 bytes, a new array the app owns: pass it to `IdKey.fromPhrase`, which overwrites it with zeros, or overwrite it yourself (`opened.phrase.fill(0)`) once shown for a backup. Opening a key needs a profile, not a connected network: `profiles.idDevnet({ relays })` needs no request, so a wallet unlocks with no connection.
 
-To unlock an account, open it straight from the keystore instead: `Keys.fromKeystore(stored, password, net.profile, { account: 0, index: 0 })`, or `net.keys.fromKeystore(stored, password)`, decrypts the keystore and derives the key inside the SDK, so the phrase never reaches JavaScript (with the Tauri plugin, it never enters the webview). Its refusals are `decrypt`'s, and it takes `maxMemoryKib` among its options.
-
-<!-- sample: verified 0.1.0 -->
-```ts
-import { Keys } from "@iceroot-network/sdk";
-
-const account = Keys.fromKeystore(stored, password, net.profile, { account: 0, index: 0 });
-account.address;                                     // the key stays in the SDK until account.release()
-```
-
-Opening a key needs a profile, not a connected network. `net.profile` is one, and so is `profiles.devnet({ relays, nethash })`, which needs no request, so a wallet unlocks with no connection and a sandbox page that never connects can derive a key. The derivation is offline; only the calls that read or submit need the node.
-
-Compare the account's address with the address the wallet saved, every time a wallet is reopened. A wrong account or index, the keystore of another wallet, or a changed key scheme each open without error and give a valid key of an address the holder never saw. Anything built and signed with it would act as that other account.
+Compare the key's address with the address the wallet saved, every time a wallet is reopened. A wrong account or index, the keystore of another wallet, or a changed key scheme each open without error and give a valid key of an address the holder never saw.
 
 <!-- sample: verified 0.1.0 -->
 ```ts
-import { Keys, type NetworkProfile } from "@iceroot-network/sdk";
+import { IdKey } from "@iceroot-network/sdk/id";
+import { decrypt } from "@iceroot-network/sdk/keystore";
+import type { NetworkProfile } from "@iceroot-network/sdk";
 
 /** Opens the saved wallet's key, only if it is the address the holder saw and saved. No connection is needed. */
 function unlockSaved(stored: string, password: Uint8Array, profile: NetworkProfile, savedAddress: string, index: number) {
-  const account = Keys.fromKeystore(stored, password, profile, { account: 0, index });
-  if (account.address !== savedAddress) {
-    account.release();                               // wipe the key of the other address
+  const opened = decrypt(stored, password);
+  const key = IdKey.fromPhrase(opened.phrase, profile, { account: 0, index });
+  if (key.address("tice") !== savedAddress) {
+    key.release();                                   // wipe the key of the other address
     throw new Error("This keystore belongs to another wallet.");
   }
-  return account;
+  return key;
 }
 ```
 
@@ -107,7 +98,7 @@ void changed;
 ## Secrets in memory
 
 - Phrases and passwords may be `string` or UTF-8 `Uint8Array`. Arrays are overwritten with zeros once used, whatever the outcome, including a refusal before any work; the SDK's own copies, in JavaScript and in WebAssembly memory, are wiped too. A JavaScript string cannot be wiped, so keep a password in a `Uint8Array` where the app can.
-- Argon2id blocks the thread it runs on for about a second with the web preset. Run the keystore in a Web Worker (or the Manifest V3 service worker) to keep a page responsive; the worker loads the module with `initSync` as the [Manifest V3 quickstart](quickstart/mv3-extension.md) shows.
+- Argon2id blocks the thread it runs on for about a second with the web preset. Run the keystore in a Web Worker (or the Manifest V3 service worker) to keep a page responsive; the worker loads the module with `initSync` and the embedded bytes (see [Concepts](concepts.md#loading-a-module)).
 
 ## Errors
 

@@ -16,12 +16,10 @@ pub struct ProfileHandle {
 #[wasm_bindgen]
 impl ProfileHandle {
     /// The profile described by `json`, the wrapper's profile object:
-    /// `{ id, backend, api: { relays, indexer? }, chain: { networkByte?, nethash?, chainId?,
-    /// genesisHash? }, keyScheme }`.
+    /// `{ id, backend, api: { relays, indexer? }, chain: { chainId?, genesisHash? }, keyScheme }`.
     ///
-    /// A `solar-compat` profile with the `bip32-secp256k1` scheme is a devnet in today's formats
-    /// (network byte 90 unless given); the other combinations are the declared later stages,
-    /// whose capabilities are all off in this release.
+    /// The one profile there is is the IceRoot chain's own formats: the `iceroot` backend with
+    /// ML-DSA-65 keys. Any other backend or key scheme is refused.
     #[wasm_bindgen(js_name = fromJson)]
     pub fn from_json(json: &str) -> Result<ProfileHandle> {
         profile::from_json(json).map(|profile| ProfileHandle { profile })
@@ -47,28 +45,18 @@ impl ProfileHandle {
     pub fn has(&self, name: &str) -> bool {
         profile::has(&self.profile, name)
     }
-
-    /// The network name message signatures carry, for example `heartwood-devnet-v90`.
-    #[wasm_bindgen(js_name = messageNetwork)]
-    pub fn message_network(&self) -> Result<String> {
-        profile::message_network(&self.profile)
-    }
-
-    /// The algorithm name of message signatures, for example `secp256k1-bip340-sha256`.
-    #[wasm_bindgen(js_name = messageAlgorithm)]
-    pub fn message_algorithm(&self) -> Result<String> {
-        profile::message_algorithm(&self.profile)
-    }
 }
 
 impl ProfileHandle {
-    /// The core's profile.
-    pub(crate) fn profile(&self) -> &Profile {
-        &self.profile
-    }
-
-    /// A handle of `profile`.
+    /// A handle of the core's profile `profile`.
+    #[cfg(feature = "id")]
     pub(crate) fn of(profile: Profile) -> ProfileHandle {
         ProfileHandle { profile }
+    }
+
+    /// The core's profile.
+    #[cfg(feature = "id")]
+    pub(crate) fn profile(&self) -> &Profile {
+        &self.profile
     }
 }

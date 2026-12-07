@@ -1,5 +1,6 @@
 // The SDK error of each code the Rust core reports.
 
+import { MAX_TEXT, bounded, boundedDetails } from "./error-text.js";
 import {
   BadResponse,
   FeeUnavailable,
@@ -52,7 +53,26 @@ import {
   UnsupportedVersion,
   WrongPasswordOrCorrupt,
 } from "../keystore-errors.js";
-import { InvalidProof } from "../ownership-errors.js";
+import {
+  BuildRefused,
+  ChainMismatch,
+  DecodeRefused,
+  DerivationFailed,
+  EventStreamError,
+  FeeBelowFloor,
+  IndexerUnusable,
+  InvalidAsset,
+  InvalidDeclaration,
+  InvalidNetwork,
+  InvalidPublicKey,
+  InvalidSeed,
+  InvalidSignature,
+  NameListUnavailable,
+  NodeError,
+  RelayNotChecked,
+  SnapshotPages,
+  WrongChain,
+} from "../id-errors.js";
 import {
   BreaksRules,
   DoesNotFit,
@@ -63,6 +83,15 @@ import {
 } from "../vote-errors.js";
 
 const ADDRESS_PROBLEMS: ReadonlySet<string> = new Set(["checksum", "length", "wrong-network", "format"]);
+/** The problem each reason of the IceRoot chain's Bech32m addresses falls under. */
+const ID_ADDRESS_PROBLEMS: ReadonlyMap<string, AddressProblem> = new Map<string, AddressProblem>([
+  ["mixed_case", "format"],
+  ["bad_format", "format"],
+  ["bad_checksum", "checksum"],
+  ["wrong_network", "wrong-network"],
+  ["bad_length", "length"],
+  ["bad_padding", "format"],
+]);
 const REJECTION_REASONS: ReadonlySet<string> = new Set([
   "low-fee",
   "nonce",
@@ -124,37 +153,30 @@ const PLAIN: Readonly<Record<string, Plain>> = {
   InvalidPassword,
   OutOfMemory,
   // Ownership proofs.
-  InvalidProof,
+  // The IceRoot chain's own formats.
+  InvalidSeed,
+  DerivationFailed,
+  InvalidAsset,
+  InvalidNetwork,
+  ChainMismatch,
+  FeeBelowFloor,
+  BuildRefused,
+  NameListUnavailable,
+  DecodeRefused,
+  InvalidPublicKey,
+  InvalidSignature,
+  Node: NodeError,
+  WrongChain,
+  RelayNotChecked,
+  // The indexer.
+  Indexer: IndexerUnusable,
+  InvalidDeclaration,
+  SnapshotPages,
+  EventStream: EventStreamError,
 };
 
 /** The longest text of a node's own that an error's details keep. */
 const MAX_NODE_TEXT = 200;
-
-/** The longest message, and the longest text of any detail, an error keeps. */
-const MAX_TEXT = 500;
-
-/** Control, separator and format characters, and every space but the ASCII space. */
-const HIDDEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Bidi_Control}]|(?! )\p{Zs}/u;
-
-/**
- * `text` with every character of {@link HIDDEN} written as an escape (`\u{202e}`), cut to `max`
- * characters, the escapes included, and then ending with `…`: the form in which the Rust SDK keeps
- * a node's text, so text it already escaped stays as it is.
- */
-function bounded(text: string, max: number): string {
-  let out = "";
-  let count = 0;
-  for (const char of text) {
-    const shown = HIDDEN.test(char) ? `\\u{${(char.codePointAt(0) ?? 0).toString(16)}}` : char;
-    const width = [...shown].length;
-    if (count + width > max) {
-      return `${out}…`;
-    }
-    count += width;
-    out += shown;
-  }
-  return out;
-}
 
 /**
  * Text a node chose, as the SDK keeps it wherever it is kept (an error's `details.message`, a
@@ -163,13 +185,6 @@ function bounded(text: string, max: number): string {
  */
 export function nodeTextOf(text: string): string {
   return bounded(text, MAX_NODE_TEXT);
-}
-
-/** `details` with every text bounded to {@link MAX_TEXT} characters. */
-function boundedDetails(details: ErrorDetails): Record<string, unknown> {
-  return Object.fromEntries(
-    Object.entries(details).map(([key, value]) => [key, typeof value === "string" ? bounded(value, MAX_TEXT) : value]),
-  );
 }
 
 /** `details` with the text a node sent with a refusal, `details.message`, bounded to 200 characters. */
@@ -204,7 +219,9 @@ export function errorFromCode(code: string, rawMessage: string, rawDetails: Erro
       const reason = details["reason"];
       const position = details["position"];
       return new InvalidAddress(
-        typeof reason === "string" && ADDRESS_PROBLEMS.has(reason) ? (reason as AddressProblem) : "format",
+        typeof reason === "string" && ADDRESS_PROBLEMS.has(reason)
+          ? (reason as AddressProblem)
+          : (ID_ADDRESS_PROBLEMS.get(String(reason)) ?? "format"),
         message,
         typeof position === "number" ? position : undefined,
         details,

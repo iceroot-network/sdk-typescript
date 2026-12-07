@@ -10,7 +10,7 @@
 import { IceRootError, SdkNotInitialized } from "../errors.js";
 import { errorFromCode } from "../internal/error-codes.js";
 import { fromHex, toHex } from "../internal/hex.js";
-import { InvalidArgument } from "../errors.js";
+import { BadResponse, InvalidArgument } from "../errors.js";
 
 interface TauriInternals {
   invoke(command: string, args?: Record<string, unknown>, options?: unknown): Promise<unknown>;
@@ -71,9 +71,13 @@ export function hex(bytes: Uint8Array, what: string): string {
   return toHex(bytes);
 }
 
-/** The bytes of the hex the plugin writes. */
+/** The bytes of the hex the plugin writes; text that is not hex is a fault of the plugin, not empty bytes. */
 export function bytesOf(text: string): Uint8Array {
-  return fromHex(text) ?? new Uint8Array(0);
+  const bytes = fromHex(text);
+  if (bytes === undefined) {
+    throw new BadResponse("the Tauri plugin iceroot answered with text that is not hex");
+  }
+  return bytes;
 }
 
 const encoder = new TextEncoder();

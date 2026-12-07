@@ -10,7 +10,6 @@
 use iceroot_sdk_bindings::vote;
 use wasm_bindgen::prelude::wasm_bindgen;
 
-use crate::chain::ChainHandle;
 use crate::error::Result;
 
 /// The vote library's JSON functions, as one export: `operation` names the function (`select`,
@@ -23,28 +22,6 @@ use crate::error::Result;
 #[wasm_bindgen(js_name = voteCall)]
 pub fn vote_call(operation: &str, first: &str, second: &str, third: &str) -> Result<String> {
     vote::vote_call(operation, first, second, third)
-}
-
-/// The vote rules in force at `height` of `chain`, as a vote rules object in JSON: the limits of
-/// the milestone, and the name rule and whether validators may vote of the format stage.
-#[wasm_bindgen(js_name = voteRulesAt)]
-pub fn vote_rules_at(chain: &ChainHandle, height: u32) -> String {
-    vote::vote_rules_at(chain.chain(), height)
-}
-
-/// A snapshot of a node's validator list, marked `relay-approximate`, as the shared bindings'
-/// `vote_snapshot_from_validators` documents it: `validators` is every registered validator as the
-/// node API client decodes them, read at `height` of `chain`, and `lookups` maps a validator's
-/// name to `{ registeredHeight?, firstForgedHeight? }`. A validator a vote may not name now is
-/// left out.
-#[wasm_bindgen(js_name = voteSnapshotFromValidators)]
-pub fn vote_snapshot_from_validators(
-    chain: &ChainHandle,
-    height: u32,
-    validators: &str,
-    lookups: &str,
-) -> Result<String> {
-    vote::vote_snapshot_from_validators(chain.chain(), height, validators, lookups)
 }
 
 /// Test seams of the bindings only (feature `fixed-aux`, which the test build of the package turns

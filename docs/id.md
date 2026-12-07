@@ -1,0 +1,285 @@
+# The IceRoot chain's formats
+
+`@iceroot-network/sdk/id` is the SDK's interface to the IceRoot chain's own formats: ML-DSA-65 keys, Bech32m addresses, ROOT amounts with 18 decimals, the transactions the chain accepts, and the client of the node API (version 2). It is computed by the SDK's Rust core in WebAssembly, so its results are those of native Rust, in a second WebAssembly module of its own: an application that never imports this entry never fetches, compiles or instantiates it (see Loading the module, below). The Rust crate is `iceroot-sdk-id`; the TypeScript names are parallel to it.
+
+- **Keys stay in the module.** An `IdKey` holds a secret key in WebAssembly memory. JavaScript receives the public key, the key id, the node id and the address; it signs through the key and has no way to read a seed back. `release()` wipes the key.
+- **Amounts, nonces, heights and chain ids are `bigint`** (or a decimal string where noted). Bytes are `Uint8Array` or lowercase hex text.
+- **Answers of the node are in the node's own field names** (the specification's `snake_case`). Nothing renames them.
+- **Every refusal is an `IceRootError`** with a stable code. The classes of this page's codes are exported by `@iceroot-network/sdk/id`; the codes the other pages share keep their classes from the root.
+
+## Loading the module
+
+The root entry's `init()` loads the package's first module and never this one. This entry has its own `initId(source?)`, `initIdSync(bytes)` and `isIdInitialized()`, which do for the ID module what `init`, `initSync` and `isInitialized` do for the first: `await initId()` fetches `iceroot_sdk_id_bg.wasm` next to the build (or takes a URL, a `Response`, bytes or a compiled module), is idempotent, and rejects with `WasmLoadFailed` when the module cannot be fetched or compiled. A call of this entry before the module is loaded throws `SdkNotInitialized`. The Node build loads the module when this entry is imported, so no call is needed there. The two modules share no memory and no state: a profile or a key of one is never passed to the other, and an application that uses both calls both `init()` and `initId()`.
+
+<!-- sample: verified 0.1.0 -->
+```ts
+import { init } from "@iceroot-network/sdk";
+import { initId, isIdInitialized } from "@iceroot-network/sdk/id";
+
+await init();                  // the first module, for the root entry's functions
+await initId();                // the ID module, for this entry's functions
+const ready: boolean = isIdInitialized();
+```
+
+## Keys, addresses and amounts
+
+`profiles.idDevnet()` uses the DNS preset for chain 27668 with the `tice` prefix: the relay at `https://api-devnet.iceroot.com/api` and the indexer at `https://api-devnet.iceroot.com/indexer/api`. Pass relay and indexer options to use a custom devnet. The `presets` export lists all three DNS endpoints (the same paths on each network) and chain identities. `profiles.idTestnet()` and `profiles.idMainnet()` throw `InvalidProfile` until launch.
+
+Account keys come from a recovery phrase at `m/44'/1'/account'/0'/index'`. Validator, second and multisig member keys come from a 32-byte seed.
+
+<!-- sample: verified 0.1.0 -->
+```ts
+import { profiles } from "@iceroot-network/sdk";
+import { IdAddress, IdKey, Root } from "@iceroot-network/sdk/id";
+
+const profile = profiles.idDevnet({ relays: ["http://127.0.0.1:4003/api"] });
+const phrase: string = process.env["RECOVERY_PHRASE"] ?? "";
+const key = IdKey.fromPhrase(phrase, profile, { account: 0, index: 1 });
+const address = key.address("tice");                     // tice1... (the main network's prefix is ice)
+const bytes = IdAddress.bytes("tice", address);           // the 32 bytes; a refusal is InvalidAddress
+const amount = Root.parse("1.5");                         // 1500000000000000000n
+const shown = Root.format(amount, { maxFraction: 2 });    // "1.5"
+key.release();
+```
+
+`InvalidAddress` keeps the specification's reason in `details.reason` (`mixed_case`, `bad_format`, `bad_checksum`, `wrong_network`, `bad_length`, `bad_padding`, in the order the specification checks them) and the problem it falls under in `reason`.
+
+## The chain
+
+An `IdChain` is the network description (`network.json`) read strictly and checked against the profile: the address prefix always, the coin type when the description states one, the chain id and genesis hash when the profile pins them (`ChainMismatch`). `chain.profile` is the profile with the identity pinned.
+
+## Building and signing
+
+An `IdBuilder` holds what the transactions of one account at one nonce share. Each method makes an `IdDraft` whose id, signing payload and fee are fixed before anyone signs. Each signer makes a witness entry (offline, in any order), and `attach` puts the entries together into the `IdTransaction` that Heartwood's decoder accepts. `sign` does both for keys held here.
+
+`transfer` accepts up to 256 recipients. Use `transferAsset` with the asset id and the amounts in that asset's base units. Apply `withRelayMilestone` to the builder using a checked session to enable asset transfers when the relay's milestone allows them. The fee is paid in ROOT.
+
+Use `burn` with an amount of ROOT in base units, `vote` with validator names and basis points, and `nameRegister` with the name to register. An empty vote withdraws the current vote.
+
+Use `draft.preview(hrp, key)` to read the transaction before signing. A name holder can preview and sign a `NameAuthorization`, then send the output of `toFields(chain)` to the claimant, who imports it with `NameAuthorization.fromFields` before calling `nameClaim`. Tauri wallets can draft, preview and sign these operations with `IdWallet` from `@iceroot-network/sdk/tauri`.
+
+<!-- sample: verified 0.1.0 -->
+```ts
+import { profiles } from "@iceroot-network/sdk";
+import { FeeSchedule, IdBuilder, IdChain, IdKey, IdTransaction, Root } from "@iceroot-network/sdk/id";
+
+declare const networkJson: string;                        // the network description of the chain
+const profile = profiles.idDevnet({ relays: ["http://127.0.0.1:4003/api"] });
+const chain = IdChain.load(profile, networkJson);
+const key = IdKey.fromPhrase(process.env["RECOVERY_PHRASE"] ?? "", chain.profile, { index: 1 });
+
+const builder = IdBuilder.create(chain, FeeSchedule.firstMilestone(), key.address(chain.hrp), 1n, { memo: "hello" });
+const draft = builder.transfer([{ address: key.address(chain.hrp), amount: Root.parse("1.5") }]);
+console.log(draft.id, draft.summary.fee, draft.summary.feeFloor);   // the id is known before signing
+
+const signed = draft.sign(key);                           // or draft.witness(member, key) on each signer's device
+const read = IdTransaction.decode(signed.bytes).summary(chain.hrp);
+console.log(read.kind, read.carriedKey, signed.hex.length);
+key.release();
+```
+
+| Builder method | Transaction |
+|---|---|
+| `transfer(outputs)` | 1 to 256 recipients of ROOT |
+| `transferAsset(asset, outputs)` | 1 to 256 recipients of the selected asset. The fee is paid in ROOT. |
+| `burn(amount)` | a burn of ROOT |
+| `vote(entries)` | 20 to 53 validators with 1 to 500 basis points each, summing to 10,000; no entries withdraws the vote |
+| `secondKeyRegister(key)`, `keyRotate(target, key)` | a second key, or a new account or second key; the key is `builder.prove(role, key)`, its proof of possession |
+| `multisigRegister(threshold, members)` | the account becomes `threshold` of the members' public keys; each member signs with `draft.witness(member, key)` |
+| `nameRegister(name)`, `nameClaim(authorization, nonce, height)` | a name for the account; or a claim of a name its holder authorized with `NameAuthorization` |
+| `shareDeclare(basisPoints, days, payout)` | a validator's reward-sharing terms |
+| `validatorRegister(name, consensus, node)`, `validatorUpdate(slot, key)` | a validator and its keys |
+
+`IdBuilder.forCeremony` builds the transactions of a genesis block under an `IdCeremony`: every signature and proof is bound to the ceremony id, and the fee is 0.
+
+`FeeSchedule` holds the fee floor's values: from the first milestone, from a `/network/configuration` answer (the tip's), or from a `/network/fees` answer (the next block's, the one that judges the transaction). A fee below the floor is `FeeBelowFloor` with `details.floor` and `details.fee`.
+
+### Wallet draft methods
+
+The TypeScript package exposes the operations through the WebAssembly-backed `IdBuilder` and `NameAuthorization` classes. Tauri wallets use `IdWallet` with a connected link and a key handle.
+
+| Operation | TypeScript package | Tauri `IdWallet` |
+|---|---|---|
+| Send ROOT to one or more recipients | `IdBuilder.transfer` | `draftTransfer` |
+| Send an asset to one or more recipients | `IdBuilder.transferAsset` | `draftAssetTransfer` |
+| Burn ROOT | `IdBuilder.burn` | `draftBurn` |
+| Set or withdraw a vote | `IdBuilder.vote` | `draftVote` |
+| Register a name | `IdBuilder.nameRegister` | `draftNameRegister` |
+| Authorize a name claim | `NameAuthorization.create`, then `NameAuthorization.sign` | `draftNameAuthorization`, then `signNameAuthorization` |
+| Claim a name | `IdBuilder.nameClaim` | `draftNameClaim` |
+
+Show the draft preview before signing. In Tauri, pass the confirmed transaction draft's handle to `IdWallet.sign`. Pass a confirmed authorization draft's handle to `IdWallet.signNameAuthorization` and give its returned JSON to the claimant for `IdWallet.draftNameClaim`. An authorization is valid while the holder's nonce matches and the next block height is below its expiry.
+
+## Messages and sign-in (version 2)
+
+`IdMessages.sign(key, chain, message)` signs text with ML-DSA-65 over the off-chain message tag, the chain id, the genesis hash and the SHA-256 of the text, so a message signature is bound to one chain and can never pass as a transaction's. It is the plain path, and it refuses any text that parses as a sign-in message, of version 1 or version 2, whatever its origin, account, network or time, with `InvalidArgument` (`details.reason` says a sign-in message is signed only for the page that asks for it). A site therefore cannot get a sign-in signed through it.
+
+A sign-in message of version 2 has thirteen lines: the title, `Version: 2`, the origin, `URI` (the origin and `/login`), the chain's network name, `Algorithm: ml-dsa-65`, the public key (3,904 hexadecimal digits), the address (`tice1...` or `ice1...`), a 64-digit nonce, the issue and expiry times, and the two fixed intent lines. The server builds it with `IdSignIn.build`. The wallet checks it with `IdSignIn.parse` before the holder is asked, and signs it with `IdSignIn.sign`, which checks it again where the key signs: the origin of the asking page as the browser reports it, the key's own public key and address, the network and the times. A refusal is `InvalidSignIn` with `details.reason`: `format`, `field`, `origin`, `network`, `identity`, `mismatch` or `expired`. The server checks the message again with `IdSignIn.parse`, compares the nonce with the one it issued, and verifies the signature with the Rust SDK (`iceroot_sdk_id::signin::verify`): this module signs but does not verify ML-DSA-65 signatures, which would add about 600,000 bytes to the WebAssembly module.
+
+<!-- sample: verified 0.1.0 -->
+```ts
+import { profiles } from "@iceroot-network/sdk";
+import { IdChain, IdKey, IdSignIn } from "@iceroot-network/sdk/id";
+
+declare const networkJson: string;                        // the network description of the chain
+const chain = IdChain.load(profiles.idDevnet({ relays: ["http://127.0.0.1:4003/api"] }), networkJson);
+const key = IdKey.fromPhrase(process.env["RECOVERY_PHRASE"] ?? "", chain.profile);
+const origin = "https://validators.example";              // on the server: the site's own origin
+
+// The server builds the challenge for the account that asks.
+const now = new Date();
+const message = IdSignIn.build(chain, {
+  origin,
+  publicKey: key.publicKey,
+  nonce: "00".repeat(32),                                 // 32 random bytes, used once
+  issuedAt: now,
+  expiresAt: new Date(now.getTime() + 300_000),
+});
+
+// The wallet signs it only for the page that asks, as the browser reports its origin.
+const signed = IdSignIn.sign(key, chain, message, { origin, now });
+
+// The server checks the message again and the nonce it issued, then verifies the signature
+// natively (the Rust SDK).
+const fields = IdSignIn.parse(chain, message, {
+  origin,
+  publicKey: key.publicKey,
+  address: key.address(chain.hrp),
+  now,
+});
+console.log(fields.nonce, fields.address, signed.signature.length);
+key.release();
+```
+
+## The node API (version 2)
+
+The client is sans-IO: `IdSession` prepares each call and decodes each answer, and the host sends the request. An unchecked relay can only be asked for its configuration (`RelayNotChecked` otherwise), and a relay of another chain is refused with `WrongChain` before anything else of it is used. `IdRelay` sends the calls through a transport (`fetch` by default): it keeps to the node's request allowance, follows no redirect, and answers an HTTP 429 once. It waits the node's `Retry-After` (else 2 seconds, never more than a minute) and sends again; a second 429 or a longer wait is the typed `RateLimited` error with `details.retryAfterSeconds`.
+
+<!-- sample: verified 0.1.0 -->
+```ts
+import { profiles } from "@iceroot-network/sdk";
+import { IdRelay, signingFacts, FeeSchedule } from "@iceroot-network/sdk/id";
+
+const profile = profiles.idDevnet({ relays: ["http://127.0.0.1:4003/api"] });
+const relay = await IdRelay.connect(profile, "http://127.0.0.1:4003/api");
+declare const address: string;
+const details = await relay.request("accountDetails", { address });
+const fees = FeeSchedule.fromNextBlockFees(await relay.request("networkFees", {}));
+const facts = signingFacts(details, [], fees, "transfer", 5426, 1);   // the next nonce, whether the key is carried, the floor
+console.log(facts.nonce, facts.carriesKey, facts.feeFloor);
+```
+
+A node's own error is `NodeError` (code `Node`) with the table's `retriable` flag: a client reads the flag, and the node's wording is advice. The operations are `networkStatus`, `networkOptions`, `networkConfiguration`, `networkFees`, `block`, `blockTransaction`, `mempool`, `mempoolTransaction`, `accountBalance`, `accountAllBalances`, `accountDetails`, `submit`, `validatorList`, `validator`, `validatorVoters`, `roundValidators`, `name` and `assetList` and `asset`.
+
+## Finality
+
+A network can enforce finality: a block at or below the finalized height is never reverted. On such a network the status carries `metadata.finalized_height`, every block carries `metadata.finalized`, and every transaction in a block carries `metadata.finalized`. A transaction in the pool has no such member, and a network that does not enforce finality has none of them. The SDK never supplies one: a missing `finalized` is not `false`, and it is never read as `true`.
+
+The relay serves the figures behind these members on routes of their own (the indexer answers them `not_supported`): `finalityStatus` (the tally's finalized height, its lag and its counters, in the shadow mode and in the enforced mode), `finalityStall` (the level `ok`, `stalled` or `paused`, which is the chain's own state and is shown apart from the state of the connection to a relay), `finalityValidator` (whether a validator holds a seat, its ranks, its jail and its pending change), `finalityElection` (one page of the ranking of the round's election check; read several pages by comparing the stamps and starting again when the round changed) and `finalityConfiguration` (whether the milestone values enforce finality, and the values in force). Each is an operation of `IdSession.prepare` and a method of `IdRelay`. The `seated` member of the `validator` route keeps its old meaning, a rank within the seats; the seat is `finalityValidator(...).seated`.
+
+`relay.capabilities()` is the profile's capabilities with `finality` on exactly when `finalityConfiguration` says the rules are enforced. It is off in the shadow mode and on a network that does not lift the finality fields. For now it is read from the relay's own answer.
+
+`relay.waitFinal(transaction, options)` waits until a transaction is final. It owns the sleeping around `IdFinalityWait`, a state machine that never sleeps, and it asks for what the machine names: the transaction in the pool, in its block, and the finalized height. Only the transaction's own view, read in its block, makes it final; the finalized height only says when to read it again. A block that was replaced is noticed when the finalized height reaches it or the tip falls below it, which is a delay and never a wrong answer.
+
+<!-- sample: verified 0.1.0 -->
+```ts
+import { profiles } from "@iceroot-network/sdk";
+import { IdIndexer, IdRelay } from "@iceroot-network/sdk/id";
+
+const profile = profiles.idDevnet({ relays: ["http://127.0.0.1:4003/api"] });
+const relay = await IdRelay.connect(profile, "http://127.0.0.1:4003/api");
+const indexer = await IdIndexer.connect(profile, "http://127.0.0.1:4004/api");
+declare const transaction: string;
+const result = await relay.waitFinal(transaction, {
+  indexer,                    // asked where the transaction went once the pool lets go of it
+  events: indexer.events(),   // block.finalized events wake the wait; it polls if the stream ends
+  intervalMs: 2000,
+  timeoutMs: 5 * 60_000,
+});
+if (result.final) {
+  console.log("final in block", result.block.index);
+} else {
+  console.log("not final:", result.reason);   // "notEnforced", "blockUnknown" or "timeout"
+}
+```
+
+A network that does not enforce finality ends the wait with the reason `notEnforced`, never as "not final yet" and never as final. The pool does not say where a transaction went and the relay has no route from a transaction's id to its block, so once the pool lets go the wait asks the indexer's search; without an indexer, start from the block you know (`block` in the options) or the wait ends with `blockUnknown`. An error that repeating the request does not mend (another chain, a route the process does not serve) is thrown with its code; a transport failure is thrown as it is; an HTTP 429 that names a wait is waited out; a node that is syncing or unavailable is asked again. `signal` ends the wait with its reason. The flag is the relay's word: it is not a proof that a client who distrusts its relay can check.
+
+A host with a transport of its own drives `IdFinalityWait` itself: `IdFinalityWait.start(transaction)` (or `IdFinalityWait.inBlock(transaction, block)`), then `next()` says what to ask, `request(session)` gives the request, and `feed(response)` reads the answer as the transport got it. The state machine holds no clock and no connection.
+
+## The indexer
+
+The indexer answers the searches a relay cannot: transactions by their fields, what an account received, the history of an account's keys, a validator's rounds, terms, sharing, declarations, funding and reliability, and the snapshot the vote library reads. It is a service next to a relay, on a port and URL of its own, with the same base path `/api`. The client is built like the relay's: `IdIndexerSession` prepares each call and decodes each answer, `IdIndexerStream` is the state machine of one connection of the event stream, and `IdIndexer` sends the calls through a transport.
+
+An indexer is held to the profile's chain before any of its facts is used. `IdIndexer.connect` asks for its network (unless you name it in the `network` option, which leaves two questions), its configuration and its status, and they must agree with the profile and with each other: an indexer of another chain id, genesis hash or ceremony is refused with `WrongChain`, and one that halted, or whose relay serves another chain, with `IndexerUnusable` (`details.problem` `halted`, `relay-of-other-chain` or `behind`, which also names `needed` and `indexed`; `other` stands for a problem a later release adds). Its answers are in the node's own field names, like every other answer of the node API. The values the SDK makes itself are `camelCase`: the stream's events and cursor, the facts about a name and the declaration of a memo. A value of 64 bits that the stream hands over, such as an event id, is a decimal string, so that a cursor can be stored with `JSON.stringify`.
+
+<!-- sample: verified 0.1.0 -->
+```ts
+import { IdIndexer, IdDeclaration, nameFacts, voteSnapshotFromIndexer } from "@iceroot-network/sdk/id";
+import { profiles } from "@iceroot-network/sdk";
+
+const profile = profiles.idDevnet({ relays: ["http://127.0.0.1:4003/api"] });
+const indexer = await IdIndexer.connect(profile, "https://indexer.example/api");
+
+// A search is one request; a paged list is read page after page.
+const found = await indexer.request("searchTransactions", { account: "tice1...", page: { offset: 0, limit: 20 } });
+for await (const page of indexer.pages("validatorDeclarations", { validator: { name: "exampleval" } })) {
+  for (const record of page.declarations) {
+    console.log(record.parsed ? IdDeclaration.parse(record.memo).operator : IdDeclaration.escape(record.memo));
+  }
+}
+
+// Before a request that needs a height, make sure the indexer has indexed it.
+await indexer.ensureIndexed(found.block_identifier.index);
+
+// The vote library reads the snapshot of the indexer's pages: every page of one read, in order.
+const pages = [];
+for await (const page of indexer.pages("validatorSnapshot")) pages.push(page);
+const snapshotText = voteSnapshotFromIndexer(pages);   // VoteSnapshot.deserialize(snapshotText) in @iceroot-network/sdk/vote
+console.log(snapshotText.length, typeof nameFacts);
+```
+
+The event stream is a `GET` that the transport reads as it arrives. `indexer.events(cursor)` returns an async iterable of events, each exactly once and in order; a first connection takes no cursor, and a connection that was cut resumes from the cursor of the one before it, with the header `Last-Event-ID` (a browser's `EventSource` cannot send it with the epoch, so the SDK reads the stream with `fetch`). The client never waits or reconnects by itself: when the connection ends or fails, `reconnect()` says where to resume (`cursor`) and how long the indexer advised to wait (`delayMs`), and the application decides. An HTTP 429 on opening is waited out once, as for any other call. The stream's own errors (an event missing or repeated, an event of another chain, a stream that does not begin with `hello`) are thrown as `EventStreamError` after the events that came before them, and the cursor still names the last event delivered. That holds when you stop reading partway through a batch of events too (a `break`, `close()` or an aborted signal): `stream.cursor` and `reconnect().cursor` name the last event you were handed, and each piece of the stream carries the `cursor` right after it, so a resumption from there delivers the rest with no gap and no duplicate.
+
+<!-- sample: verified 0.1.0 -->
+```ts
+import { IdIndexer, type IdStreamCursor } from "@iceroot-network/sdk/id";
+import { profiles } from "@iceroot-network/sdk";
+
+const profile = profiles.idDevnet({ relays: ["http://127.0.0.1:4003/api"] });
+const indexer = await IdIndexer.connect(profile, "https://indexer.example/api");
+let cursor: IdStreamCursor | undefined;     // keep it between runs: its members are text
+for (;;) {
+  const stream = indexer.events(cursor);
+  try {
+    for await (const output of stream) {
+      if (output.kind === "event" && output.id !== null) {
+        console.log(output.id, output.name, output.data);
+      }
+    }
+  } catch (error) {
+    console.error(error);                     // EventStreamError, NodeUnavailable, ...
+  }
+  const advice = stream.reconnect();          // the position to resume at, and the indexer's advice
+  cursor = advice.cursor;
+  await new Promise((resolve) => setTimeout(resolve, advice.delayMs));
+}
+```
+
+A validator's declaration is a memo of the form `iceroot:decl:v1 operator=... host=... country=...`. `IdDeclaration.parse(memo)` reads it (a memo that breaks the grammar is `InvalidDeclaration`, and exists in history without applying), `IdDeclaration.build({ operator, host, country })` writes one with every value escaped, and `IdDeclaration.escape(text)` makes any text a validator chose safe to show. `nameFacts(answer, blockTimeSeconds)` turns a `name` answer of a relay into the facts a display shows beside a name, counted in blocks (and in seconds when the block time is given). `nextPage(answer, asked)` is the page after a paged answer, or `null`.
+
+## Errors
+
+| Code | Class | Raised for |
+|---|---|---|
+| `InvalidSeed`, `DerivationFailed` | `InvalidSeed`, `DerivationFailed` | a seed that is not 32 bytes; a key that cannot be derived |
+| `InvalidAsset`, `InvalidNetwork` | the same | an asset id; a network description |
+| `ChainMismatch`, `WrongChain` | the same | a network or profile that is not the chain; a relay or an indexer of another chain or ceremony |
+| `FeeBelowFloor`, `BuildRefused`, `NameListUnavailable` | the same | a fee below the floor; a transaction that cannot be put together (`details.problem`); a name list this release lacks |
+| `DecodeRefused`, `InvalidPublicKey`, `InvalidSignature` | the same | bytes Heartwood's decoder refuses (`details.reason`); a key or signature of the wrong size |
+| `Node`, `RelayNotChecked` | `NodeError`, `RelayNotChecked` | an error of the node's table; a call on a relay not checked yet |
+| `Indexer` | `IndexerUnusable` | an indexer that halted, whose relay serves another chain, or that has not indexed the height asked for (`details.problem`) |
+| `InvalidDeclaration`, `SnapshotPages` | the same | a memo that breaks the declaration grammar; pages of the snapshot route that are not one read |
+| `EventStream` | `EventStreamError` | the event stream cannot be used any further (`details.problem`): a gap, a duplicate, an event of another chain, ... |
+
+The classic-script build carries these functions in a script of their own with a global of its own, `IceRootSdkId`: `IceRootSdkId.IdKey.fromPhrase(...)`, loaded by `await IceRootSdkId.initId()` or, where fetching is not possible, `IceRootSdkId.initIdSync(IceRootSdkIdWasmBytes)` with `iceroot-sdk-id-bytes.js`. Its error classes are its own: tell its errors apart by their `code`, not by `instanceof` against the classes of the other script.

@@ -10,19 +10,22 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 
-import { HDKey } from "@scure/bip32";
-import { mnemonicToEntropy, mnemonicToSeedSync } from "@scure/bip39";
+import { mnemonicToEntropy } from "@scure/bip39";
 import { wordlist } from "@scure/bip39/wordlists/english.js";
 
 import * as testSdk from "../../build/test/dist/node/index.js";
+import * as testId from "../../build/test/dist/node/id.js";
 
 const PHRASE = "legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth useful legal will";
 const LOW = { memoryKib: 19_456, iterations: 2, parallelism: 1 };
 const encode = (text) => new TextEncoder().encode(text);
 
-/** How many times `needle` occurs in the module's memory. */
-function occurrences(needle) {
-  const memory = new Uint8Array(testSdk.testing.wasmMemory().buffer);
+/**
+ * How many times `needle` occurs in a module's memory: the core module's, or the ID module's when
+ * `entry` is the test build of that entry (each module has a memory of its own).
+ */
+function occurrences(needle, entry = testSdk) {
+  const memory = new Uint8Array(entry.testing.wasmMemory().buffer);
   let count = 0;
   let from = memory.indexOf(needle[0]);
   while (from !== -1 && from + needle.length <= memory.length) {
@@ -37,10 +40,6 @@ function occurrences(needle) {
     from = memory.indexOf(needle[0], from + 1);
   }
   return count;
-}
-
-function profile() {
-  return testSdk.profiles.devnet({ relays: ["http://127.0.0.1:1/api"] });
 }
 
 test("the published build has no memory seam", async () => {
@@ -70,61 +69,54 @@ test("an opened keystore leaves no copy of its password, phrase or entropy", () 
   }
 });
 
-test("an account opened from a keystore leaves no copy of the password, phrase or entropy", () => {
-  const password = "keystore account password 91fa";
-  const entropy = mnemonicToEntropy(PHRASE, wordlist);
-  const key = HDKey.fromMasterSeed(mnemonicToSeedSync(PHRASE)).derive("m/44'/1'/0'/0'/2'").privateKey;
-  const stored = testSdk.keystore.encrypt(PHRASE, password, LOW);
-  const account = testSdk.Keys.fromKeystore(stored, encode(password), profile(), { index: 2 });
-  assert.equal(account.path, "m/44'/1'/0'/0'/2'");
-  assert.equal(occurrences(encode(password)), 0, "password");
-  assert.equal(occurrences(encode(PHRASE)), 0, "phrase");
-  assert.equal(occurrences(entropy), 0, "entropy");
-  assert.equal(occurrences(key), 1, "the key, held once, in its handle");
-  account.release();
-  assert.equal(occurrences(key), 0);
-  assert.throws(() => testSdk.Keys.fromKeystore(stored, "not the password", profile()), { code: "WrongPasswordOrCorrupt" });
-  assert.equal(occurrences(encode(PHRASE)), 0);
-  assert.equal(occurrences(entropy), 0);
-});
 
-test("a released account key leaves no copy of the key", () => {
-  const key = HDKey.fromMasterSeed(mnemonicToSeedSync(PHRASE)).derive("m/44'/1'/0'/0'/0'").privateKey;
-  const account = testSdk.Keys.fromPhrase(encode(PHRASE), profile());
-  assert.equal(occurrences(key), 1, "held once, in its handle");
-  testSdk.Messages.sign(account, "sign a message before the release");
-  assert.equal(occurrences(key), 1);
-  account.release();
-  assert.equal(occurrences(key), 0);
-  assert.equal(occurrences(entropyOf(PHRASE)), 0);
-
-  const passphrase = "a legacy devnet passphrase 3b9a";
-  const legacyKey = createHash("sha256").update(passphrase).digest();
-  const legacy = testSdk.Keys.fromLegacyPassphrase(encode(passphrase), profile());
-  testSdk.Messages.sign(legacy, "a message");
-  legacy.release();
-  assert.equal(occurrences(legacyKey), 0);
-  assert.equal(occurrences(encode(passphrase)), 0);
-});
-
-test("a released Solar key leaves no copy of the key", () => {
-  const passphrase = "a solar passphrase for proofs 8e41";
-  const secret = createHash("sha256").update(passphrase).digest();
-  const key = testSdk.ownership.SolarKey.fromPassphrase(encode(passphrase));
-  assert.equal(occurrences(secret), 1, "held once, in its handle");
-  const message = testSdk.ownership.OwnershipProof.build({
-    address: key.address,
-    account: "ice1q8y55x5z8dr5uepshat727uvt328lfkklzwvvmt4p42qlcrggxtsk8zw2r",
-    nonce: "ab".repeat(32),
-    issuedAt: Date.now(),
-  });
-  testSdk.ownership.OwnershipProof.sign(key, message, Date.now());
-  assert.equal(occurrences(secret), 1);
-  key.release();
-  assert.equal(occurrences(secret), 0);
-  assert.equal(occurrences(encode(passphrase)), 0);
-});
 
 function entropyOf(phrase) {
   return mnemonicToEntropy(phrase, wordlist);
 }
+
+test("an ID key leaves no copy of its phrase or seed once it is made or released", () => {
+  const id = testId;
+  const idOccurrences = (needle) => occurrences(needle, testId);
+  const idProfile = testSdk.profiles.idDevnet({ relays: ["http://127.0.0.1:1/api"] });
+  const phrase = "clean nice own erosion game hello beach side marble rescue civil airport song hand embody clay neutral leisure romance improve income genre work crouch";
+  const fromPhrase = id.IdKey.fromPhrase(phrase, idProfile, { account: 0, index: 1 });
+  assert.equal(idOccurrences(encode(phrase)), 0, "phrase");
+  assert.equal(fromPhrase.address("tice").startsWith("tice1"), true);
+  fromPhrase.release();
+
+  // A phrase with a no-break space and a passphrase with characters outside ASCII: strings that the
+  // module's glue would copy into a block that moves to a larger one, leaving the ASCII part behind.
+  const spaced = phrase.replace(" nice ", "\u00a0nice ");
+  const passphrase = "quokka-vintage-lantern-ünïcode-\u0627\u0644\u0644\u0647";
+  const withPassphrase = id.IdKey.fromPhrase(spaced, idProfile, { account: 0, index: 1, passphrase });
+  assert.equal(withPassphrase.address("tice").startsWith("tice1"), true);
+  withPassphrase.release();
+  assert.equal(idOccurrences(encode(passphrase)), 0, "passphrase");
+  assert.equal(idOccurrences(encode("quokka-vintage-lantern-")), 0, "the ASCII part of the passphrase");
+  assert.equal(idOccurrences(encode(spaced)), 0, "the phrase with a no-break space");
+
+  const seed = new Uint8Array(createHash("sha256").update("memory test seed").digest());
+  const secret = Uint8Array.from(seed);
+  const fromSeed = id.IdKey.fromSeed(seed);
+  assert.deepEqual([...seed], new Array(32).fill(0), "the caller's seed is wiped");
+  const transaction = id.IdBuilder.create(
+    id.IdChain.load(idProfile, {
+      name: "iceroot-devnet",
+      chainId: 27668,
+      hrp: "tice",
+      genesisHash: "5c97bf2648551e10290801149f85a3fdd5c874d9dc2b1522e834152fb2e6b0f5",
+      epoch: "2026-01-01T00:00:00Z",
+      token: { symbol: "ROOT", decimals: 18 },
+      slip44: 1,
+    }),
+    id.FeeSchedule.firstMilestone(),
+    fromSeed.address("tice"),
+    1n,
+  )
+    .burn(1n)
+    .sign(fromSeed);
+  assert.ok(transaction.bytes.length > 0);
+  fromSeed.release();
+  assert.equal(idOccurrences(secret), 0, "seed after the key is released");
+});

@@ -1,6 +1,6 @@
 /**
  * Network profiles. A profile is the same plain, frozen object as with the WebAssembly entry:
- * `profiles.devnet` builds one without a call, and the plugin reads it on every call that needs it.
+ * `profiles.idDevnet` builds one without a call, and the plugin reads it on every call that needs it.
  *
  * @module
  */
@@ -10,13 +10,15 @@ import { profileOf } from "../profiles.js";
 import type { Capability } from "../types.js";
 import { invoke } from "./invoke.js";
 
-export { DEVNET_NETWORK_BYTE, profileOf, profiles } from "../profiles.js";
+export { presets, profileOf, profiles } from "../profiles.js";
 export type {
   ApiEndpoints,
   Capabilities,
   ChainIdentity,
-  DevnetOptions,
+  IdDevnetOptions,
+  NetworkPreset,
   NetworkProfile,
+  PresetEndpoint,
   ProfileSource,
 } from "../profiles.js";
 
@@ -48,7 +50,7 @@ export async function capabilitiesOf(source: ProfileSource): Promise<Capabilitie
   return capabilitiesFrom(await invoke<string[]>("profile_capabilities", { profile: profileJson(source) }));
 }
 
-/** A profile object from the plugin's JSON, frozen as `profiles.devnet` freezes one. */
+/** A profile object from the plugin's JSON, frozen as `profiles.idDevnet` freezes one. */
 export function profileFromJson(text: string): NetworkProfile {
   const profile = JSON.parse(text) as NetworkProfile;
   return Object.freeze({
