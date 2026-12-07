@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// `make sdk-3b-e2e`: the end-to-end run of the SDK against a devnet, or a dry run against the recorded
+// `make e2e`: the end-to-end run of the SDK against a devnet, or a dry run against the recorded
 // answers of the specification's examples.
 //
 //   node test/e2e/run.mjs [--print]      (environment: ICEROOT_E2E_ENV_FILE and the variables of environment.mjs)
