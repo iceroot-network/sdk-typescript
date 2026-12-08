@@ -73,4 +73,4 @@ The bindings build on sdk-rust, which fetches the public Heartwood Core reposito
 
 ## Notices
 
-`NOTICE` lists what the package contains from others: Heartwood Core's notice, the Rust crates compiled into the module with their licences, copyright lines and licence texts, and the JavaScript side from `package-lock.json`. It is generated: after changing a dependency here or in sdk-rust, run `npm run notice` and commit the result.
+`NOTICE` lists what the package contains from others: the credits of Heartwood Core's standalone crate, the Rust crates compiled into the module with their licences, copyright lines and licence texts, and the JavaScript side from `package-lock.json`. It is generated: after changing a dependency here or in sdk-rust, run `npm run notice` and commit the result.
