@@ -53,4 +53,4 @@ npm --prefix legacy run test:browser
 
 ## Licence
 
-Licensed under [Apache-2.0](LICENSE). See [NOTICE](NOTICE) for the full Heartwood Core notice and its Solar Core credit.
+Licensed under [Apache-2.0](LICENSE). The licence of every path of the repository is in [REUSE.toml](../REUSE.toml). [NOTICE](NOTICE) lists the third-party credits and the standalone Heartwood Core crate that the module carries. The IceRoot name and logos are all rights reserved. See [TRADEMARK.md](../TRADEMARK.md).
