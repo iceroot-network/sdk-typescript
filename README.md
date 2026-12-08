@@ -104,5 +104,23 @@ Ownership proofs for Solar addresses (made prior to the IceRoot chain) live stri
 
 - **Documentation:** [SDK documentation](https://docs.iceroot.com/developers/sdk/) · [Repository docs](docs/README.md) · [Concepts](docs/concepts.md) · [Chain formats](docs/id.md) · [Telegram](https://t.me/monolabs_org)
 - **Security:** Report vulnerabilities privately via [SECURITY.md](https://github.com/iceroot-network/.github/blob/prod/SECURITY.md). Do not open public issues for security bugs.
-- **Contributing:** See [CONTRIBUTING.md](https://github.com/iceroot-network/.github/blob/prod/CONTRIBUTING.md) and [Development](docs/development.md). Open pull requests against `dev`.
-- **License:** [Apache-2.0](LICENSE). See [NOTICE](NOTICE) for full Heartwood Core and Solar Core attribution.
+- **Contributing:** See [CONTRIBUTING.md](https://github.com/iceroot-network/.github/blob/prod/CONTRIBUTING.md) and [Development](docs/development.md). Outside pull requests are not merged yet. See the Contributing section below.
+- **License:** [Apache-2.0](LICENSE). See the License section below.
+
+## Contributing
+
+Outside pull requests are not merged yet. We need a contributor licence agreement first, and it is not live. When it is live, you will sign it once before your first pull request can be merged. Until then, please do not open pull requests with code, text or other files.
+
+Issues are welcome. Please open one for a bug, a question or an idea. Private security reports are welcome too. Send them as the [security policy](https://github.com/iceroot-network/.github/blob/prod/SECURITY.md) describes. Do not put exploit details in a public issue.
+
+## License
+
+The code is licensed under the [Apache License, Version 2.0](LICENSE)
+(Apache-2.0). [REUSE.toml](REUSE.toml) lists every path.
+
+The Heartwood Core crate that this SDK carries is a standalone cryptographic crate. It is Apache-2.0 too. [NOTICE](NOTICE) lists it and the
+third-party credits.
+
+The IceRoot name, the logos and the other brand assets are all rights reserved
+and are not covered by this licence. See [TRADEMARK.md](TRADEMARK.md). Copyright
+notices are in [COPYRIGHT.md](COPYRIGHT.md).
