@@ -32,6 +32,7 @@ The tests compare every environment with native Rust. `test/vectors/wasm-native-
 
 <!-- sample: plain -->
 ```sh
+npm run check:version  # one valid version in package.json, the lock files, legacy, the example and wasm/Cargo.toml
 npm run check:docs     # the documentation's sample markers, links and anchors
 npm run check:samples  # every TypeScript sample marked verified type-checks against dist/, TypeScript 7.0 and 5.7
 npm run check:rust     # rustfmt, clippy (native and wasm32) with warnings as errors
@@ -66,10 +67,14 @@ The bindings build on sdk-rust, which fetches the public Heartwood Core reposito
 
 ### Releasing
 
-1. Release sdk-rust first, with the same version tag: the package is built from it.
-2. Set `version` in `package.json` on `dev`, write what applications must know about it (changed or removed interfaces) in `release-notes/v<version>.md`, and merge `dev` into `prod` through a pull request.
-3. Tag the merge commit on `prod` with `v` and the version, and push the tag: `git tag -a v0.1.0 -m "IceRoot SDK for TypeScript 0.1.0"`, then `git push origin v0.1.0`.
-4. `.github/workflows/release.yml` checks out sdk-rust at the same tag, runs the checks and tests, packs the package with `npm pack` and publishes the GitHub release with its assets through `scripts/release.mjs`. The script refuses a tag that differs from the version or is not on `prod`, and checks every asset against `SHA256SUMS`. The notes carry the version's notes from `release-notes/` and the commits since the previous tag. `npm run pack && node scripts/release.mjs --tag v0.1.0 --no-build --dry-run` shows the notes and the assets without publishing.
+The version is a Semantic Versioning 2.0.0 version, and versions are ordered by number, part by part: 0.1.9, then 0.1.10, then 0.1.11, then 0.2.0, and a prerelease (`0.1.10-rc.1`) comes before its release (`0.1.10`). Nothing compares versions as text. `scripts/version.mjs` holds the one comparison; `node --test test/node/version.test.mjs` proves the order.
+
+The version is written in several files: `package.json` and `package-lock.json`, `legacy/package.json`, `examples/vite-react-wallet/package.json`, `wasm/Cargo.toml` (which feeds `bindingsVersion()`, while `package.json` feeds `VERSION`) and the `iceroot-sdk-wasm` entry of `wasm/Cargo.lock`. `npm run check:version` fails when any of them differs, `npm run build` refuses to build then, and `npm run bump -- <version>` sets all of them.
+
+1. Release sdk-rust first, with the same version tag: the package is built from it. `wasm/Cargo.lock` records the version of every sdk-rust crate (they are path dependencies on `../../sdk-rust`) and the build runs cargo with `--locked`, so a new sdk-rust version fails this repository's CI until the lock is refreshed in the same change (step 2).
+2. On `dev`, with the sdk-rust checkout next to this repository at the new version, run `npm run bump -- 0.1.10` (the new version). It sets every file above and lets cargo rewrite `wasm/Cargo.lock` offline, then checks it with `cargo metadata --locked`; commit all of it. It refuses a version that is not higher than the current one. Write what applications must know about the version (changed or removed interfaces) in `release-notes/v<version>.md`, and merge `dev` into `prod` through a pull request.
+3. Tag the merge commit on `prod` with `v` and the version, and push the tag: `git tag -a v0.1.10 -m "IceRoot SDK for TypeScript 0.1.10"`, then `git push origin v0.1.10`.
+4. `.github/workflows/release.yml` checks out sdk-rust at the same tag, runs the checks and tests, packs the package with `npm pack` and publishes the GitHub release with its assets through `scripts/release.mjs`. The script refuses a tag that differs from the version, a version that is not higher than the previous release tag (by number, so 0.1.10 follows 0.1.9), files that hold different versions, an sdk-rust checkout of another version or tag, and a commit that is not on `prod`, and it checks every asset against `SHA256SUMS`. The notes carry the version's notes from `release-notes/` and the commits since the previous tag. `npm run pack && node scripts/release.mjs --tag v0.1.10 --no-build --dry-run` shows the notes and the assets without publishing.
 
 ## Notices
 
