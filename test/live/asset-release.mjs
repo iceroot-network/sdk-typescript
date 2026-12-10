@@ -8,6 +8,10 @@
 //   ICEROOT_LIVE_RELAY=http://127.0.0.1:4003/api ICEROOT_LIVE_GENESIS_HASH=<hash> \
 //     node test/live/asset-release.mjs
 //
+// ICEROOT_LIVE_BUILD=web runs the same steps with the browser's build of the package (dist/web, its
+// modules loaded from their bytes): every type of the release and no validator function. The default,
+// `node`, is the Node build, which also builds the validator's operations.
+//
 // It uses keys of the fixture phrase from index 100 on for the second key, the rotation and the
 // multisig members (a fixture key below that may already be a validator's). Run it once per
 // devnet: it creates an asset with the symbol TSTX. It prints one line per step and exits 1 if a
@@ -17,8 +21,13 @@ import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import * as sdk from "../../dist/node/index.js";
-import * as id from "../../dist/node/id.js";
+const BUILD = process.env["ICEROOT_LIVE_BUILD"] ?? "node";
+if (BUILD !== "node" && BUILD !== "web") {
+  console.error("asset-release: ICEROOT_LIVE_BUILD is node or web");
+  process.exit(2);
+}
+const sdk = await import(`../../dist/${BUILD}/index.js`);
+const id = await import(`../../dist/${BUILD}/id.js`);
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const URL_ = process.env["ICEROOT_LIVE_RELAY"] ?? "http://127.0.0.1:4003/api";
@@ -35,6 +44,12 @@ const note = (ok, label, detail = "") => {
   console.log(`${ok ? "ok  " : "FAIL"} ${label}${detail === "" ? "" : ` ${detail}`}`);
   if (!ok) failures.push(label);
 };
+
+if (BUILD === "web") {
+  await sdk.init(readFileSync(join(root, "dist", "web", "iceroot_sdk_bg.wasm")));
+  await id.initId(readFileSync(join(root, "dist", "web", "iceroot_sdk_id_bg.wasm")));
+}
+console.log(`asset-release: the ${BUILD} build`);
 
 const profile = sdk.profiles.idDevnet({ relays: [URL_], chainId: "27668", genesisHash: GENESIS });
 const relay = await id.IdRelay.connect(profile, URL_);
@@ -142,6 +157,10 @@ b = await builderFor(A);
 await send("BURN (asset)", b.burnAsset(asset, 500_000n), alice, A);
 b = await builderFor(A);
 await send("BURN (ROOT)", b.burn(10n ** 17n), alice, A);
+// The documented name of ROOT is the ROOT burn, and a burn under the network's minimum is refused before it is signed.
+b = await builderFor(A);
+await send("BURN (ROOT by its name)", b.burnAsset("ROOT", 10n ** 17n), alice, A);
+await refused("a burn of ROOT under the network's minimum is refused", async () => (await builderFor(A)).burnAsset("ROOT", 1n), "burn-below-minimum");
 await refused("an exit without a memo is refused", async () => (await builderFor(A)).assetExit(asset, 100_000n), "exit-needs-memo");
 await refused("an exit with a memo of blanks is refused", async () => (await builderFor(A, { memo: "   " })).assetExit(asset, 100_000n), "exit-needs-memo");
 b = await builderFor(A, { memo: "eth:0x00000000000000000000000000000000000000aa" });
@@ -149,7 +168,9 @@ await send("ASSET_EXIT", b.assetExit(asset, 100_000n), alice, A);
 
 // ---- a swap ---------------------------------------------------------------------------------------
 const makerDetails = await relay.request("accountDetails", { address: A });
-const offer = id.IdOffer.create(chain, { maker: A, give: { asset, amount: 2_000_000n }, want: { asset: id.ROOT_ASSET_ID, amount: 10n ** 18n }, expiryHeight: Number(await tip()) + 500, makerNonce: BigInt(makerDetails.nonce) });
+const makerFacts = id.signingFacts(makerDetails, [], id.FeeSchedule.fromNextBlockFees(await relay.request("networkFees", {})), "swap", 6000, 1);
+note(makerFacts.confirmedNonce === BigInt(makerDetails.nonce) && makerFacts.nonce === makerFacts.confirmedNonce + 1n, "the signing facts name the confirmed nonce, which an offer names", `${makerFacts.confirmedNonce}`);
+const offer = id.IdOffer.create(chain, { maker: A, give: { asset, amount: 2_000_000n }, want: { asset: id.ROOT_ASSET_ID, amount: 10n ** 18n }, expiryHeight: Number(await tip()) + 500, makerNonce: makerFacts.confirmedNonce });
 const file = offer.sign(alice).toFile();
 const taken = id.IdSignedOffer.fromFile(chain, file);
 b = await builderFor(B);
@@ -176,6 +197,18 @@ const multisig = id.planSigners(await relay.request("accountDetails", { address:
 b = await builderFor(A, multisig.options);
 await send("TRANSFER (2 of 3 multisig)", b.transfer([{ address: C, amount: 10n ** 15n }]), multisig.signers, A);
 await refused("a multisig account with one key held is refused", async () => id.planSigners(await relay.request("accountDetails", { address: A }), HRP, [members[0]]), "missing-signers");
+
+// ---- the validator's operations are the Node build's, and no browser build has them ------------------
+{
+  const names = ["shareDeclare", "validatorRegister", "validatorUpdate", "validatorResign"];
+  const probe = await builderFor(A);
+  if (BUILD === "web") {
+    note(names.every((name) => probe[name] === undefined), "the browser's build has no validator builder");
+  } else {
+    note(names.every((name) => typeof probe[name] === "function"), "the Node build has the validator's builders");
+    note(probe.validatorResign("temporary").summary.kind === "validator-resign", "VALIDATOR_RESIGN is built (not sent: the devnet's validators stay)");
+  }
+}
 
 // ---- what waits: the time lock's slot and the finality of the hash locks' expiry -------------------------
 while (slotNow() < unlock + 4) await sleep(5000);

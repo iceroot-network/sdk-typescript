@@ -697,7 +697,10 @@ export interface ProvenKey {
   readonly proof: Hex;
 }
 
-/** The slot a key is proved for. */
+/**
+ * The slot a key is proved for. `consensus` and `node` are a validator's keys: only the Node build
+ * proves them, and a browser build refuses them with `InvalidArgument`.
+ */
 export type KeyRole = "account" | "second" | "consensus" | "node";
 
 /** One recipient of a transfer. */
@@ -1143,7 +1146,7 @@ export class IdBuilder {
     return new IdBuilder(idCall((module) => module.IdBuilder.forCeremony(ceremony.handle, sender, text, settings)));
   }
 
-  /** The proof of possession of `key` for the slot `role`, bound to this builder's sender, nonce and chain. */
+  /** The proof of possession of `key` for the slot `role`, bound to this builder's sender, nonce and chain. A validator's roles (`consensus`, `node`) are proved in the Node build only. */
   prove(role: KeyRole, key: IdKey): ProvenKey {
     const handle = keyOf(key);
     return parse<ProvenKey>(idCall(() => this.#handle.prove(role, handle)));
