@@ -116,11 +116,81 @@ const signIns = [];
   }
 }
 
+// The transactions of the asset release (native assets, time locks, hash locks, a swap, the key
+// operations), built and signed in the module under a milestone that turns the release on: native
+// Rust reads each under the same milestone and verifies its signature.
+const assetSigned = [];
+{
+  const configuration = JSON.parse(readFileSync(join(root, "test", "fixtures", "v2", "network-configuration.full-milestone.answer.json"), "utf8"));
+  configuration.milestone = {
+    ...configuration.milestone,
+    "dynamicFees.addonBytes": {
+      transfer: 85, vote: 98, multiSignature: 16, secondKeyRegister: 99, keyRotate: 99,
+      assetCreate: 2400000, assetMetadataUpdate: 32000, authorityPropose: 32000, authorityAccept: 32000,
+      authorityCancel: 32000, authorityRenounce: 32000, timeLockTransfer: 32000, timeLockClaim: 0,
+      htlcLock: 32000, htlcClaim: 0, htlcRefund: 0, swap: 0, assetExit: 0,
+    },
+    "seedbed.assets": true,
+    "seedbed.timeLocks": true,
+    "seedbed.htlc": true,
+    "seedbed.swaps": true,
+    "timeLocks.maxEntries": 256,
+    "timeLocks.minEntryWholeUnits": 1,
+    "htlc.minLockBlocks": 10,
+  };
+  const configurationText = JSON.stringify(configuration);
+  const profile = sdk.profiles.idDevnet({ relays: ["http://127.0.0.1:4003/api"] });
+  const session = new id.IdSession(profile, "iceroot-devnet");
+  session.acceptConfiguration({ status: 200, headers: [], body: configurationText });
+  const native = JSON.parse(files.native);
+  const chain = id.IdChain.load(profile, native.network);
+  const fees = id.FeeSchedule.fromConfiguration(configuration);
+  const phrase = files.phrase.trim();
+  const keyAt = (index) => id.IdKey.fromPhrase(phrase, profile, { index });
+  const [alice, bob] = [keyAt(0), keyAt(1)];
+  const [A, B] = [alice.address("tice"), bob.address("tice")];
+  const asset = "4ea3d4721eb4bce4cc37c5dd45029b533787da31dcf5ad2b90ab4d8d179dfbf9";
+  const lockId = "33".repeat(32);
+  const builder = (sender, options = {}) =>
+    id.IdBuilder.create(chain, fees, sender, 2n, options).withRelayMilestone(session);
+  const offer = id.IdOffer.create(chain, {
+    maker: A,
+    give: { asset, amount: 2_000_000n },
+    want: { asset: id.ROOT_ASSET_ID, amount: 10n ** 18n },
+    expiryHeight: 600,
+    makerNonce: 1n,
+  }).sign(alice);
+  const cases = [
+    ["asset creation", 0, alice, (b) => b.assetCreate({ name: "Test Coin", symbol: "TSTX", decimals: 6, supply: 1_000_000_000n, distribution: [{ address: B, amount: 50_000_000n }] })],
+    ["asset transfer", 0, alice, (b) => b.transferAsset(asset, [{ address: B, amount: 1n }])],
+    ["asset burn", 0, alice, (b) => b.burnAsset(asset, 5n)],
+    ["asset metadata update", 0, alice, (b) => b.assetMetadataUpdate(asset, { uri: "https://example.com/a.json", contentHash: "ab".repeat(32) })],
+    ["authority proposal", 0, alice, (b) => b.authorityPropose(asset, B)],
+    ["authority acceptance", 1, bob, (b) => b.authorityAccept(asset)],
+    ["authority cancellation", 0, alice, (b) => b.authorityCancel(asset)],
+    ["authority renouncement", 0, alice, (b) => b.authorityRenounce(asset)],
+    ["asset exit", 0, alice, (b) => b.assetExit(asset, 10n), { memo: "eth:0x00000000000000000000000000000000000000aa" }],
+    ["time-locked transfer", 0, alice, (b) => b.timeLockTransfer(asset, [{ address: B, amount: 5_000_000n, unlockSlot: 900 }])],
+    ["time-lock claim", 1, bob, (b) => b.timeLockClaim(asset, ["11".repeat(32)])],
+    ["hash lock", 0, alice, (b) => b.htlcLock(asset, { recipient: B, amount: 10n, hashLock: id.IdHtlc.hashLock("22".repeat(32)), expiryHeight: 5000 })],
+    ["hash-lock claim", 1, bob, (b) => b.htlcClaim(asset, lockId, "22".repeat(32))],
+    ["hash-lock refund", 0, alice, (b) => b.htlcRefund(asset, lockId)],
+    ["swap", 1, bob, (b) => b.swap(offer)],
+  ];
+  for (const [label, account, key, make, options] of cases) {
+    const sender = key.address("tice");
+    const signed = make(builder(sender, options)).sign(key);
+    assetSigned.push({ label: `asset release: ${label}`, hex: signed.hex, account, ceremony: null, configuration: configurationText });
+  }
+  alice.release();
+  bob.release();
+}
+
 let output;
 try {
   output = execFileSync("cargo", ["run", "--quiet", "--locked", "--example", "id_verify"], {
     cwd: join(root, "wasm"),
-    input: JSON.stringify({ transactions: report.signed, signIns }),
+    input: JSON.stringify({ transactions: [...report.signed, ...assetSigned], signIns }),
     encoding: "utf8",
     stdio: ["pipe", "pipe", "inherit"],
   });
@@ -132,5 +202,5 @@ try {
 }
 process.stdout.write(output);
 console.log(
-  `check-id-signatures: ${report.signed.length} transactions and ${signIns.length} sign-in messages signed in WebAssembly verify in native Rust`,
+  `check-id-signatures: ${report.signed.length + assetSigned.length} transactions and ${signIns.length} sign-in messages signed in WebAssembly verify in native Rust`,
 );

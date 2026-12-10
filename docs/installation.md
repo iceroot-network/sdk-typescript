@@ -65,7 +65,7 @@ Replace the version in both places of the URL and run `npm install` again. Read 
 | `@iceroot-network/sdk` | The profile, recovery phrases and the errors. Node picks the Node build through the `node` export condition; browsers and bundlers get the web build |
 | `@iceroot-network/sdk/vote` | The vote selection library: the four vote modes, `check`, `split` and `validateVote` ([Vote selection](vote.md)) |
 | `@iceroot-network/sdk/keystore` | The keystore: a recovery phrase encrypted under a password ([Keystore](keystore.md)) |
-| `@iceroot-network/sdk/id` | The IceRoot chain's own formats: ML-DSA-65 keys, Bech32m addresses, ROOT amounts, its transactions and the node API of version 2 ([The IceRoot chain's formats](id.md)). It has its own WebAssembly module, loaded by `initId()` in browsers and bundlers and not by the root's `init()`; an application that does not import it never fetches it |
+| `@iceroot-network/sdk/id` | The IceRoot chain's own formats: ML-DSA-65 keys, Bech32m addresses, ROOT amounts, its transactions and the node API of version 2 ([The IceRoot chain's formats](id.md)). It has its own WebAssembly module, loaded by `initId()` in browsers and bundlers and not by the root's `init()`; an application that does not import it never fetches it. The module of the browser's builds (web, classic script) has no validator builder; the Node build's has ([Validators are for the desktop](id.md#validators-are-for-the-desktop)) |
 | `@iceroot-network/sdk/iife` | A classic script for pages without a bundler. It defines the global `IceRootSdk`, with the vote library and the keystore as its namespaces `vote` and `keystore` |
 | `@iceroot-network/sdk/iife/bytes` | The core WebAssembly module as an embedded byte array (global `IceRootSdkWasmBytes`), for contexts that cannot fetch a file: a Manifest V3 sandbox page or service worker |
 | `@iceroot-network/sdk/iife/id`, `@iceroot-network/sdk/iife/id-bytes` | The classic script of the IceRoot chain's formats (global `IceRootSdkId`, loaded by `IceRootSdkId.initId()`) and its WebAssembly module as an embedded byte array (global `IceRootSdkIdWasmBytes`) |
@@ -80,14 +80,15 @@ Files in the tarball, for tools that copy them into an app (some wallets do):
 ```text
 package/dist/web/index.js              ES module for browsers and bundlers
 package/dist/web/iceroot_sdk_bg.wasm   its WebAssembly module (the core module)
-package/dist/web/id.js                 the entry of the IceRoot chain's formats; it loads iceroot_sdk_id_bg.wasm (the ID module) on initId()
+package/dist/web/id.js                 the entry of the IceRoot chain's formats; it loads iceroot_sdk_id_bg.wasm (the ID module, without the validator's builders) on initId()
+package/dist/node/id.js                the same entry for Node, with its own iceroot_sdk_id_bg.wasm, which has the validator's builders
 package/dist/web/vote.js               the vote library's entry (keystore.js likewise); they share chunks/ with index.js
 package/dist/node/index.js             Node build
 package/dist/iife/iceroot-sdk.js       classic script (global IceRootSdk)
 package/dist/iife/iceroot-sdk_bg.wasm  its WebAssembly module (the core module, the same as in dist/web and dist/node)
 package/dist/iife/iceroot-sdk-bytes.js the same module as a byte array (global IceRootSdkWasmBytes)
 package/dist/iife/iceroot-sdk-id.js    classic script of the IceRoot chain's formats (global IceRootSdkId)
-package/dist/iife/iceroot-sdk-id_bg.wasm  its WebAssembly module (the ID module)
+package/dist/iife/iceroot-sdk-id_bg.wasm  its WebAssembly module (the ID module, the same as in dist/web)
 package/dist/iife/iceroot-sdk-id-bytes.js the same module as a byte array (global IceRootSdkIdWasmBytes)
 package/dist/tauri/index.js            the Tauri entry (vote.js, keystore.js likewise): no WebAssembly
 ```

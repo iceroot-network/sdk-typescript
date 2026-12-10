@@ -1,0 +1,1536 @@
+{
+ "note": "Transaction views of every user type read from a local devnet of this release (tice, chain 27668, a throwaway genesis). Derived from a public seed fixture; no value.",
+ "views": {
+  "asset-create": {
+   "transaction_identifier": {
+    "hash": "63ec6e7adc2a47df099336d47d52820c4e05b597008ef697f44e9da24aa4a28b"
+   },
+   "operations": [
+    {
+     "operation_identifier": {
+      "index": 0
+     },
+     "type": "FEE",
+     "status": "SUCCESS",
+     "account": {
+      "address": "tice1a6tx5cs3yja4fnf2tya27kkkrn65f0yy6a3gjq9rxve2y2uvyzzs4j38de"
+     },
+     "amount": {
+      "value": "-75037750000000000000",
+      "currency": {
+       "symbol": "ROOT",
+       "decimals": 18,
+       "metadata": {
+        "asset_id": "0000000000000000000000000000000000000000000000000000000000000000"
+       }
+      }
+     }
+    },
+    {
+     "operation_identifier": {
+      "index": 1
+     },
+     "type": "ASSET_CREATE",
+     "status": "SUCCESS",
+     "account": {
+      "address": "tice1xrrcjmrhxnpuf7c6sxm3g6p8gj87kfufdz22gu4ln36fefxdrmwq2cpjpk"
+     },
+     "amount": {
+      "value": "50000000",
+      "currency": {
+       "symbol": "TSTX",
+       "decimals": 6,
+       "metadata": {
+        "asset_id": "4ea3d4721eb4bce4cc37c5dd45029b533787da31dcf5ad2b90ab4d8d179dfbf9"
+       }
+      }
+     }
+    },
+    {
+     "operation_identifier": {
+      "index": 2
+     },
+     "type": "ASSET_CREATE",
+     "status": "SUCCESS",
+     "account": {
+      "address": "tice1a6tx5cs3yja4fnf2tya27kkkrn65f0yy6a3gjq9rxve2y2uvyzzs4j38de"
+     },
+     "amount": {
+      "value": "950000000",
+      "currency": {
+       "symbol": "TSTX",
+       "decimals": 6,
+       "metadata": {
+        "asset_id": "4ea3d4721eb4bce4cc37c5dd45029b533787da31dcf5ad2b90ab4d8d179dfbf9"
+       }
+      }
+     }
+    }
+   ],
+   "metadata": {
+    "kind": "transaction",
+    "position": 0,
+    "format": 1,
+    "type_group": 3,
+    "type": 0,
+    "type_name": "ASSET_CREATE",
+    "nonce": "1",
+    "sender": "tice1a6tx5cs3yja4fnf2tya27kkkrn65f0yy6a3gjq9rxve2y2uvyzzs4j38de",
+    "fee": "75037750000000000000",
+    "memo": "",
+    "size": 5415,
+    "body": {
+     "name": "Test Coin",
+     "symbol": "TSTX",
+     "decimals": 6,
+     "supply": "1000000000",
+     "metadata": null,
+     "distribution": [
+      {
+       "recipient": "tice1xrrcjmrhxnpuf7c6sxm3g6p8gj87kfufdz22gu4ln36fefxdrmwq2cpjpk",
+       "amount": "50000000"
+      }
+     ]
+    },
+    "witness": [
+     {
+      "member": 0,
+      "scheme": 2,
+      "signature_length": 3309,
+      "key_id": "7fda9c98370a1c40b337eba160af804c2597ee9e4b1c6398d00603f9e96bdc17"
+     }
+    ],
+    "confirmations": 140,
+    "finalized": true
+   }
+  },
+  "transfer": {
+   "transaction_identifier": {
+    "hash": "de0dcce272d2c6cc225d159dba7303cb8b60235ef79f5c6c24453bf17ac46a60"
+   },
+   "operations": [
+    {
+     "operation_identifier": {
+      "index": 0
+     },
+     "type": "FEE",
+     "status": "SUCCESS",
+     "account": {
+      "address": "tice1a6tx5cs3yja4fnf2tya27kkkrn65f0yy6a3gjq9rxve2y2uvyzzs4j38de"
+     },
+     "amount": {
+      "value": "-10625000000000000",
+      "currency": {
+       "symbol": "ROOT",
+       "decimals": 18,
+       "metadata": {
+        "asset_id": "0000000000000000000000000000000000000000000000000000000000000000"
+       }
+      }
+     }
+    },
+    {
+     "operation_identifier": {
+      "index": 1
+     },
+     "type": "TRANSFER",
+     "status": "SUCCESS",
+     "account": {
+      "address": "tice1a6tx5cs3yja4fnf2tya27kkkrn65f0yy6a3gjq9rxve2y2uvyzzs4j38de"
+     },
+     "amount": {
+      "value": "-1000000",
+      "currency": {
+       "symbol": "TSTX",
+       "decimals": 6,
+       "metadata": {
+        "asset_id": "4ea3d4721eb4bce4cc37c5dd45029b533787da31dcf5ad2b90ab4d8d179dfbf9"
+       }
+      }
+     }
+    },
+    {
+     "operation_identifier": {
+      "index": 2
+     },
+     "related_operations": [
+      {
+       "index": 1
+      }
+     ],
+     "type": "TRANSFER",
+     "status": "SUCCESS",
+     "account": {
+      "address": "tice1xrrcjmrhxnpuf7c6sxm3g6p8gj87kfufdz22gu4ln36fefxdrmwq2cpjpk"
+     },
+     "amount": {
+      "value": "1000000",
+      "currency": {
+       "symbol": "TSTX",
+       "decimals": 6,
+       "metadata": {
+        "asset_id": "4ea3d4721eb4bce4cc37c5dd45029b533787da31dcf5ad2b90ab4d8d179dfbf9"
+       }
+      }
+     }
+    },
+    {
+     "operation_identifier": {
+      "index": 3
+     },
+     "type": "TRANSFER",
+     "status": "SUCCESS",
+     "account": {
+      "address": "tice1a6tx5cs3yja4fnf2tya27kkkrn65f0yy6a3gjq9rxve2y2uvyzzs4j38de"
+     },
+     "amount": {
+      "value": "-2000000",
+      "currency": {
+       "symbol": "TSTX",
+       "decimals": 6,
+       "metadata": {
+        "asset_id": "4ea3d4721eb4bce4cc37c5dd45029b533787da31dcf5ad2b90ab4d8d179dfbf9"
+       }
+      }
+     }
+    },
+    {
+     "operation_identifier": {
+      "index": 4
+     },
+     "related_operations": [
+      {
+       "index": 3
+      }
+     ],
+     "type": "TRANSFER",
+     "status": "SUCCESS",
+     "account": {
+      "address": "tice1agtt88gymt5gya9zpxkrn2r664mz8psp3eaef7lwfz44u8g8tfnqmmga4p"
+     },
+     "amount": {
+      "value": "2000000",
+      "currency": {
+       "symbol": "TSTX",
+       "decimals": 6,
+       "metadata": {
+        "asset_id": "4ea3d4721eb4bce4cc37c5dd45029b533787da31dcf5ad2b90ab4d8d179dfbf9"
+       }
+      }
+     }
+    }
+   ],
+   "metadata": {
+    "kind": "transaction",
+    "position": 0,
+    "format": 1,
+    "type_group": 1,
+    "type": 6,
+    "type_name": "TRANSFER",
+    "nonce": "2",
+    "sender": "tice1a6tx5cs3yja4fnf2tya27kkkrn65f0yy6a3gjq9rxve2y2uvyzzs4j38de",
+    "fee": "10625000000000000",
+    "memo": "",
+    "size": 3510,
+    "body": {
+     "asset_id": "4ea3d4721eb4bce4cc37c5dd45029b533787da31dcf5ad2b90ab4d8d179dfbf9",
+     "outputs": [
+      {
+       "amount": "1000000",
+       "recipient": "tice1xrrcjmrhxnpuf7c6sxm3g6p8gj87kfufdz22gu4ln36fefxdrmwq2cpjpk"
+      },
+      {
+       "amount": "2000000",
+       "recipient": "tice1agtt88gymt5gya9zpxkrn2r664mz8psp3eaef7lwfz44u8g8tfnqmmga4p"
+      }
+     ]
+    },
+    "witness": [
+     {
+      "member": 0,
+      "scheme": 2,
+      "signature_length": 3309
+     }
+    ],
+    "confirmations": 138,
+    "finalized": true
+   }
+  },
+  "asset-metadata-update": {
+   "transaction_identifier": {
+    "hash": "c47dc705512d2eb9c341577decd08f86e520018a3532fcf9db0c694c1c29b185"
+   },
+   "operations": [
+    {
+     "operation_identifier": {
+      "index": 0
+     },
+     "type": "FEE",
+     "status": "SUCCESS",
+     "account": {
+      "address": "tice1a6tx5cs3yja4fnf2tya27kkkrn65f0yy6a3gjq9rxve2y2uvyzzs4j38de"
+     },
+     "amount": {
+      "value": "-1007437500000000000",
+      "currency": {
+       "symbol": "ROOT",
+       "decimals": 18,
+       "metadata": {
+        "asset_id": "0000000000000000000000000000000000000000000000000000000000000000"
+       }
+      }
+     }
+    },
+    {
+     "operation_identifier": {
+      "index": 1
+     },
+     "type": "ASSET_METADATA_UPDATE",
+     "status": "SUCCESS",
+     "account": {
+      "address": "tice1a6tx5cs3yja4fnf2tya27kkkrn65f0yy6a3gjq9rxve2y2uvyzzs4j38de"
+     }
+    }
+   ],
+   "metadata": {
+    "kind": "transaction",
+    "position": 0,
+    "format": 1,
+    "type_group": 3,
+    "type": 1,
+    "type_name": "ASSET_METADATA_UPDATE",
+    "nonce": "3",
+    "sender": "tice1a6tx5cs3yja4fnf2tya27kkkrn65f0yy6a3gjq9rxve2y2uvyzzs4j38de",
+    "fee": "1007437500000000000",
+    "memo": "",
+    "size": 3476,
+    "body": {
+     "asset_id": "4ea3d4721eb4bce4cc37c5dd45029b533787da31dcf5ad2b90ab4d8d179dfbf9",
+     "metadata": {
+      "uri": "https://example.com/tstx.json",
+      "content_hash": "abababababababababababababababababababababababababababababababab"
+     }
+    },
+    "witness": [
+     {
+      "member": 0,
+      "scheme": 2,
+      "signature_length": 3309
+     }
+    ],
+    "confirmations": 136,
+    "finalized": true
+   }
+  },
+  "authority-propose": {
+   "transaction_identifier": {
+    "hash": "b42312eccf036bfaa705961a7a2e4d68278455b5ebb9d61fe20bc0c210620ce8"
+   },
+   "operations": [
+    {
+     "operation_identifier": {
+      "index": 0
+     },
+     "type": "FEE",
+     "status": "SUCCESS",
+     "account": {
+      "address": "tice1a6tx5cs3yja4fnf2tya27kkkrn65f0yy6a3gjq9rxve2y2uvyzzs4j38de"
+     },
+     "amount": {
+      "value": "-1006968750000000000",
+      "currency": {
+       "symbol": "ROOT",
+       "decimals": 18,
+       "metadata": {
+        "asset_id": "0000000000000000000000000000000000000000000000000000000000000000"
+       }
+      }
+     }
+    },
+    {
+     "operation_identifier": {
+      "index": 1
+     },
+     "type": "AUTHORITY_PROPOSE",
+     "status": "SUCCESS",
+     "account": {
+      "address": "tice1a6tx5cs3yja4fnf2tya27kkkrn65f0yy6a3gjq9rxve2y2uvyzzs4j38de"
+     }
+    }
+   ],
+   "metadata": {
+    "kind": "transaction",
+    "position": 0,
+    "format": 1,
+    "type_group": 3,
+    "type": 2,
+    "type_name": "AUTHORITY_PROPOSE",
+    "nonce": "4",
+    "sender": "tice1a6tx5cs3yja4fnf2tya27kkkrn65f0yy6a3gjq9rxve2y2uvyzzs4j38de",
+    "fee": "1006968750000000000",
+    "memo": "",
+    "size": 3445,
+    "body": {
+     "asset_id": "4ea3d4721eb4bce4cc37c5dd45029b533787da31dcf5ad2b90ab4d8d179dfbf9",
+     "role": 0,
+     "holder": "tice1xrrcjmrhxnpuf7c6sxm3g6p8gj87kfufdz22gu4ln36fefxdrmwq2cpjpk"
+    },
+    "witness": [
+     {
+      "member": 0,
+      "scheme": 2,
+      "signature_length": 3309
+     }
+    ],
+    "confirmations": 134,
+    "finalized": true
+   }
+  },
+  "authority-cancel": {
+   "transaction_identifier": {
+    "hash": "17f1698b70b9b502ac60cde8739ed9b117d6455af073b2165f8b14166b5f05ae"
+   },
+   "operations": [
+    {
+     "operation_identifier": {
+      "index": 0
+     },
+     "type": "FEE",
+     "status": "SUCCESS",
+     "account": {
+      "address": "tice1a6tx5cs3yja4fnf2tya27kkkrn65f0yy6a3gjq9rxve2y2uvyzzs4j38de"
+     },
+     "amount": {
+      "value": "-1006468750000000000",
+      "currency": {
+       "symbol": "ROOT",
+       "decimals": 18,
+       "metadata": {
+        "asset_id": "0000000000000000000000000000000000000000000000000000000000000000"
+       }
+      }
+     }
+    },
+    {
+     "operation_identifier": {
+      "index": 1
+     },
+     "type": "AUTHORITY_CANCEL",
+     "status": "SUCCESS",
+     "account": {
+      "address": "tice1a6tx5cs3yja4fnf2tya27kkkrn65f0yy6a3gjq9rxve2y2uvyzzs4j38de"
+     }
+    }
+   ],
+   "metadata": {
+    "kind": "transaction",
+    "position": 0,
+    "format": 1,
+    "type_group": 3,
+    "type": 4,
+    "type_name": "AUTHORITY_CANCEL",
+    "nonce": "5",
+    "sender": "tice1a6tx5cs3yja4fnf2tya27kkkrn65f0yy6a3gjq9rxve2y2uvyzzs4j38de",
+    "fee": "1006468750000000000",
+    "memo": "",
+    "size": 3413,
+    "body": {
+     "asset_id": "4ea3d4721eb4bce4cc37c5dd45029b533787da31dcf5ad2b90ab4d8d179dfbf9",
+     "role": 0
+    },
+    "witness": [
+     {
+      "member": 0,
+      "scheme": 2,
+      "signature_length": 3309
+     }
+    ],
+    "confirmations": 132,
+    "finalized": true
+   }
+  },
+  "authority-accept": {
+   "transaction_identifier": {
+    "hash": "8f3dd4621612892b0e3a56de0b916f64757e8435d979709b889167bae56663af"
+   },
+   "operations": [
+    {
+     "operation_identifier": {
+      "index": 0
+     },
+     "type": "FEE",
+     "status": "SUCCESS",
+     "account": {
+      "address": "tice1xrrcjmrhxnpuf7c6sxm3g6p8gj87kfufdz22gu4ln36fefxdrmwq2cpjpk"
+     },
+     "amount": {
+      "value": "-1036968750000000000",
+      "currency": {
+       "symbol": "ROOT",
+       "decimals": 18,
+       "metadata": {
+        "asset_id": "0000000000000000000000000000000000000000000000000000000000000000"
+       }
+      }
+     }
+    },
+    {
+     "operation_identifier": {
+      "index": 1
+     },
+     "type": "AUTHORITY_ACCEPT",
+     "status": "SUCCESS",
+     "account": {
+      "address": "tice1xrrcjmrhxnpuf7c6sxm3g6p8gj87kfufdz22gu4ln36fefxdrmwq2cpjpk"
+     }
+    }
+   ],
+   "metadata": {
+    "kind": "transaction",
+    "position": 0,
+    "format": 1,
+    "type_group": 3,
+    "type": 3,
+    "type_name": "AUTHORITY_ACCEPT",
+    "nonce": "1",
+    "sender": "tice1xrrcjmrhxnpuf7c6sxm3g6p8gj87kfufdz22gu4ln36fefxdrmwq2cpjpk",
+    "fee": "1036968750000000000",
+    "memo": "",
+    "size": 5365,
+    "body": {
+     "asset_id": "4ea3d4721eb4bce4cc37c5dd45029b533787da31dcf5ad2b90ab4d8d179dfbf9",
+     "role": 0
+    },
+    "witness": [
+     {
+      "member": 0,
+      "scheme": 2,
+      "signature_length": 3309,
+      "key_id": "c53bdbcefe06504334cc2f6c09b9f1e5ac809ea1e106ddb7c830457859162c0c"
+     }
+    ],
+    "confirmations": 128,
+    "finalized": true
+   }
+  },
+  "authority-renounce": {
+   "transaction_identifier": {
+    "hash": "827087c5aabf7f59ab807ec31a3f5ffc50a3829cf1effdf39cf9ef5d41731fe4"
+   },
+   "operations": [
+    {
+     "operation_identifier": {
+      "index": 0
+     },
+     "type": "FEE",
+     "status": "SUCCESS",
+     "account": {
+      "address": "tice1xrrcjmrhxnpuf7c6sxm3g6p8gj87kfufdz22gu4ln36fefxdrmwq2cpjpk"
+     },
+     "amount": {
+      "value": "-1006468750000000000",
+      "currency": {
+       "symbol": "ROOT",
+       "decimals": 18,
+       "metadata": {
+        "asset_id": "0000000000000000000000000000000000000000000000000000000000000000"
+       }
+      }
+     }
+    },
+    {
+     "operation_identifier": {
+      "index": 1
+     },
+     "type": "AUTHORITY_RENOUNCE",
+     "status": "SUCCESS",
+     "account": {
+      "address": "tice1xrrcjmrhxnpuf7c6sxm3g6p8gj87kfufdz22gu4ln36fefxdrmwq2cpjpk"
+     }
+    }
+   ],
+   "metadata": {
+    "kind": "transaction",
+    "position": 0,
+    "format": 1,
+    "type_group": 3,
+    "type": 5,
+    "type_name": "AUTHORITY_RENOUNCE",
+    "nonce": "2",
+    "sender": "tice1xrrcjmrhxnpuf7c6sxm3g6p8gj87kfufdz22gu4ln36fefxdrmwq2cpjpk",
+    "fee": "1006468750000000000",
+    "memo": "",
+    "size": 3413,
+    "body": {
+     "asset_id": "4ea3d4721eb4bce4cc37c5dd45029b533787da31dcf5ad2b90ab4d8d179dfbf9",
+     "role": 0
+    },
+    "witness": [
+     {
+      "member": 0,
+      "scheme": 2,
+      "signature_length": 3309
+     }
+    ],
+    "confirmations": 126,
+    "finalized": true
+   }
+  },
+  "burn": {
+   "transaction_identifier": {
+    "hash": "083cdc2aef914a3adc64a73d3fccb850f0c96f62ba453ab0b195c286251bc83e"
+   },
+   "operations": [
+    {
+     "operation_identifier": {
+      "index": 0
+     },
+     "type": "FEE",
+     "status": "SUCCESS",
+     "account": {
+      "address": "tice1a6tx5cs3yja4fnf2tya27kkkrn65f0yy6a3gjq9rxve2y2uvyzzs4j38de"
+     },
+     "amount": {
+      "value": "-6687500000000000",
+      "currency": {
+       "symbol": "ROOT",
+       "decimals": 18,
+       "metadata": {
+        "asset_id": "0000000000000000000000000000000000000000000000000000000000000000"
+       }
+      }
+     }
+    },
+    {
+     "operation_identifier": {
+      "index": 1
+     },
+     "type": "BURN",
+     "status": "SUCCESS",
+     "account": {
+      "address": "tice1a6tx5cs3yja4fnf2tya27kkkrn65f0yy6a3gjq9rxve2y2uvyzzs4j38de"
+     },
+     "amount": {
+      "value": "-500000",
+      "currency": {
+       "symbol": "TSTX",
+       "decimals": 6,
+       "metadata": {
+        "asset_id": "4ea3d4721eb4bce4cc37c5dd45029b533787da31dcf5ad2b90ab4d8d179dfbf9"
+       }
+      }
+     }
+    }
+   ],
+   "metadata": {
+    "kind": "transaction",
+    "position": 0,
+    "format": 1,
+    "type_group": 2,
+    "type": 0,
+    "type_name": "BURN",
+    "nonce": "7",
+    "sender": "tice1a6tx5cs3yja4fnf2tya27kkkrn65f0yy6a3gjq9rxve2y2uvyzzs4j38de",
+    "fee": "6687500000000000",
+    "memo": "",
+    "size": 3428,
+    "body": {
+     "asset_id": "4ea3d4721eb4bce4cc37c5dd45029b533787da31dcf5ad2b90ab4d8d179dfbf9",
+     "amount": "500000"
+    },
+    "witness": [
+     {
+      "member": 0,
+      "scheme": 2,
+      "signature_length": 3309
+     }
+    ],
+    "confirmations": 124,
+    "finalized": true
+   }
+  },
+  "asset-exit": {
+   "transaction_identifier": {
+    "hash": "5b1f0e25e6119e47d450f5bfeba8b4227e920d4761d35b0659e85181e9ea7289"
+   },
+   "operations": [
+    {
+     "operation_identifier": {
+      "index": 0
+     },
+     "type": "FEE",
+     "status": "SUCCESS",
+     "account": {
+      "address": "tice1a6tx5cs3yja4fnf2tya27kkkrn65f0yy6a3gjq9rxve2y2uvyzzs4j38de"
+     },
+     "amount": {
+      "value": "-7406250000000000",
+      "currency": {
+       "symbol": "ROOT",
+       "decimals": 18,
+       "metadata": {
+        "asset_id": "0000000000000000000000000000000000000000000000000000000000000000"
+       }
+      }
+     }
+    },
+    {
+     "operation_identifier": {
+      "index": 1
+     },
+     "type": "ASSET_EXIT",
+     "status": "SUCCESS",
+     "account": {
+      "address": "tice1a6tx5cs3yja4fnf2tya27kkkrn65f0yy6a3gjq9rxve2y2uvyzzs4j38de"
+     },
+     "amount": {
+      "value": "-100000",
+      "currency": {
+       "symbol": "TSTX",
+       "decimals": 6,
+       "metadata": {
+        "asset_id": "4ea3d4721eb4bce4cc37c5dd45029b533787da31dcf5ad2b90ab4d8d179dfbf9"
+       }
+      }
+     }
+    }
+   ],
+   "metadata": {
+    "kind": "transaction",
+    "position": 0,
+    "format": 1,
+    "type_group": 3,
+    "type": 12,
+    "type_name": "ASSET_EXIT",
+    "nonce": "9",
+    "sender": "tice1a6tx5cs3yja4fnf2tya27kkkrn65f0yy6a3gjq9rxve2y2uvyzzs4j38de",
+    "fee": "7406250000000000",
+    "memo": "eth:0x00000000000000000000000000000000000000aa",
+    "size": 3474,
+    "body": {
+     "asset_id": "4ea3d4721eb4bce4cc37c5dd45029b533787da31dcf5ad2b90ab4d8d179dfbf9",
+     "amount": "100000"
+    },
+    "witness": [
+     {
+      "member": 0,
+      "scheme": 2,
+      "signature_length": 3309
+     }
+    ],
+    "confirmations": 120,
+    "finalized": true
+   }
+  },
+  "htlc-lock": {
+   "transaction_identifier": {
+    "hash": "d8d263d89664324c09dc4c4dcdd0e4169a348aeea8280047f40db04979e2686b"
+   },
+   "operations": [
+    {
+     "operation_identifier": {
+      "index": 0
+     },
+     "type": "FEE",
+     "status": "SUCCESS",
+     "account": {
+      "address": "tice1a6tx5cs3yja4fnf2tya27kkkrn65f0yy6a3gjq9rxve2y2uvyzzs4j38de"
+     },
+     "amount": {
+      "value": "-1007750000000000000",
+      "currency": {
+       "symbol": "ROOT",
+       "decimals": 18,
+       "metadata": {
+        "asset_id": "0000000000000000000000000000000000000000000000000000000000000000"
+       }
+      }
+     }
+    },
+    {
+     "operation_identifier": {
+      "index": 1
+     },
+     "type": "HTLC_LOCK",
+     "status": "SUCCESS",
+     "account": {
+      "address": "tice1a6tx5cs3yja4fnf2tya27kkkrn65f0yy6a3gjq9rxve2y2uvyzzs4j38de"
+     },
+     "amount": {
+      "value": "-1000000",
+      "currency": {
+       "symbol": "TSTX",
+       "decimals": 6,
+       "metadata": {
+        "asset_id": "4ea3d4721eb4bce4cc37c5dd45029b533787da31dcf5ad2b90ab4d8d179dfbf9"
+       }
+      }
+     },
+     "metadata": {
+      "lock_id": "d8d263d89664324c09dc4c4dcdd0e4169a348aeea8280047f40db04979e2686b",
+      "recipient": "tice1xrrcjmrhxnpuf7c6sxm3g6p8gj87kfufdz22gu4ln36fefxdrmwq2cpjpk",
+      "hash_lock": "bab7b34ba45686450e6f562ce2d298abe4f09632877267bae3004d58f2d2d86c",
+      "expiry_height": 238
+     }
+    }
+   ],
+   "metadata": {
+    "kind": "transaction",
+    "position": 0,
+    "format": 1,
+    "type_group": 3,
+    "type": 8,
+    "type_name": "HTLC_LOCK",
+    "nonce": "10",
+    "sender": "tice1a6tx5cs3yja4fnf2tya27kkkrn65f0yy6a3gjq9rxve2y2uvyzzs4j38de",
+    "fee": "1007750000000000000",
+    "memo": "",
+    "size": 3496,
+    "body": {
+     "asset_id": "4ea3d4721eb4bce4cc37c5dd45029b533787da31dcf5ad2b90ab4d8d179dfbf9",
+     "recipient": "tice1xrrcjmrhxnpuf7c6sxm3g6p8gj87kfufdz22gu4ln36fefxdrmwq2cpjpk",
+     "amount": "1000000",
+     "hash_lock": "bab7b34ba45686450e6f562ce2d298abe4f09632877267bae3004d58f2d2d86c",
+     "expiry_height": 238
+    },
+    "witness": [
+     {
+      "member": 0,
+      "scheme": 2,
+      "signature_length": 3309
+     }
+    ],
+    "confirmations": 113,
+    "finalized": true
+   }
+  },
+  "htlc-claim": {
+   "transaction_identifier": {
+    "hash": "11b2fb942e9f7e59b4e1b699ff58690242860ae29d01f7781fb58e15d9626b7c"
+   },
+   "operations": [
+    {
+     "operation_identifier": {
+      "index": 0
+     },
+     "type": "FEE",
+     "status": "SUCCESS",
+     "account": {
+      "address": "tice1xrrcjmrhxnpuf7c6sxm3g6p8gj87kfufdz22gu4ln36fefxdrmwq2cpjpk"
+     },
+     "amount": {
+      "value": "-7437500000000000",
+      "currency": {
+       "symbol": "ROOT",
+       "decimals": 18,
+       "metadata": {
+        "asset_id": "0000000000000000000000000000000000000000000000000000000000000000"
+       }
+      }
+     }
+    },
+    {
+     "operation_identifier": {
+      "index": 1
+     },
+     "type": "HTLC_CLAIM",
+     "status": "SUCCESS",
+     "account": {
+      "address": "tice1xrrcjmrhxnpuf7c6sxm3g6p8gj87kfufdz22gu4ln36fefxdrmwq2cpjpk"
+     },
+     "amount": {
+      "value": "1000000",
+      "currency": {
+       "symbol": "TSTX",
+       "decimals": 6,
+       "metadata": {
+        "asset_id": "4ea3d4721eb4bce4cc37c5dd45029b533787da31dcf5ad2b90ab4d8d179dfbf9"
+       }
+      }
+     },
+     "metadata": {
+      "lock_id": "d8d263d89664324c09dc4c4dcdd0e4169a348aeea8280047f40db04979e2686b"
+     }
+    }
+   ],
+   "metadata": {
+    "kind": "transaction",
+    "position": 0,
+    "format": 1,
+    "type_group": 3,
+    "type": 9,
+    "type_name": "HTLC_CLAIM",
+    "nonce": "3",
+    "sender": "tice1xrrcjmrhxnpuf7c6sxm3g6p8gj87kfufdz22gu4ln36fefxdrmwq2cpjpk",
+    "fee": "7437500000000000",
+    "memo": "",
+    "size": 3476,
+    "body": {
+     "asset_id": "4ea3d4721eb4bce4cc37c5dd45029b533787da31dcf5ad2b90ab4d8d179dfbf9",
+     "lock_id": "d8d263d89664324c09dc4c4dcdd0e4169a348aeea8280047f40db04979e2686b",
+     "secret": "393aaca2fd7e4c900136d2a4639b9d50c922c137f5e8b63523e4f8b97359134c"
+    },
+    "witness": [
+     {
+      "member": 0,
+      "scheme": 2,
+      "signature_length": 3309
+     }
+    ],
+    "confirmations": 111,
+    "finalized": true
+   }
+  },
+  "time-lock-transfer": {
+   "transaction_identifier": {
+    "hash": "79df77b25ffa8205ad70e7a39dcd1b9cfaf7f4089405a2ac570ca570e8f7e170"
+   },
+   "operations": [
+    {
+     "operation_identifier": {
+      "index": 0
+     },
+     "type": "FEE",
+     "status": "SUCCESS",
+     "account": {
+      "address": "tice1a6tx5cs3yja4fnf2tya27kkkrn65f0yy6a3gjq9rxve2y2uvyzzs4j38de"
+     },
+     "amount": {
+      "value": "-2008093750000000000",
+      "currency": {
+       "symbol": "ROOT",
+       "decimals": 18,
+       "metadata": {
+        "asset_id": "0000000000000000000000000000000000000000000000000000000000000000"
+       }
+      }
+     }
+    },
+    {
+     "operation_identifier": {
+      "index": 1
+     },
+     "type": "TIME_LOCK_TRANSFER",
+     "status": "SUCCESS",
+     "account": {
+      "address": "tice1a6tx5cs3yja4fnf2tya27kkkrn65f0yy6a3gjq9rxve2y2uvyzzs4j38de"
+     },
+     "amount": {
+      "value": "-3000000",
+      "currency": {
+       "symbol": "TSTX",
+       "decimals": 6,
+       "metadata": {
+        "asset_id": "4ea3d4721eb4bce4cc37c5dd45029b533787da31dcf5ad2b90ab4d8d179dfbf9"
+       }
+      }
+     },
+     "metadata": {
+      "lock_id": "ea0f07014b78b3c27e866811795525710e5add32be371d7da555c8d2e264f2a1",
+      "recipient": "tice1agtt88gymt5gya9zpxkrn2r664mz8psp3eaef7lwfz44u8g8tfnqmmga4p",
+      "unlock_slot": 131
+     }
+    },
+    {
+     "operation_identifier": {
+      "index": 2
+     },
+     "type": "TIME_LOCK_TRANSFER",
+     "status": "SUCCESS",
+     "account": {
+      "address": "tice1a6tx5cs3yja4fnf2tya27kkkrn65f0yy6a3gjq9rxve2y2uvyzzs4j38de"
+     },
+     "amount": {
+      "value": "-1000000",
+      "currency": {
+       "symbol": "TSTX",
+       "decimals": 6,
+       "metadata": {
+        "asset_id": "4ea3d4721eb4bce4cc37c5dd45029b533787da31dcf5ad2b90ab4d8d179dfbf9"
+       }
+      }
+     },
+     "metadata": {
+      "lock_id": "b192580da2a5d145a80fe79c9818213721d0fc3473c627ff753c00f69256400f",
+      "recipient": "tice1xrrcjmrhxnpuf7c6sxm3g6p8gj87kfufdz22gu4ln36fefxdrmwq2cpjpk",
+      "unlock_slot": 133
+     }
+    }
+   ],
+   "metadata": {
+    "kind": "transaction",
+    "position": 0,
+    "format": 1,
+    "type_group": 3,
+    "type": 6,
+    "type_name": "TIME_LOCK_TRANSFER",
+    "nonce": "12",
+    "sender": "tice1a6tx5cs3yja4fnf2tya27kkkrn65f0yy6a3gjq9rxve2y2uvyzzs4j38de",
+    "fee": "2008093750000000000",
+    "memo": "",
+    "size": 3518,
+    "body": {
+     "asset_id": "4ea3d4721eb4bce4cc37c5dd45029b533787da31dcf5ad2b90ab4d8d179dfbf9",
+     "entries": [
+      {
+       "amount": "3000000",
+       "recipient": "tice1agtt88gymt5gya9zpxkrn2r664mz8psp3eaef7lwfz44u8g8tfnqmmga4p",
+       "unlock_slot": 131
+      },
+      {
+       "amount": "1000000",
+       "recipient": "tice1xrrcjmrhxnpuf7c6sxm3g6p8gj87kfufdz22gu4ln36fefxdrmwq2cpjpk",
+       "unlock_slot": 133
+      }
+     ]
+    },
+    "witness": [
+     {
+      "member": 0,
+      "scheme": 2,
+      "signature_length": 3309
+     }
+    ],
+    "confirmations": 75,
+    "finalized": false
+   }
+  },
+  "swap": {
+   "transaction_identifier": {
+    "hash": "544d201936fe8791acfcfdc637ad358ed0dcf9abf42d695bd390a7330ac93cd3"
+   },
+   "operations": [
+    {
+     "operation_identifier": {
+      "index": 0
+     },
+     "type": "FEE",
+     "status": "SUCCESS",
+     "account": {
+      "address": "tice1xrrcjmrhxnpuf7c6sxm3g6p8gj87kfufdz22gu4ln36fefxdrmwq2cpjpk"
+     },
+     "amount": {
+      "value": "-13093750000000000",
+      "currency": {
+       "symbol": "ROOT",
+       "decimals": 18,
+       "metadata": {
+        "asset_id": "0000000000000000000000000000000000000000000000000000000000000000"
+       }
+      }
+     }
+    },
+    {
+     "operation_identifier": {
+      "index": 1
+     },
+     "type": "SWAP",
+     "status": "SUCCESS",
+     "account": {
+      "address": "tice1xrrcjmrhxnpuf7c6sxm3g6p8gj87kfufdz22gu4ln36fefxdrmwq2cpjpk"
+     },
+     "amount": {
+      "value": "-1000000000000000000",
+      "currency": {
+       "symbol": "ROOT",
+       "decimals": 18,
+       "metadata": {
+        "asset_id": "0000000000000000000000000000000000000000000000000000000000000000"
+       }
+      }
+     },
+     "metadata": {
+      "offer_id": "e74479181e364dcf9223908d188fec437b67418d0d9a6b87b49e320a715d63a0"
+     }
+    },
+    {
+     "operation_identifier": {
+      "index": 2
+     },
+     "related_operations": [
+      {
+       "index": 1
+      }
+     ],
+     "type": "SWAP",
+     "status": "SUCCESS",
+     "account": {
+      "address": "tice1a6tx5cs3yja4fnf2tya27kkkrn65f0yy6a3gjq9rxve2y2uvyzzs4j38de"
+     },
+     "amount": {
+      "value": "1000000000000000000",
+      "currency": {
+       "symbol": "ROOT",
+       "decimals": 18,
+       "metadata": {
+        "asset_id": "0000000000000000000000000000000000000000000000000000000000000000"
+       }
+      }
+     },
+     "metadata": {
+      "offer_id": "e74479181e364dcf9223908d188fec437b67418d0d9a6b87b49e320a715d63a0"
+     }
+    },
+    {
+     "operation_identifier": {
+      "index": 3
+     },
+     "type": "SWAP",
+     "status": "SUCCESS",
+     "account": {
+      "address": "tice1a6tx5cs3yja4fnf2tya27kkkrn65f0yy6a3gjq9rxve2y2uvyzzs4j38de"
+     },
+     "amount": {
+      "value": "-2000000",
+      "currency": {
+       "symbol": "TSTX",
+       "decimals": 6,
+       "metadata": {
+        "asset_id": "4ea3d4721eb4bce4cc37c5dd45029b533787da31dcf5ad2b90ab4d8d179dfbf9"
+       }
+      }
+     },
+     "metadata": {
+      "offer_id": "e74479181e364dcf9223908d188fec437b67418d0d9a6b87b49e320a715d63a0"
+     }
+    },
+    {
+     "operation_identifier": {
+      "index": 4
+     },
+     "related_operations": [
+      {
+       "index": 3
+      }
+     ],
+     "type": "SWAP",
+     "status": "SUCCESS",
+     "account": {
+      "address": "tice1xrrcjmrhxnpuf7c6sxm3g6p8gj87kfufdz22gu4ln36fefxdrmwq2cpjpk"
+     },
+     "amount": {
+      "value": "2000000",
+      "currency": {
+       "symbol": "TSTX",
+       "decimals": 6,
+       "metadata": {
+        "asset_id": "4ea3d4721eb4bce4cc37c5dd45029b533787da31dcf5ad2b90ab4d8d179dfbf9"
+       }
+      }
+     },
+     "metadata": {
+      "offer_id": "e74479181e364dcf9223908d188fec437b67418d0d9a6b87b49e320a715d63a0"
+     }
+    }
+   ],
+   "metadata": {
+    "kind": "transaction",
+    "position": 0,
+    "format": 1,
+    "type_group": 3,
+    "type": 11,
+    "type_name": "SWAP",
+    "nonce": "4",
+    "sender": "tice1xrrcjmrhxnpuf7c6sxm3g6p8gj87kfufdz22gu4ln36fefxdrmwq2cpjpk",
+    "fee": "13093750000000000",
+    "memo": "",
+    "size": 6837,
+    "body": {
+     "offer_version": 1,
+     "maker": "tice1a6tx5cs3yja4fnf2tya27kkkrn65f0yy6a3gjq9rxve2y2uvyzzs4j38de",
+     "give_asset": "4ea3d4721eb4bce4cc37c5dd45029b533787da31dcf5ad2b90ab4d8d179dfbf9",
+     "give_amount": "2000000",
+     "want_asset": "0000000000000000000000000000000000000000000000000000000000000000",
+     "want_amount": "1000000000000000000",
+     "expiry_height": 578,
+     "maker_nonce": "12",
+     "offer_id": "e74479181e364dcf9223908d188fec437b67418d0d9a6b87b49e320a715d63a0",
+     "offer_witness": [
+      {
+       "member": 0,
+       "scheme": 2,
+       "signature_length": 3309
+      }
+     ]
+    },
+    "witness": [
+     {
+      "member": 0,
+      "scheme": 2,
+      "signature_length": 3309
+     }
+    ],
+    "confirmations": 73,
+    "finalized": false
+   }
+  },
+  "second-key-register": {
+   "transaction_identifier": {
+    "hash": "020026adc4c67a537fb381fa4d7bbc65aa80bbb81499e55558823ede63b3acab"
+   },
+   "operations": [
+    {
+     "operation_identifier": {
+      "index": 0
+     },
+     "type": "FEE",
+     "status": "SUCCESS",
+     "account": {
+      "address": "tice1xrrcjmrhxnpuf7c6sxm3g6p8gj87kfufdz22gu4ln36fefxdrmwq2cpjpk"
+     },
+     "amount": {
+      "value": "-44437500000000000",
+      "currency": {
+       "symbol": "ROOT",
+       "decimals": 18,
+       "metadata": {
+        "asset_id": "0000000000000000000000000000000000000000000000000000000000000000"
+       }
+      }
+     }
+    },
+    {
+     "operation_identifier": {
+      "index": 1
+     },
+     "type": "SECOND_KEY_REGISTER",
+     "status": "SUCCESS",
+     "account": {
+      "address": "tice1xrrcjmrhxnpuf7c6sxm3g6p8gj87kfufdz22gu4ln36fefxdrmwq2cpjpk"
+     }
+    }
+   ],
+   "metadata": {
+    "kind": "transaction",
+    "position": 0,
+    "format": 1,
+    "type_group": 1,
+    "type": 1,
+    "type_name": "SECOND_KEY_REGISTER",
+    "nonce": "5",
+    "sender": "tice1xrrcjmrhxnpuf7c6sxm3g6p8gj87kfufdz22gu4ln36fefxdrmwq2cpjpk",
+    "fee": "44437500000000000",
+    "memo": "",
+    "size": 8646,
+    "body": {
+     "scheme": 2,
+     "key_id": "aabff19ae1c50278c557ce289a3e41a23b42323019650f6ff974d4dd897980f8"
+    },
+    "witness": [
+     {
+      "member": 0,
+      "scheme": 2,
+      "signature_length": 3309
+     }
+    ],
+    "confirmations": 62,
+    "finalized": false
+   }
+  },
+  "key-rotate": {
+   "transaction_identifier": {
+    "hash": "c77c23021cb4261bfbf6ddb301f0a94821c681e3b3f504e22186e235d5d4a0fd"
+   },
+   "operations": [
+    {
+     "operation_identifier": {
+      "index": 0
+     },
+     "type": "FEE",
+     "status": "SUCCESS",
+     "account": {
+      "address": "tice1xrrcjmrhxnpuf7c6sxm3g6p8gj87kfufdz22gu4ln36fefxdrmwq2cpjpk"
+     },
+     "amount": {
+      "value": "-49375000000000000",
+      "currency": {
+       "symbol": "ROOT",
+       "decimals": 18,
+       "metadata": {
+        "asset_id": "0000000000000000000000000000000000000000000000000000000000000000"
+       }
+      }
+     }
+    },
+    {
+     "operation_identifier": {
+      "index": 1
+     },
+     "type": "KEY_ROTATE",
+     "status": "SUCCESS",
+     "account": {
+      "address": "tice1xrrcjmrhxnpuf7c6sxm3g6p8gj87kfufdz22gu4ln36fefxdrmwq2cpjpk"
+     }
+    }
+   ],
+   "metadata": {
+    "kind": "transaction",
+    "position": 0,
+    "format": 1,
+    "type_group": 2,
+    "type": 3,
+    "type_name": "KEY_ROTATE",
+    "nonce": "6",
+    "sender": "tice1xrrcjmrhxnpuf7c6sxm3g6p8gj87kfufdz22gu4ln36fefxdrmwq2cpjpk",
+    "fee": "49375000000000000",
+    "memo": "",
+    "size": 11962,
+    "body": {
+     "target": "account",
+     "scheme": 2,
+     "key_id": "eda089da5b6968e8497626d217aebadd999f85db3e67e42ae6f2ef03078b5dd2"
+    },
+    "witness": [
+     {
+      "member": 0,
+      "scheme": 2,
+      "signature_length": 3309
+     },
+     {
+      "member": 1,
+      "scheme": 2,
+      "signature_length": 3309
+     }
+    ],
+    "confirmations": 60,
+    "finalized": false
+   }
+  },
+  "multisig-register": {
+   "transaction_identifier": {
+    "hash": "b251a8c6764979ae027677061f494cf47780364c64f494d8d295ccf555adff28"
+   },
+   "operations": [
+    {
+     "operation_identifier": {
+      "index": 0
+     },
+     "type": "FEE",
+     "status": "SUCCESS",
+     "account": {
+      "address": "tice1a6tx5cs3yja4fnf2tya27kkkrn65f0yy6a3gjq9rxve2y2uvyzzs4j38de"
+     },
+     "amount": {
+      "value": "-98125000000000000",
+      "currency": {
+       "symbol": "ROOT",
+       "decimals": 18,
+       "metadata": {
+        "asset_id": "0000000000000000000000000000000000000000000000000000000000000000"
+       }
+      }
+     }
+    },
+    {
+     "operation_identifier": {
+      "index": 1
+     },
+     "type": "MULTISIG_REGISTER",
+     "status": "SUCCESS",
+     "account": {
+      "address": "tice1a6tx5cs3yja4fnf2tya27kkkrn65f0yy6a3gjq9rxve2y2uvyzzs4j38de"
+     }
+    }
+   ],
+   "metadata": {
+    "kind": "transaction",
+    "position": 0,
+    "format": 1,
+    "type_group": 2,
+    "type": 5,
+    "type_name": "MULTISIG_REGISTER",
+    "nonce": "14",
+    "sender": "tice1a6tx5cs3yja4fnf2tya27kkkrn65f0yy6a3gjq9rxve2y2uvyzzs4j38de",
+    "fee": "98125000000000000",
+    "memo": "",
+    "size": 9247,
+    "body": {
+     "threshold": 2,
+     "members": [
+      {
+       "scheme": 2,
+       "key_id": "ce339099a14dc6b6ba95343e1fc5397a153d43875dfe9e7873229e457f3d3f50"
+      },
+      {
+       "scheme": 2,
+       "key_id": "3f9b8f9a7ed9eb3d214147811f4df3ca9b3ea28da36d680ebdd3f5c6717b2c22"
+      },
+      {
+       "scheme": 2,
+       "key_id": "7ea5e19d2c1fd543a9372b287de52d9e2c072c40514d185df916076526323e64"
+      }
+     ]
+    },
+    "witness": [
+     {
+      "member": 0,
+      "scheme": 2,
+      "signature_length": 3309
+     }
+    ],
+    "confirmations": 56,
+    "finalized": false
+   }
+  },
+  "time-lock-claim": {
+   "transaction_identifier": {
+    "hash": "0052e575ca5dbad1c8a5619e4ebbcb59c89ddf2e95f77843605229c926e99067"
+   },
+   "operations": [
+    {
+     "operation_identifier": {
+      "index": 0
+     },
+     "type": "FEE",
+     "status": "SUCCESS",
+     "account": {
+      "address": "tice1agtt88gymt5gya9zpxkrn2r664mz8psp3eaef7lwfz44u8g8tfnqmmga4p"
+     },
+     "amount": {
+      "value": "-37468750000000000",
+      "currency": {
+       "symbol": "ROOT",
+       "decimals": 18,
+       "metadata": {
+        "asset_id": "0000000000000000000000000000000000000000000000000000000000000000"
+       }
+      }
+     }
+    },
+    {
+     "operation_identifier": {
+      "index": 1
+     },
+     "type": "TIME_LOCK_CLAIM",
+     "status": "SUCCESS",
+     "account": {
+      "address": "tice1agtt88gymt5gya9zpxkrn2r664mz8psp3eaef7lwfz44u8g8tfnqmmga4p"
+     },
+     "amount": {
+      "value": "3000000",
+      "currency": {
+       "symbol": "TSTX",
+       "decimals": 6,
+       "metadata": {
+        "asset_id": "4ea3d4721eb4bce4cc37c5dd45029b533787da31dcf5ad2b90ab4d8d179dfbf9"
+       }
+      }
+     },
+     "metadata": {
+      "lock_id": "ea0f07014b78b3c27e866811795525710e5add32be371d7da555c8d2e264f2a1"
+     }
+    }
+   ],
+   "metadata": {
+    "kind": "transaction",
+    "position": 0,
+    "format": 1,
+    "type_group": 3,
+    "type": 7,
+    "type_name": "TIME_LOCK_CLAIM",
+    "nonce": "1",
+    "sender": "tice1agtt88gymt5gya9zpxkrn2r664mz8psp3eaef7lwfz44u8g8tfnqmmga4p",
+    "fee": "37468750000000000",
+    "memo": "",
+    "size": 5398,
+    "body": {
+     "asset_id": "4ea3d4721eb4bce4cc37c5dd45029b533787da31dcf5ad2b90ab4d8d179dfbf9",
+     "lock_ids": [
+      "ea0f07014b78b3c27e866811795525710e5add32be371d7da555c8d2e264f2a1"
+     ]
+    },
+    "witness": [
+     {
+      "member": 0,
+      "scheme": 2,
+      "signature_length": 3309,
+      "key_id": "abcebfb5790e22d0f6822e8d74d1cbf30cd22d06890a5f61d267b5367461cef9"
+     }
+    ],
+    "confirmations": 23,
+    "finalized": false
+   }
+  },
+  "htlc-refund": {
+   "transaction_identifier": {
+    "hash": "205ea0f07f20f9b7eb37bf158129ff31b8de30a610475e7d6e6e75bd6fbba96c"
+   },
+   "operations": [
+    {
+     "operation_identifier": {
+      "index": 0
+     },
+     "type": "FEE",
+     "status": "SUCCESS",
+     "account": {
+      "address": "tice1a6tx5cs3yja4fnf2tya27kkkrn65f0yy6a3gjq9rxve2y2uvyzzs4j38de"
+     },
+     "amount": {
+      "value": "-11875000000000000",
+      "currency": {
+       "symbol": "ROOT",
+       "decimals": 18,
+       "metadata": {
+        "asset_id": "0000000000000000000000000000000000000000000000000000000000000000"
+       }
+      }
+     }
+    },
+    {
+     "operation_identifier": {
+      "index": 1
+     },
+     "type": "HTLC_REFUND",
+     "status": "SUCCESS",
+     "account": {
+      "address": "tice1a6tx5cs3yja4fnf2tya27kkkrn65f0yy6a3gjq9rxve2y2uvyzzs4j38de"
+     },
+     "amount": {
+      "value": "500000",
+      "currency": {
+       "symbol": "TSTX",
+       "decimals": 6,
+       "metadata": {
+        "asset_id": "4ea3d4721eb4bce4cc37c5dd45029b533787da31dcf5ad2b90ab4d8d179dfbf9"
+       }
+      }
+     },
+     "metadata": {
+      "lock_id": "dcbad2b339ff0bd944937515cd33d92196c0167b663a189ce3f7dc0bd9d5c71c"
+     }
+    }
+   ],
+   "metadata": {
+    "kind": "transaction",
+    "position": 0,
+    "format": 1,
+    "type_group": 3,
+    "type": 10,
+    "type_name": "HTLC_REFUND",
+    "nonce": "16",
+    "sender": "tice1a6tx5cs3yja4fnf2tya27kkkrn65f0yy6a3gjq9rxve2y2uvyzzs4j38de",
+    "fee": "11875000000000000",
+    "memo": "",
+    "size": 6759,
+    "body": {
+     "asset_id": "4ea3d4721eb4bce4cc37c5dd45029b533787da31dcf5ad2b90ab4d8d179dfbf9",
+     "lock_id": "dcbad2b339ff0bd944937515cd33d92196c0167b663a189ce3f7dc0bd9d5c71c"
+    },
+    "witness": [
+     {
+      "member": 0,
+      "scheme": 2,
+      "signature_length": 3309
+     },
+     {
+      "member": 1,
+      "scheme": 2,
+      "signature_length": 3309
+     }
+    ],
+    "confirmations": 20,
+    "finalized": false
+   }
+  }
+ }
+}

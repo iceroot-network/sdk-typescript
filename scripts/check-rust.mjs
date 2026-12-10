@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Formatting and lints of the bindings: rustfmt, and clippy with warnings as errors for the native
-// build (all targets, with and without the test seam) and the wasm32 build.
+// build (all targets, with and without the test seam) and the wasm32 build, which includes both
+// builds of the ID module (the browser's, without the validator builders, and the Node build's).
 //
 //   node scripts/check-rust.mjs
 
@@ -17,6 +18,9 @@ const runs = [
   ["clippy", "--locked", "--all-targets", "--", "-D", "warnings"],
   ["clippy", "--locked", "--all-targets", "--all-features", "--", "-D", "warnings"],
   ["clippy", "--locked", "--lib", "--target", "wasm32-unknown-unknown", "--", "-D", "warnings"],
+  // The ID module as the browser builds it (no validator builders) and as the Node build does.
+  ["clippy", "--locked", "--lib", "--target", "wasm32-unknown-unknown", "--no-default-features", "--features", "id", "--", "-D", "warnings"],
+  ["clippy", "--locked", "--lib", "--target", "wasm32-unknown-unknown", "--no-default-features", "--features", "id,validator-builders", "--", "-D", "warnings"],
   ["doc", "--locked", "--no-deps"],
 ];
 for (const args of runs) {

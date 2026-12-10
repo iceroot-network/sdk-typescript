@@ -84,9 +84,12 @@ test("every vector of the IceRoot chain's formats and the three transactions run
   // This page calls init() and initId(): both modules, each fetched once, and no other.
   expect([...requests.wasm].sort()).toEqual([CORE_PATH, ID_PATH]);
   expect(result["wasm"]).toEqual([CORE_MODULE, ID_MODULE]);
+  // The browser's module has no validator builder: the 9 transactions of a validator in the stored
+  // vectors (share declarations, registrations, key updates) are not built here, and the proofs of
+  // a validator's keys are not made (the Node build has all of them: 26, 22 and 7).
   expect(result["tally"]).toMatchObject({
-    "I02 transactions": 26,
-    "I03 signing payloads": 22,
+    "I02 transactions": 17,
+    "I03 signing payloads": 13,
     "I01 records": 111,
     "I07 records": 78,
     "I09 records": 80,
@@ -94,7 +97,7 @@ test("every vector of the IceRoot chain's formats and the three transactions run
     "I14 records": 68,
     "transactions signed and decoded": 3,
     "generated keys signed": 1,
-    "proofs": 7,
+    "proofs": 3,
     "authorization checks": 3,
     "chain.parseAddress": 12,
     "fee schedule round trips": 1,

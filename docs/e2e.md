@@ -42,6 +42,8 @@ The bound: a test chain runs 2 rounds of 53 blocks of 8 seconds, about 14 minute
 
 ## The sixteen cases
 
+The validator's own builders (`shareDeclare`, `validatorRegister`, `validatorUpdate`, `validatorResign`) are in the Node build of the package only, and the Chromium run uses the browser's build, which has none ([Validators are for the desktop](id.md#validators-are-for-the-desktop)). The steps that need them are not part of the Chromium run: cases 6, 8 and 9 run in Node, and in case 7 the steps that send the validator's terms do.
+
 Each case is a list of steps. A step is PASS, FAIL, or NOT RUN with a reason: `chain` (the dry run has none), `dependency` (an earlier step it needs did not pass), `bound` (the chain reached its last height), `not set` (a setting is missing) or `no result` (a runner produced nothing). A case is PASS when all its steps are, FAIL when one failed, NOT RUN otherwise. Nothing counts a step as passed that did not run.
 
 | # | Case | Runs in | Needs a chain |
@@ -51,10 +53,10 @@ Each case is a list of steps. A step is PASS, FAIL, or NOT RUN with a reason: `c
 | 3 | A new 24-word account funded by an SDK-built transfer; the fee equals the floor; balances and nonces move exactly | Node, Chromium, Rust | the funding |
 | 4 | One recipient with a memo, 256 recipients, a fee at the floor accepted and one unit below refused (`fee_too_low`) | Node, Chromium | the sending |
 | 5 | Names: register, resolve, authorize, claim into a fresh account, a stale authorization | Node, Chromium | the sending |
-| 6 | `SHARE_DECLARE` from a validator account | Node, Chromium | the sending |
-| 7 | A declaration memo from a validator account, read back from the indexer's declarations and by `voteSnapshotFromIndexer` from the pages of `/validator/snapshot` (the declared operator, host and country in the vote library's snapshot) | Node, Chromium | the sending and the indexer |
-| 8 | Register a validator with consensus and node keys and their proofs | Node, Chromium | the sending |
-| 9 | Replace the node key and the consensus key of that validator | Node, Chromium | the sending |
+| 6 | `SHARE_DECLARE` from a validator account | Node | the sending |
+| 7 | A declaration memo from a validator account, read back from the indexer's declarations and by `voteSnapshotFromIndexer` from the pages of `/validator/snapshot` (the declared operator, host and country in the vote library's snapshot) | Node, Chromium (the memo step only; the steps that send the validator's terms are Node's) | the sending and the indexer |
+| 8 | Register a validator with consensus and node keys and their proofs | Node | the sending |
+| 9 | Replace the node key and the consensus key of that validator | Node | the sending |
 | 10 | A 2-of-3 multisig: register, pay with two member keys, one signature refused | Node, Chromium | the sending |
 | 11 | A vote of 20 validators at 500 basis points; a validator's own vote refused | Node, Chromium | the sending |
 | 12 | The earlier transactions are in the indexer's search; the event stream resumes from its cursor with no gap | Node, Chromium | the indexer |

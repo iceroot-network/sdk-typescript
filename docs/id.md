@@ -83,12 +83,19 @@ key.release();
 | `transfer(outputs)` | 1 to 256 recipients of ROOT |
 | `transferAsset(asset, outputs)` | 1 to 256 recipients of the selected asset. The fee is paid in ROOT. |
 | `burn(amount)` | a burn of ROOT |
+| `burnAsset(asset, amount)` | a burn of a native asset, which leaves its supply; `burnAsset("ROOT", amount)` is the ROOT burn, the same as `burn(amount)` |
 | `vote(entries)` | 20 to 53 validators with 1 to 500 basis points each, summing to 10,000; no entries withdraws the vote |
 | `secondKeyRegister(key)`, `keyRotate(target, key)` | a second key, or a new account or second key; the key is `builder.prove(role, key)`, its proof of possession |
 | `multisigRegister(threshold, members)` | the account becomes `threshold` of the members' public keys; each member signs with `draft.witness(member, key)` |
 | `nameRegister(name)`, `nameClaim(authorization, nonce, height)` | a name for the account; or a claim of a name its holder authorized with `NameAuthorization` |
 | `shareDeclare(basisPoints, days, payout)` | a validator's reward-sharing terms |
-| `validatorRegister(name, consensus, node)`, `validatorUpdate(slot, key)` | a validator and its keys |
+| `validatorRegister(name, consensus, node)`, `validatorUpdate(slot, key)`, `validatorResign(kind)` | a validator, its keys, its resignation (`temporary`, `permanent`) and its revocation (`revoke`). The Node build only: the browser's build has none of them, see below. |
+| `assetCreate(spec)`, `assetMetadataUpdate(asset, metadata)` | a native asset, and the pointer to its document (`null` removes it) |
+| `authorityPropose(asset, holder)`, `authorityAccept(asset)`, `authorityCancel(asset)`, `authorityRenounce(asset)` | the hand-over of an asset's authority, and the end of it |
+| `assetExit(asset, amount)` | units that leave IceRoot for another chain; the builder's `memo` names the destination and is required |
+| `timeLockTransfer(asset, entries)`, `timeLockClaim(asset, lockIds)` | up to `timeLocks.maxEntries` entries held for a recipient until a slot, and the claim of unlocked ones |
+| `htlcLock(asset, terms)`, `htlcClaim(asset, lockId, secret)`, `htlcRefund(asset, lockId)` | a hash time-locked transfer, its claim with the secret and the sender's refund once the expiry is final |
+| `swap(offer)` | the taker's side of a swap: it takes a maker's signed offer |
 
 `IdBuilder.forCeremony` builds the transactions of a genesis block under an `IdCeremony`: every signature and proof is bound to the ceremony id, and the fee is 0.
 
@@ -102,13 +109,137 @@ The TypeScript package exposes the operations through the WebAssembly-backed `Id
 |---|---|---|
 | Send ROOT to one or more recipients | `IdBuilder.transfer` | `draftTransfer` |
 | Send an asset to one or more recipients | `IdBuilder.transferAsset` | `draftAssetTransfer` |
-| Burn ROOT | `IdBuilder.burn` | `draftBurn` |
+| Burn ROOT, or an asset | `IdBuilder.burn`, `burnAsset` (`"ROOT"` is the ROOT burn) | `draftBurn`, `draftBurnAsset` (`"ROOT"` is the ROOT burn) |
+| Create an asset, change its metadata | `assetCreate`, `assetMetadataUpdate` | `draftAssetCreate`, `draftAssetMetadataUpdate` |
+| Hand over an asset's authority | `authorityPropose`, `authorityAccept`, `authorityCancel`, `authorityRenounce` | `draftAuthorityPropose`, `draftAuthorityAccept`, `draftAuthorityCancel`, `draftAuthorityRenounce` |
+| Exit an asset to another chain | `assetExit` | `draftAssetExit` |
+| Time-locked transfer and claim | `timeLockTransfer`, `timeLockClaim` | `draftTimeLockTransfer`, `draftTimeLockClaim` |
+| Hash lock, claim and refund | `htlcLock`, `htlcClaim`, `htlcRefund` | `draftHtlcLock`, `draftHtlcClaim`, `draftHtlcRefund` |
+| Swap: make an offer, sign it, take it | `IdOffer.create`, `IdOffer.sign`, `IdBuilder.swap` | `draftOffer`, `offerSign`, `draftSwap` |
+| Second key, rotation, multisig | `secondKeyRegister`, `keyRotate`, `multisigRegister` | `draftSecondKeyRegister`, `draftKeyRotate`, `draftMultisigRegister` |
 | Set or withdraw a vote | `IdBuilder.vote` | `draftVote` |
 | Register a name | `IdBuilder.nameRegister` | `draftNameRegister` |
 | Authorize a name claim | `NameAuthorization.create`, then `NameAuthorization.sign` | `draftNameAuthorization`, then `signNameAuthorization` |
 | Claim a name | `IdBuilder.nameClaim` | `draftNameClaim` |
+| Validator: register, update, resign, revoke, declare a share | `validatorRegister`, `validatorUpdate`, `validatorResign`, `shareDeclare` | `draftValidatorRegister`, `draftValidatorUpdate`, `draftValidatorResign`, `draftShareDeclare` (desktop builds of the plugin only; the Node build of the web entry has the builders, a browser build has none) |
 
 Show the draft preview before signing. In Tauri, pass the confirmed transaction draft's handle to `IdWallet.sign`. Pass a confirmed authorization draft's handle to `IdWallet.signNameAuthorization` and give its returned JSON to the claimant for `IdWallet.draftNameClaim`. An authorization is valid while the holder's nonce matches and the next block height is below its expiry.
+
+## The asset release
+
+From the asset release on, an account can hold, send, lock, swap and burn native assets besides ROOT. Every transaction of the release pays its fee in ROOT, and every amount of an asset is in the asset's own base units (the decimals are in the asset's record; ROOT's asset id is `ROOT_ASSET_ID`, 64 zeros).
+
+**Switch it on from the relay.** The builders of the release refuse (`BuildRefused`, problem `not-in-force`) until the builder knows the network accepts them: call `builder.withRelayMilestone(session)` with a checked session, and the milestone's switches, the time-lock bounds and the hash-lock minimum come from the relay itself. `session.milestoneFacts()` shows them, and `relay.capabilities()` has `assets`, `time-locks`, `htlc` and `swaps` on exactly when the milestone switches each on.
+
+**Fees.** The floor of each type is the base rate with the milestone's per-type surcharge: an asset creation, a metadata update, an authority proposal, a time-locked transfer and a hash lock carry one, a claim, a refund, a swap and an exit do not. `draft.preview(hrp, key).feeFloor` is the fee the transaction pays.
+
+**What a draft tells.** `draft.createdAsset` is the id an asset creation will have; `draft.escrowIds` are the ids of the locks a time-locked transfer opens (one per entry, in the order of the entries) or the one lock a hash lock opens (its own transaction id). A claim or a refund names these ids.
+
+<!-- sample: verified 0.1.0 -->
+```ts
+import { profiles } from "@iceroot-network/sdk";
+import { IdBuilder, IdChain, IdHtlc, IdKey, IdRelay, FeeSchedule } from "@iceroot-network/sdk/id";
+
+const profile = profiles.idDevnet({ relays: ["http://127.0.0.1:4003/api"] });
+const relay = await IdRelay.connect(profile, "http://127.0.0.1:4003/api");
+declare const chain: IdChain;
+declare const key: IdKey;
+declare const recipient: string;
+const sender = key.address(chain.hrp);
+const details = await relay.request("accountDetails", { address: sender });
+const fees = FeeSchedule.fromNextBlockFees(await relay.request("networkFees", {}));
+const builder = IdBuilder.create(chain, fees, sender, BigInt(details.nonce) + 1n).withRelayMilestone(relay.session);
+
+const create = builder.assetCreate({ name: "Test Coin", symbol: "TSTX", decimals: 6, supply: 1_000_000_000n });
+console.log(create.createdAsset, create.preview(chain.hrp, key).detail);   // show it, then:
+const signed = create.sign(key);
+await relay.request("submit", { transactions: [signed.hex] });
+
+// A hash lock: keep the secret until the other side has locked too.
+const secret = IdHtlc.newSecret();
+const lock = IdBuilder.create(chain, fees, sender, BigInt(details.nonce) + 2n)
+  .withRelayMilestone(relay.session)
+  .htlcLock(create.createdAsset ?? "", { recipient, amount: 1_000_000n, hashLock: IdHtlc.hashLock(secret), expiryHeight: 100_000 });
+console.log(lock.escrowIds);
+```
+
+### Native assets
+
+`assetCreate({ name, symbol, decimals, supply, metadata?, distribution? })` creates an asset: the whole supply is credited at the creation, the `distribution` (up to 256 addresses) takes its units and the creator keeps the rest. The symbol is 1 to 12 characters of `A-Z` and `0-9`, and the id is the hash of the creation, so show it, and never rely on the symbol, which proves nothing. `assetMetadataUpdate(asset, { uri, contentHash } | null)` changes or removes the pointer to the asset's document while the asset has an authority. The authority is handed over in two steps: `authorityPropose(asset, holder)` by the holder, `authorityAccept(asset)` by the proposed account, `authorityCancel(asset)` to take a proposal back, and `authorityRenounce(asset)` to give it up for good (the metadata is then frozen). `transferAsset` and `burnAsset` use the asset's base units.
+
+`assetExit(asset, amount)` burns units that leave IceRoot for another chain. The chain does not read the memo or check the destination: a memo that names none or a wrong one loses the units for good, and nothing refunds them. The builder therefore refuses an exit without a memo that names the destination (`BuildRefused`, problem `exit-needs-memo`, also for a memo of blanks), so pass `{ memo }` to `IdBuilder.create` and show the destination in full before signing. ROOT does not exit (`root-cannot-exit`).
+
+### Time locks
+
+`timeLockTransfer(asset, entries)` holds each entry `{ address, amount, unlockSlot }` in escrow for its recipient until the slot (the seconds after the network's epoch divided by the block time). It needs 1 to `timeLocks.maxEntries` entries, each at least `timeLockMinEntryWholeUnits` whole units of the asset, and an unlock slot after the current round (the node refuses one inside the round: `unlock_not_in_future`). `builder.checkTimeLockMinimum(decimals, entries)` checks the minimum without building (`time-lock-entry-below-minimum`). The recipient claims unlocked entries with `timeLockClaim(asset, lockIds)`.
+
+The incoming locks of an account are the node's `accountLocks` answer: `relay.request("accountLocks", { address, role: "recipient" })` lists the open locks with `claimable_now`, `role: "sender"` the outgoing ones, and `relay.request("lock", { lockId })` shows one lock (its state, its unlock slot or its expiry, the secret once revealed). `accountDetails` and `accountAllBalances` carry the same locks as `locks.as_recipient` and `locks.as_sender`.
+
+### Hash locks
+
+`IdHtlc.newSecret()` makes a secret (64 hex digits) and `IdHtlc.hashLock(secret)` its lock. `htlcLock(asset, { recipient, amount, hashLock, expiryHeight })` locks units for the recipient, who claims them with `htlcClaim(asset, lockId, secret)` (the claim makes the secret public) until the sender takes them back with `htlcRefund(asset, lockId)`, which the node takes once the expiry is final. The expiry must be at least `htlc.minLockBlocks` blocks after the next block: `builder.checkHtlcExpiry(nextHeight, expiryHeight)` checks it (`htlc-expiry-too-soon`, with `details.earliest`). For a swap with another chain the first lock must expire after the second, with a margin of finality rounds, never a gap of one block.
+
+### Swaps
+
+The maker prepares an `IdOffer` (`IdOffer.create(chain, { maker, give, want, expiryHeight, makerNonce })`), shows `offer.preview()`, and signs it: `offer.sign(key)` makes an `IdSignedOffer`, whose `toFile()` is a portable JSON file. `makerNonce` is the maker's **confirmed** nonce (the `nonce` of `accountDetails`, or `signingFacts(...).confirmedNonce`; not the next one): the offer lapses at once when its maker sends any transaction. The taker reads the file with `IdSignedOffer.fromFile(chain, file)`, shows `summary()` (both sides with their asset ids, the maker, the expiry and the nonce), checks that the offer is still open with `checkOfferExpiry(nextHeight, expiryHeight)` (`offer-expired`), and builds `builder.swap(offer)`; the taker cannot be the maker (`swap-self-trade`). The module does not verify the maker's signatures (that would add most of its size again): the node does when the swap is submitted. The offer's `give` and `want` may be ROOT (`ROOT_ASSET_ID`) or any asset.
+
+### Keys and signers
+
+`secondKeyRegister`, `keyRotate` and `multisigRegister` change who signs for an account, and the sender stays the account's address. After a rotation, with a second key or with a multisig record, the account's next transaction needs the keys the record names, in their member numbers, and its fee is worked out for exactly those witness entries. `planSigners(accountDetails, hrp, keys)` finds them: it reads the node's `accountDetails` answer and the keys the wallet holds, and answers the sender, the state (`none`, `key`, `key_and_second`, `multisig`), the `signers` for `draft.sign` and the builder `options` (`{ signers: [0, 1] }` when more than the account key signs). It refuses with `BuildRefused` (problem `missing-signers`) when the keys held are not enough. Read the details again once a key operation is confirmed, and plan again.
+
+<!-- sample: verified 0.1.0 -->
+```ts
+import { FeeSchedule, IdBuilder, IdChain, IdKey, IdRelay, planSigners } from "@iceroot-network/sdk/id";
+
+declare const relay: IdRelay;
+declare const chain: IdChain;
+declare const keys: readonly IdKey[];       // the keys this wallet holds for the account
+declare const address: string;
+const details = await relay.request("accountDetails", { address });
+const plan = planSigners(details, chain.hrp, keys);
+const fees = FeeSchedule.fromNextBlockFees(await relay.request("networkFees", {}));
+const builder = IdBuilder.create(chain, fees, plan.address, BigInt(details.nonce) + 1n, plan.options);
+const signed = builder.transfer([{ address: plan.address, amount: 1n }]).sign(plan.signers);
+console.log(signed.hex.length);
+```
+
+### History
+
+`readActivity(view)` reads a transaction as the node shows it (a block's `transactions`, a `blockTransaction` or `mempoolTransaction` answer, a row of the indexer's `searchTransactions`) and gives the kind, the sender, the fee, the memo, the typed fields of the operation as `detail` (amounts and heights as `bigint`, assets and counterparties as the node names them) and every balance change with its asset, symbol and decimals. `activity.of(address)` is what one account got and gave: its role (`sender` or `counterparty`) and the net change by asset. `isBlockLevel(view)` tells the block's own reward and donation entry apart, which has no sender. The same `detail` is on `draft.preview` and on a decoded `IdTransaction.summary`, so a wallet shows a transaction before and after in the same words; `IdTransaction.decode(bytes, session)` reads the asset group under the milestone of a checked relay.
+
+<!-- sample: verified 0.1.0 -->
+```ts
+import { IdRelay, isBlockLevel, readActivity } from "@iceroot-network/sdk/id";
+
+declare const relay: IdRelay;
+declare const me: string;
+const block = await relay.request("block", {});
+for (const view of block.block.transactions) {
+  if (isBlockLevel(view)) continue;
+  const activity = readActivity(view);
+  const mine = activity.of(me);
+  if (mine === undefined) continue;
+  for (const change of mine.net) {
+    console.log(activity.kind, mine.role, change.symbol, change.amount, "counterparties:", activity.counterparties);
+  }
+}
+```
+
+### Errors of the release
+
+A refusal of a builder is `BuildRefused`, and the Rust SDK gives each rule its own name in `details.problem`: `nonce-zero`, `nonce-exhausted`, `signers`, `witness-members`, `missing-signers`, `not-in-genesis`, `genesis-fee`, `claim-not-first`, `claimant-mismatch`, `foreign-authorization`, `self-claim`, `no-authorization`, `authorization-members`, `stale-authorization`, `authorization-expired`, `milestone-unset`, `not-in-force` (the release is not on), `exit-needs-memo` (a memo that is empty, blank or shows nothing), `root-cannot-exit`, `burn-below-minimum` (a burn of ROOT under the network's minimum, with `amount` and `minimum`), `htlc-expiry-too-soon` (with `expiry` and `earliest`), `offer-expired` (with `expiry` and `height`), `time-lock-entry-below-minimum`, `witness-verify` and `offer-signature` (with `reason`: `witness_members`, `bad_signature` or `unavailable`), `offer-maker`, `swap-self-trade`, `swap-too-large`, `offer-file:<code>` (an offer file the specification refuses, with the specification's `code`), `builder` (with `details.reason`) and `other` for a rule of a later release. The error reads them as typed values: `error.problem` is the name (`BuildRefusalProblem`), and `error.refusal` is a union on `problem` with the fields of each rule (`BuildRefusal`), so `if (error.refusal.problem === "htlc-expiry-too-soon") { error.refusal.earliest }` type-checks.
+
+A value out of range (an expiry above 2^32 - 1, an unlock slot, the decimals) is `InvalidArgument` before it reaches the builder. The node's own refusals of a submission (`unlock_not_in_future`, `htlc_not_expired`, `witness_members`, `key_in_use`, ...) arrive in the `invalid` list of the `submit` answer with the node's `details.refusal`.
+
+### Validators are for the desktop
+
+The validator's own operations (`validatorRegister`, `validatorUpdate`, `validatorResign` with `temporary`, `permanent` or `revoke`, and `shareDeclare`) are for a desktop wallet or a node operator's tool. Mobile and browser wallets offer none of them, and the code of a browser build does not hold them:
+
+- The Rust bindings keep the validator's builders and the proofs of a validator's keys behind the cargo feature `validator-builders`. The package builds its ID module twice: for the Node entry with the feature on, and for the browser's builds, the web entry (`dist/web`, which bundlers use) and the classic script (`dist/iife`), with it off. The browser's `iceroot_sdk_id_bg.wasm` has no export of them (the build and `npm run check:size` look for the names in every file of the browser's builds), `IdBuilder` has no such method there, and `prove("consensus", key)` and `prove("node", key)` are refused with `InvalidArgument`. The reading of a validator's operations in a history stays: a wallet shows them, it does not make them.
+- The declarations follow the build: the `node` condition of `@iceroot-network/sdk/id` has `shareDeclare`, `validatorRegister`, `validatorUpdate` and `validatorResign` on `IdBuilder`, the default declarations do not.
+- The Tauri plugin compiles the commands `id_draft_validator_register`, `id_draft_validator_update`, `id_draft_validator_resign` and `id_draft_share_declare` only for desktop targets, and a desktop application grants the matching `allow-id-draft-validator-*` permissions to itself; a phone build has no such command, and `profile_capabilities` has `validator-registration`, `validator-resignation` and `share-declare` off there.
+
+A wallet that targets the browser or a phone does not call the matching builder or `IdWallet` method, and does not show the control.
 
 ## Messages and sign-in (version 2)
 
@@ -165,7 +296,7 @@ const relay = await IdRelay.connect(profile, "http://127.0.0.1:4003/api");
 declare const address: string;
 const details = await relay.request("accountDetails", { address });
 const fees = FeeSchedule.fromNextBlockFees(await relay.request("networkFees", {}));
-const facts = signingFacts(details, [], fees, "transfer", 5426, 1);   // the next nonce, whether the key is carried, the floor
+const facts = signingFacts(details, [], fees, "transfer", 5426, 1);   // the next nonce, the confirmed nonce (for an offer), whether the key is carried, the floor
 console.log(facts.nonce, facts.carriesKey, facts.feeFloor);
 ```
 

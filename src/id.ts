@@ -19,6 +19,8 @@
  * @module
  */
 
+import { installValidatorBuilders } from "#id-validator";
+
 import { BadResponse, InvalidArgument, KeyReleased } from "./errors.js";
 import type { ConnectOptions, Transport } from "./client.js";
 import { parse } from "./internal/bindings.js";
@@ -32,13 +34,15 @@ import type {
   IdDraftHandle,
   IdFeeScheduleHandle,
   IdKeyHandle,
+  IdOfferHandle,
   IdSessionHandle,
   IdSignedHandle,
+  IdSignedOfferHandle,
 } from "./internal/id-bindings.js";
 import { fromHex, messageBytes, toHex } from "./internal/hex.js";
 import { registerRelaySession, relaySessionHandle } from "./internal/id-handles.js";
 import { connectSettings, Relays, type Answer, type RequestJson } from "./internal/http.js";
-import { defaultTransport, decimal, idProfileHandle, uint, U16, U32, U8, wire } from "./internal/id-wire.js";
+import { defaultTransport, decimal, idProfileHandle, uint, ROOT_ASSET, U16, U32, U8, wire } from "./internal/id-wire.js";
 import { pathNumber } from "./internal/key-args.js";
 import { expectedWire, fieldsFromWire, requestWire, signingWire } from "./internal/signin-args.js";
 import { profileFromText, profileOf, type Capabilities, type NetworkProfile, type ProfileSource } from "./profiles.js";
@@ -59,9 +63,23 @@ import {
   type IdWaitFinalResult,
 } from "./id-finality.js";
 import type { IdValidatorSelector } from "./id-indexer.js";
+import {
+  detailOfSummary,
+  type IdAssetMetadata,
+  type IdHtlcLockTerms,
+  type IdNewAsset,
+  type IdOfferPreview,
+  type IdOfferSummary,
+  type IdOfferTerms,
+  type IdOperationDetail,
+  type IdResignKind,
+  type IdTimeLockEntry,
+} from "./id-activity.js";
 
 export * from "./id-errors.js";
+export * from "./id-activity.js";
 export * from "./id-finality.js";
+export * from "./id-signers.js";
 export * from "./id-indexer.js";
 export { IdCall, type IdAnswer, type IdRequest, type IdResponse } from "./id-call.js";
 export { initId, initIdSync, isIdInitialized } from "./id-init.js";
@@ -576,7 +594,21 @@ export type IdOperationKind =
   | "validator-register"
   | "validator-update"
   | "validator-resign"
-  | "genesis-issue";
+  | "asset-create"
+  | "asset-metadata-update"
+  | "authority-propose"
+  | "authority-accept"
+  | "authority-cancel"
+  | "authority-renounce"
+  | "time-lock-transfer"
+  | "time-lock-claim"
+  | "htlc-lock"
+  | "htlc-claim"
+  | "htlc-refund"
+  | "swap"
+  | "asset-exit"
+  | "genesis-issue"
+  | "evidence";
 
 /** The values of the fee floor: the base rate, the allowance per signature and the surcharge of each operation. */
 export class FeeSchedule {
@@ -665,7 +697,10 @@ export interface ProvenKey {
   readonly proof: Hex;
 }
 
-/** The slot a key is proved for. */
+/**
+ * The slot a key is proved for. `consensus` and `node` are a validator's keys: only the Node build
+ * proves them, and a browser build refuses them with `InvalidArgument`.
+ */
 export type KeyRole = "account" | "second" | "consensus" | "node";
 
 /** One recipient of a transfer. */
@@ -724,12 +759,22 @@ export interface IdDraftSummary {
 export type IdOperationSummary =
   /** A transfer; `asset` names the asset when it is not ROOT. */
   | { readonly asset?: string; readonly outputs: readonly IdRecipient[] }
-  | { readonly amount: bigint }
+  /** A burn; `asset` names the asset when it is not ROOT. */
+  | { readonly asset?: string; readonly amount: bigint }
   | { readonly entries: readonly IdVoteEntry[] }
   | { readonly name: string }
   | { readonly name: string; readonly holder: string; readonly holderNonce: bigint; readonly expiry: number }
   | { readonly shareBasisPoints: number; readonly intervalDays: number; readonly payout: string }
+  /** The other operations: the fields of {@link IdOperationDetail} without its `kind`. */
+  | IdOperationFields
   | null;
+
+/** The fields of each member of {@link IdOperationDetail}, without its `kind`. */
+export type IdOperationFields = IdOperationDetail extends infer D
+  ? D extends { readonly kind: string }
+    ? Omit<D, "kind">
+    : never
+  : never;
 
 /**
  * What signing a draft commits to, read back from its unsigned bytes: the same members as
@@ -746,6 +791,8 @@ export interface IdDraftPreview {
   readonly feeFloor: bigint;
   readonly memo: string;
   readonly operation: IdOperationSummary;
+  /** The operation in plain values, with its `kind` to tell the shapes apart; `null` for a kind without one. */
+  readonly detail: IdOperationDetail | null;
 }
 
 /** What a signed transaction is. */
@@ -764,30 +811,32 @@ export interface IdTransactionSummary {
   /** Whether the transaction carries the account's public key. */
   readonly carriedKey: boolean;
   readonly operation: IdOperationSummary;
+  /** The operation in plain values, with its `kind` to tell the shapes apart; `null` for a kind without one. */
+  readonly detail: IdOperationDetail | null;
 }
 
 /** A member and the key that signs for it. */
 export type IdSigner = readonly [member: number, key: IdKey];
 
-function fromWireOperation(operation: unknown): IdOperationSummary {
-  if (operation === null || typeof operation !== "object") {
-    return null;
+const LEGACY_OPERATIONS: ReadonlySet<string> = new Set(["transfer", "burn", "vote", "name-register", "name-claim", "share-declare"]);
+
+/** The `operation` and the `detail` of a summary the module wrote for a transaction of `kind`. */
+function operationOf(kind: string, operation: unknown): { operation: IdOperationSummary; detail: IdOperationDetail | null } {
+  const detail = detailOfSummary(kind, operation);
+  if (detail === null) {
+    return { operation: null, detail };
   }
-  const fields = operation as Record<string, unknown>;
-  if (Array.isArray(fields["outputs"])) {
-    const outputs = (fields["outputs"] as { address: string; amount: string }[]).map((line) => ({
-      address: line.address,
-      amount: BigInt(line.amount),
-    }));
-    return typeof fields["asset"] === "string" ? { asset: fields["asset"], outputs } : { outputs };
+  if (LEGACY_OPERATIONS.has(kind)) {
+    const fields = operation as Record<string, unknown>;
+    if (detail.kind === "transfer") {
+      return { operation: typeof fields["asset"] === "string" ? { asset: detail.asset, outputs: detail.outputs } : { outputs: detail.outputs }, detail };
+    }
+    if (detail.kind === "burn") {
+      return { operation: typeof fields["asset"] === "string" ? { asset: detail.asset, amount: detail.amount } : { amount: detail.amount }, detail };
+    }
   }
-  if (typeof fields["amount"] === "string") {
-    return { amount: BigInt(fields["amount"]) };
-  }
-  if (typeof fields["holderNonce"] === "string") {
-    return { ...fields, holderNonce: BigInt(fields["holderNonce"]) } as IdOperationSummary;
-  }
-  return operation as IdOperationSummary;
+  const { kind: _kind, ...rest } = detail;
+  return { operation: rest as IdOperationSummary, detail };
 }
 
 /** A transaction built and ready to sign. */
@@ -820,6 +869,23 @@ export class IdDraft {
     return idCall(() => this.#handle.unsignedBytes());
   }
 
+  /**
+   * For an `ASSET_CREATE`, the id the new asset gets (64 hex digits), known before anyone signs;
+   * `undefined` for every other transaction.
+   */
+  get createdAsset(): string | undefined {
+    return idCall(() => this.#handle.createdAsset());
+  }
+
+  /**
+   * The ids of the locks the transaction opens (64 hex digits each): one per entry of a
+   * `TIME_LOCK_TRANSFER`, in the order of its entries; the transaction's own id for an
+   * `HTLC_LOCK`; none for every other transaction. A claim or a refund names these.
+   */
+  get escrowIds(): readonly string[] {
+    return Object.freeze(parse<string[]>(idCall(() => this.#handle.escrowIds())));
+  }
+
   /** The witness entry of `member`, made with `key`: each signer can make its own, offline and in any order. */
   witness(member: number, key: IdKey): IdWitness {
     const number = uint(member, U8, "a member");
@@ -834,7 +900,7 @@ export class IdDraft {
    */
   preview(hrp: Hrp, key?: IdKey): IdDraftPreview {
     const preview = parse<
-      Omit<IdDraftPreview, "nonce" | "fee" | "feeFloor" | "operation"> & {
+      Omit<IdDraftPreview, "nonce" | "fee" | "feeFloor" | "operation" | "detail"> & {
         nonce: string;
         fee: string;
         feeFloor: string;
@@ -846,7 +912,7 @@ export class IdDraft {
       nonce: BigInt(preview.nonce),
       fee: BigInt(preview.fee),
       feeFloor: BigInt(preview.feeFloor),
-      operation: fromWireOperation(preview.operation),
+      ...operationOf(preview.kind, preview.operation),
     });
   }
 
@@ -874,10 +940,26 @@ export class IdTransaction {
     this.id = idCall(() => handle.id());
   }
 
-  /** Reads transaction bytes (or their hex text) with Heartwood's decoder; a refusal is `DecodeRefused` with the decoder's reason. */
-  static decode(bytes: Uint8Array | string): IdTransaction {
+  /**
+   * Reads transaction bytes (or their hex text) with Heartwood's decoder; a refusal is
+   * `DecodeRefused` with the decoder's reason.
+   *
+   * Without `session` the bytes are read under the rules of the fresh genesis, which refuse every
+   * operation of the asset group (a native asset, a time lock, a hash lock, a swap, an exit) as
+   * `reserved_type`. With the session of a checked relay they are read under the rules of the
+   * milestone the relay states, as the node reads them; throws `RelayNotChecked` until the
+   * session accepted the relay's configuration.
+   */
+  static decode(bytes: Uint8Array | string, session?: IdSession): IdTransaction {
     const raw = bytesOf(bytes, "a transaction");
-    return new IdTransaction(idCall((module) => module.IdSigned.decode(raw)));
+    if (session === undefined) {
+      return new IdTransaction(idCall((module) => module.IdSigned.decode(raw)));
+    }
+    const handle = relaySessionHandle(session);
+    if (handle === undefined) {
+      throw new InvalidArgument("the session is not a session of this module");
+    }
+    return new IdTransaction(idCall((module) => module.IdSigned.decodeUnder(raw, handle)));
   }
 
   /** The wire bytes, as a new array. */
@@ -893,13 +975,13 @@ export class IdTransaction {
   /** What the transaction is, with addresses written with the prefix `hrp`. */
   summary(hrp: Hrp): IdTransactionSummary {
     const summary = parse<
-      Omit<IdTransactionSummary, "nonce" | "fee" | "operation"> & { nonce: string; fee: string; operation: unknown }
+      Omit<IdTransactionSummary, "nonce" | "fee" | "operation" | "detail"> & { nonce: string; fee: string; operation: unknown }
     >(idCall(() => this.#handle.summary(hrp)));
     return Object.freeze({
       ...summary,
       nonce: BigInt(summary.nonce),
       fee: BigInt(summary.fee),
-      operation: fromWireOperation(summary.operation),
+      ...operationOf(summary.kind, summary.operation),
     });
   }
 }
@@ -1064,7 +1146,7 @@ export class IdBuilder {
     return new IdBuilder(idCall((module) => module.IdBuilder.forCeremony(ceremony.handle, sender, text, settings)));
   }
 
-  /** The proof of possession of `key` for the slot `role`, bound to this builder's sender, nonce and chain. */
+  /** The proof of possession of `key` for the slot `role`, bound to this builder's sender, nonce and chain. A validator's roles (`consensus`, `node`) are proved in the Node build only. */
   prove(role: KeyRole, key: IdKey): ProvenKey {
     const handle = keyOf(key);
     return parse<ProvenKey>(idCall(() => this.#handle.prove(role, handle)));
@@ -1104,10 +1186,26 @@ export class IdBuilder {
     return new IdBuilder(idCall(() => this.#handle.withRelayMilestone(handle)));
   }
 
-  /** `BURN` of `amount` base units of ROOT. */
+  /** `BURN` of `amount` base units of ROOT. For a native asset, see {@link IdBuilder.burnAsset}. */
   burn(amount: bigint): IdDraft {
     const text = decimal(amount, "an amount");
     return this.draft((builder) => builder.burn(text));
+  }
+
+  /**
+   * `BURN` of `amount` base units of `asset` (its id, 64 lowercase hex digits; `"ROOT"` is the ROOT
+   * burn, the same as {@link IdBuilder.burn}): the units leave the supply for good. To take them to
+   * another chain use {@link IdBuilder.assetExit}. The fee of a burn of a native asset is the
+   * ordinary one, in ROOT; it needs the asset release ({@link IdBuilder.withRelayMilestone}). A burn
+   * of ROOT under the network's minimum is refused (`BuildRefused`, problem `burn-below-minimum`)
+   * once the builder knows the milestone.
+   */
+  burnAsset(asset: string, amount: bigint): IdDraft {
+    if (asset === ROOT_ASSET) {
+      return this.burn(amount);
+    }
+    const text = decimal(amount, "an amount");
+    return this.draft((builder) => builder.burnAsset(asset, text));
   }
 
   /**
@@ -1154,25 +1252,300 @@ export class IdBuilder {
     return this.draft((builder) => builder.nameClaim(authorization.handle, nonce, height));
   }
 
-  /** `SHARE_DECLARE`: a validator's reward-sharing terms, paid from the address `payout`. */
-  shareDeclare(shareBasisPoints: number, intervalDays: 1 | 7, payout: string): IdDraft {
-    const basisPoints = uint(shareBasisPoints, U16, "the share");
-    const days = uint(intervalDays, U8, "the interval");
-    return this.draft((builder) => builder.shareDeclare(basisPoints, days, payout));
+  // ---- the asset group: native assets, their authority, the exit, locks and swaps -----------
+  //
+  // Each of these is built only under the milestone the relay states (IdBuilder.withRelayMilestone):
+  // where the feature's switch is off the refusal is `BuildRefused` with the problem `not-in-force`,
+  // as the node refuses the operation (`reserved_type`).
+
+  /**
+   * `ASSET_CREATE`: a new native asset whose authority is the sender. The whole supply is credited
+   * at the creation, to the `distribution` and the rest to the sender. The id of the new asset is
+   * {@link IdDraft.createdAsset}, known before anyone signs. The creation costs a surcharge the
+   * fee floor includes.
+   */
+  assetCreate(spec: IdNewAsset): IdDraft {
+    const decimals = uint(spec.decimals, U8, "the decimals");
+    const text = wire({ ...spec, decimals });
+    return this.draft((builder) => builder.assetCreate(text));
   }
 
-  /** `VALIDATOR_REGISTER` with the proved `consensus` and `node` keys; `name` is the name to register with it, or `undefined` for an account that holds one. */
-  validatorRegister(name: string | undefined, consensus: ProvenKey, node: ProvenKey): IdDraft {
-    const keys = [wire(consensus), wire(node)] as const;
-    return this.draft((builder) => builder.validatorRegister(name, keys[0], keys[1]));
+  /**
+   * `ASSET_METADATA_UPDATE`: the pointer to the hosted document of `asset`, which only its
+   * authority may change; `null` removes the pointer.
+   */
+  assetMetadataUpdate(asset: string, metadata: IdAssetMetadata | null): IdDraft {
+    const text = wire(metadata);
+    return this.draft((builder) => builder.assetMetadataUpdate(asset, text));
   }
 
-  /** `VALIDATOR_UPDATE`: the key of `slot` becomes `key`, proved for the slot's role. */
-  validatorUpdate(slot: "consensus" | "node", key: ProvenKey): IdDraft {
-    const text = wire(key);
-    return this.draft((builder) => builder.validatorUpdate(slot, text));
+  /** `AUTHORITY_PROPOSE`: the sender, the authority of `asset`, offers the authority to `holder` (an address). */
+  authorityPropose(asset: string, holder: string): IdDraft {
+    return this.draft((builder) => builder.authorityPropose(asset, holder));
+  }
+
+  /** `AUTHORITY_ACCEPT`: the sender, the holder a proposal names, takes the authority of `asset`. */
+  authorityAccept(asset: string): IdDraft {
+    return this.draft((builder) => builder.authorityAccept(asset));
+  }
+
+  /** `AUTHORITY_CANCEL`: the authority of `asset` withdraws its pending proposal. */
+  authorityCancel(asset: string): IdDraft {
+    return this.draft((builder) => builder.authorityCancel(asset));
+  }
+
+  /** `AUTHORITY_RENOUNCE`: the authority of `asset` is given up for good; the asset can never be changed again. */
+  authorityRenounce(asset: string): IdDraft {
+    return this.draft((builder) => builder.authorityRenounce(asset));
+  }
+
+  /**
+   * `ASSET_EXIT`: `amount` of `asset` leaves this chain. The builder's `memo` option names the
+   * destination on the other chain; the chain never reads it, and an exit without one would lose
+   * the units, so the Rust SDK refuses it (`BuildRefused`, problem `exit-needs-memo`; a memo of
+   * blanks or of invisible characters is no memo). ROOT never exits (`root-cannot-exit`).
+   */
+  assetExit(asset: string, amount: bigint): IdDraft {
+    const text = decimal(amount, "an amount");
+    return this.draft((builder) => builder.assetExit(asset, text));
+  }
+
+  /**
+   * `TIME_LOCK_TRANSFER`: 1 to 256 entries (the milestone's limit), each held in escrow for its
+   * address until its slot. The ids of the locks, which the recipients claim with, are
+   * {@link IdDraft.escrowIds}. The fee floor counts the surcharge once per entry.
+   */
+  timeLockTransfer(asset: string, entries: readonly IdTimeLockEntry[]): IdDraft {
+    const text = wire(entries.map((entry) => ({ ...entry, unlockSlot: uint(entry.unlockSlot, U32, "an unlock slot") })));
+    return this.draft((builder) => builder.timeLockTransfer(asset, text));
+  }
+
+  /** `TIME_LOCK_CLAIM`: 1 to 256 distinct ids of unlocked locks of `asset`; each entry is credited to its recipient, whoever sends the claim. */
+  timeLockClaim(asset: string, lockIds: readonly string[]): IdDraft {
+    const text = wire(lockIds);
+    return this.draft((builder) => builder.timeLockClaim(asset, text));
+  }
+
+  /**
+   * `HTLC_LOCK`: `terms.amount` of `asset` for `terms.recipient`, claimable with the secret whose
+   * SHA-256 is `terms.hashLock` ({@link IdHtlc}) until `terms.expiryHeight`, and refundable to the
+   * sender after it. The id of the lock is the transaction's own id ({@link IdDraft.escrowIds}).
+   */
+  htlcLock(asset: string, terms: IdHtlcLockTerms): IdDraft {
+    const amount = decimal(terms.amount, "the amount");
+    const expiry = uint(terms.expiryHeight, U32, "the expiry height");
+    return this.draft((builder) => builder.htlcLock(asset, terms.recipient, amount, terms.hashLock, expiry));
+  }
+
+  /** `HTLC_CLAIM`: the recipient claims the lock `lockId` of `asset` with `secret` (64 hex digits), which the claim makes public. */
+  htlcClaim(asset: string, lockId: string, secret: string): IdDraft {
+    return this.draft((builder) => builder.htlcClaim(asset, lockId, secret));
+  }
+
+  /** `HTLC_REFUND`: the sender takes back the lock `lockId` of `asset` once its expiry is final. */
+  htlcRefund(asset: string, lockId: string): IdDraft {
+    return this.draft((builder) => builder.htlcRefund(asset, lockId));
+  }
+
+  /**
+   * `SWAP`: the sender, the taker, carries the maker's signed offer: the two sides change hands in
+   * one transaction. The maker cannot be the taker. The fee counts the offer's signatures too.
+   */
+  swap(offer: IdSignedOffer): IdDraft {
+    const handle = offer.handle;
+    return this.draft((builder) => builder.swap(handle));
+  }
+
+  /**
+   * Whether every entry of a time-locked transfer is at least the network's minimum for an asset
+   * with `decimals` decimals (the asset record's `currency.decimals`); `BuildRefused` with the
+   * problem `time-lock-entry-below-minimum` otherwise. The node judges this against the asset's
+   * record, so check before building. Nothing is checked until
+   * {@link IdBuilder.withRelayMilestone} gave the builder the milestone's facts.
+   */
+  checkTimeLockMinimum(decimals: number, entries: readonly IdTimeLockEntry[]): void {
+    const places = uint(decimals, U8, "the decimals");
+    const text = wire(entries.map((entry) => ({ ...entry, unlockSlot: uint(entry.unlockSlot, U32, "an unlock slot") })));
+    idCall(() => this.#handle.checkTimeLockMinimum(places, text));
+  }
+
+  /**
+   * Whether a hash lock may expire at `expiryHeight` when the next block is at `nextHeight`: the
+   * node refuses an expiry fewer than the milestone's `htlc.minLockBlocks` blocks away
+   * (`BuildRefused`, problem `htlc-expiry-too-soon`). Nothing is checked until
+   * {@link IdBuilder.withRelayMilestone} gave the builder the milestone's facts.
+   */
+  checkHtlcExpiry(nextHeight: bigint | string, expiryHeight: number): void {
+    const height = decimal(nextHeight, "the next height");
+    const expiry = uint(expiryHeight, U32, "the expiry height");
+    idCall(() => this.#handle.checkHtlcExpiry(height, expiry));
   }
 }
+
+// The validator's own builders (`shareDeclare`, `validatorRegister`, `validatorUpdate`,
+// `validatorResign`) are in the Node build only; in a browser build this installs nothing.
+installValidatorBuilders(IdBuilder.prototype);
+
+// ---- swap offers and hash locks --------------------------------------------------------------
+
+/**
+ * A swap offer: the maker's terms with no signature yet. The maker signs it ({@link IdOffer.sign},
+ * or one witness entry at a time for a multisig maker) and hands the {@link IdSignedOffer}, as an
+ * offer file, to a taker, who puts it into {@link IdBuilder.swap}.
+ */
+export class IdOffer {
+  readonly #handle: IdOfferHandle;
+  /** The offer's id, 64 hex digits. */
+  readonly id: Hex;
+
+  private constructor(handle: IdOfferHandle) {
+    this.#handle = handle;
+    this.id = idCall(() => handle.id());
+  }
+
+  /** An offer with the terms `terms`, on `chain`. See {@link IdOfferTerms.makerNonce} for the nonce to name. */
+  static create(chain: IdChain, terms: IdOfferTerms): IdOffer {
+    const text = wire({
+      maker: terms.maker,
+      give: terms.give,
+      want: terms.want,
+      expiryHeight: uint(terms.expiryHeight, U32, "the expiry height"),
+      makerNonce: decimal(terms.makerNonce, "the maker's nonce"),
+    });
+    return new IdOffer(idCall((module) => new module.IdOffer(chain.handle, text)));
+  }
+
+  /** What signing the offer commits the maker to, written from the offer that is signed: show it before signing. */
+  preview(): IdOfferPreview {
+    const preview = parse<{
+      kind: "offer";
+      id: Hex;
+      maker: string;
+      give: { asset: string; amount: string };
+      want: { asset: string; amount: string };
+      expiryHeight: number;
+      makerNonce: string;
+    }>(idCall(() => this.#handle.preview()));
+    return Object.freeze({
+      kind: preview.kind,
+      id: preview.id,
+      maker: preview.maker,
+      give: { asset: preview.give.asset, amount: BigInt(preview.give.amount) },
+      want: { asset: preview.want.asset, amount: BigInt(preview.want.amount) },
+      expiryHeight: preview.expiryHeight,
+      makerNonce: BigInt(preview.makerNonce),
+    });
+  }
+
+  /** The message every signing key of the maker signs, as a new array. */
+  get signingPayload(): Uint8Array {
+    return idCall(() => this.#handle.signingPayload());
+  }
+
+  /**
+   * The witness entry of `member` made with `key`. `carryKey` is for a maker whose account has no
+   * keys on the chain yet (it has only ever received): member 0's entry then carries the key.
+   */
+  witness(member: number, key: IdKey, carryKey = false): IdWitness {
+    const number = uint(member, U8, "a member");
+    const handle = keyOf(key);
+    return parse<IdWitness>(idCall(() => this.#handle.witness(number, handle, carryKey)));
+  }
+
+  /** The offer with witness entries made by {@link IdOffer.witness}. */
+  withWitness(witnesses: readonly IdWitness[]): IdSignedOffer {
+    return new IdSignedOffer(idCall(() => this.#handle.withWitness(wire(witnesses))));
+  }
+
+  /** Signs with `signers`, (member, key) pairs, or with one key as member 0; every key the maker's account requires must sign. */
+  sign(signers: IdKey | readonly IdSigner[], options: { readonly carryKey?: boolean } = {}): IdSignedOffer {
+    const pairs: readonly IdSigner[] = signers instanceof IdKey ? [[0, signers]] : signers;
+    return this.withWitness(pairs.map(([member, key]) => this.witness(member, key, options.carryKey === true && member === 0)));
+  }
+}
+
+/** An offer with its maker's witness: what a taker puts into a swap. */
+export class IdSignedOffer {
+  readonly #handle: IdSignedOfferHandle;
+
+  /** @internal */
+  constructor(handle: IdSignedOfferHandle) {
+    this.#handle = handle;
+  }
+
+  /** Reads the offer file ({@link IdSignedOffer.toFile}) made for `chain`, with the specification's refusal codes (`BuildRefused`, problem `offer-file:<code>` with the code in `details.code`). The signatures are not checked in this module (like every signature, it never verifies one): the node judges them when the swap is submitted, and a wrong one is refused there with `witness_members` or `bad_signature` before anything moves. The maker's nonce and the offer's expiry are the node's to judge too: read them from {@link IdSignedOffer.summary} and check the expiry before building the swap ({@link checkOfferExpiry}). */
+  static fromFile(chain: IdChain, file: string | object): IdSignedOffer {
+    const text = object(file, "the offer file");
+    return new IdSignedOffer(idCall((module) => module.IdSignedOffer.fromFile(chain.handle, text)));
+  }
+
+  /** Reads the offer part of a swap's body (the maker's terms and witness) strictly. */
+  static fromBytes(chain: IdChain, bytes: Uint8Array | string): IdSignedOffer {
+    const raw = bytesOf(bytes, "an offer");
+    return new IdSignedOffer(idCall((module) => module.IdSignedOffer.fromBytes(chain.handle, raw)));
+  }
+
+  /** The offer file, the portable JSON text a maker hands to a taker (keys sorted, no spaces). */
+  toFile(): string {
+    return idCall(() => this.#handle.toFile());
+  }
+
+  /** The offer part of a swap's body, as a new array. */
+  toBytes(): Uint8Array {
+    return idCall(() => this.#handle.toBytes());
+  }
+
+  /** What the offer says: the terms, its id and the members that signed. */
+  summary(): IdOfferSummary {
+    const summary = parse<{
+      id: Hex;
+      maker: string;
+      give: { asset: string; amount: string };
+      want: { asset: string; amount: string };
+      expiryHeight: number;
+      makerNonce: string;
+      signers: number[];
+      carriedKey: boolean;
+    }>(idCall(() => this.#handle.summary()));
+    return Object.freeze({
+      id: summary.id,
+      maker: summary.maker,
+      give: { asset: summary.give.asset, amount: BigInt(summary.give.amount) },
+      want: { asset: summary.want.asset, amount: BigInt(summary.want.amount) },
+      expiryHeight: summary.expiryHeight,
+      makerNonce: BigInt(summary.makerNonce),
+      signers: Object.freeze(summary.signers),
+      carriedKey: summary.carriedKey,
+    });
+  }
+
+  /** @internal */
+  get handle(): IdSignedOfferHandle {
+    return this.#handle;
+  }
+}
+
+/**
+ * Whether a swap's offer is still open when the next block is at `nextHeight`: the node takes a
+ * swap only below the offer's `expiryHeight` (`BuildRefused`, problem `offer-expired`).
+ */
+export function checkOfferExpiry(nextHeight: bigint | string, expiryHeight: number): void {
+  const height = decimal(nextHeight, "the next height");
+  const expiry = uint(expiryHeight, U32, "the expiry height");
+  idCall((module) => module.idCheckOfferExpiry(height, expiry));
+}
+
+/** The secret and the hash lock of a hash time-locked transfer. */
+export const IdHtlc = {
+  /** A new random secret, 64 hex digits. Keep it private until the claim, which makes it public. */
+  newSecret(): string {
+    return idCall((module) => module.idHtlcSecretNew());
+  },
+  /** The hash lock of `secret` (64 hex digits): its plain SHA-256, 64 hex digits. */
+  hashLock(secret: string): string {
+    return idCall((module) => module.idHtlcHashLock(secret));
+  },
+};
 
 // ---- the node API (version 2) ---------------------------------------------------------------
 
@@ -1208,7 +1581,15 @@ export interface IdOperations {
   networkOptions: { args: Record<string, never>; answer: IdAnswer };
   networkConfiguration: { args: Record<string, never>; answer: IdConfiguration };
   networkFees: {
-    args: { estimates?: readonly { operation: IdOperationKind | string; size: number; signatures: number }[] };
+    args: {
+      estimates?: readonly {
+        operation: IdOperationKind | string;
+        size: number;
+        signatures: number;
+        /** The entries of a `TIME_LOCK_TRANSFER`, whose surcharge is paid once for each; where the asset release is in force. */
+        units?: number;
+      }[];
+    };
     answer: IdFeesAnswer;
   };
   block: { args: { block?: IdBlockQuery; includeRaw?: boolean }; answer: IdBlockAnswer };
@@ -1236,14 +1617,146 @@ export interface IdOperations {
   validatorVoters: { args: { name?: string; address?: string; page?: IdPage }; answer: IdValidatorVoters };
   roundValidators: { args: { round?: number | bigint }; answer: IdAnswer };
   name: { args: { name: string }; answer: IdNameAnswer };
-  assetList: { args: { page?: IdPage }; answer: IdAnswer };
-  asset: { args: { assetId: string }; answer: IdAnswer };
+  /** The assets, in the order of their ids; `creator` (an address) and `symbol` filter where the asset release is in force. */
+  assetList: { args: { page?: IdPage; creator?: string; symbol?: string }; answer: IdAssetList };
+  /** One asset (`ROOT` or 64 hex digits). */
+  asset: { args: { assetId: string }; answer: IdAssetAnswer };
+  /** What left the chain through `ASSET_EXIT`, with the memo that names the destination. */
+  assetExits: { args: { assetId: string; page?: IdPage }; answer: IdAssetExits };
+  /** One lock: a time-lock entry (by its escrow id) or a hash lock (by the id of the transaction that opened it), open or closed. */
+  lock: { args: { lockId: string }; answer: IdLockAnswer };
+  /** The open locks of an account, as sender, as recipient, or both; with `claimableNow` for the ones it can claim. */
+  accountLocks: {
+    args: { address: string; role?: IdLockRole; kind?: IdLockKind; page?: IdPage };
+    answer: IdAccountLocks;
+  };
   /** The relay's finality routes: the indexer answers them `not_supported`. See `id-finality.ts`. */
   finalityStatus: { args: Record<string, never>; answer: IdFinalityStatus };
   finalityStall: { args: Record<string, never>; answer: IdFinalityStall };
   finalityValidator: { args: IdValidatorSelector; answer: IdFinalityValidator };
   finalityElection: { args: { page?: IdPage }; answer: IdFinalityElection };
   finalityConfiguration: { args: Record<string, never>; answer: IdFinalityConfiguration };
+}
+
+/** The currency of an asset: its symbol, decimals and id. */
+export interface IdCurrency {
+  readonly symbol: string;
+  readonly decimals: number;
+  readonly metadata: { readonly asset_id: Hex };
+}
+
+/** An asset as the node shows it. The members after `supply` and `root` are there where the asset release is in force. */
+export interface IdAsset {
+  readonly currency: IdCurrency;
+  /** Units issued, burned, taken out of the chain by exits, and hosted (`issued - burned - migrated_out`), decimal strings. */
+  readonly counters: {
+    readonly issued: string;
+    readonly burned: string;
+    readonly migrated_out: string;
+    readonly hosted: string;
+  };
+  readonly supply: string;
+  /** ROOT only: the informational subtotals of its supply. */
+  readonly root?: Readonly<Record<string, string>>;
+  readonly name?: string;
+  /** `fixed` for a native asset, `protocol` for ROOT. */
+  readonly supply_policy?: "fixed" | "protocol";
+  /** The pointer to the asset's hosted document, or `null`. */
+  readonly metadata?: { readonly uri: string; readonly content_hash: Hex } | null;
+  /** Who can change the asset: `{ asset: { holder, pending } }`, `renounced` or `protocol`. */
+  readonly authorities?: { readonly asset: { readonly holder: string; readonly pending: string | null } | "renounced" | "protocol" } | string;
+  /** The units in open locks, a decimal string. */
+  readonly locked?: string;
+  /** The transaction that created the asset; absent for ROOT. */
+  readonly created?: {
+    readonly transaction_identifier: { readonly hash: Hex };
+    readonly height: number;
+    readonly creator: string;
+  };
+}
+
+/** The answer of `/asset`. */
+export interface IdAssetAnswer extends IdAnswerStamp {
+  readonly asset: IdAsset;
+}
+
+/** The answer of `/asset/list`. */
+export interface IdAssetList extends IdAnswerStamp {
+  readonly assets: readonly IdAsset[];
+  readonly total_count: number;
+  readonly next_offset?: number;
+}
+
+/** The answer of `/asset/exits`. */
+export interface IdAssetExits extends IdAnswerStamp {
+  readonly asset_id: Hex;
+  /** The units that left the chain, a decimal string. */
+  readonly migrated_out: string;
+  readonly exits: readonly {
+    readonly transaction_identifier: { readonly hash: Hex };
+    readonly height: number;
+    readonly sender: string;
+    readonly amount: string;
+    /** The memo that names the destination; the chain does not check it. */
+    readonly memo: { readonly text: string; readonly hex: Hex };
+  }[];
+  readonly total_count: number;
+  readonly next_offset?: number;
+  readonly note: string;
+}
+
+/** What a lock is: a time lock or a hash lock. */
+export type IdLockKind = "time-lock" | "htlc";
+/** The role of an account in a lock. */
+export type IdLockRole = "sender" | "recipient";
+
+/** A lock as the node shows it. */
+export interface IdLock {
+  readonly lock_id: Hex;
+  readonly kind: IdLockKind;
+  readonly currency: IdCurrency;
+  readonly amount: string;
+  readonly sender: string;
+  readonly recipient: string;
+  readonly state: "open" | "claimed" | "refunded";
+  readonly created: { readonly transaction_identifier: { readonly hash: Hex }; readonly height: number };
+  /** The claim or refund that closed the lock, or `null` while it is open. */
+  readonly closed: { readonly transaction_identifier: { readonly hash: Hex }; readonly height: number } | null;
+  /** The secret a claim of a hash lock made public; `null` otherwise. */
+  readonly secret: Hex | null;
+  /** Time locks only: the slot, and the seconds after the network's epoch it stands for. */
+  readonly unlock_slot?: number;
+  readonly unlock_time?: number;
+  /** Hash locks only. */
+  readonly hash_lock?: Hex;
+  readonly expiry_height?: number;
+  /** Whether the finalized height has reached the expiry (always `false` where finality is not enforced). */
+  readonly expiry_final?: boolean;
+  /** The recipient's safe deadline: claim before this height. */
+  readonly safe_claim_until_height?: number;
+}
+
+/** The answer of `/lock`. */
+export interface IdLockAnswer extends IdAnswerStamp {
+  readonly lock: IdLock;
+}
+
+/** The answer of `/account/locks`: the open locks of an account. */
+export interface IdAccountLocks extends IdAnswerStamp {
+  readonly locks: readonly {
+    readonly lock_id: Hex;
+    readonly kind: IdLockKind;
+    /** The account's role in this lock; a lock the account holds in both roles appears once for each. */
+    readonly role: IdLockRole;
+    readonly currency: IdCurrency;
+    readonly amount: string;
+    readonly sender: string;
+    readonly recipient: string;
+    /** Whether a claim sent now would succeed (a time lock is unlocked; a hash lock is before its expiry). */
+    readonly claimable_now: boolean;
+  }[];
+  readonly total_count: number;
+  readonly next_offset?: number;
 }
 
 /** The answer of `/network/configuration`. */
@@ -1450,12 +1963,27 @@ export interface MilestoneFacts {
   readonly assets: boolean;
   /** The version of the name lists, or `null` when the milestone sets none. */
   readonly nameListVersion: number | null;
+  /** The four switches of the asset release: native assets (with their authority and the exit), time locks, hash locks and swaps. */
+  readonly seedbed: {
+    readonly assets: boolean;
+    readonly timeLocks: boolean;
+    readonly htlc: boolean;
+    readonly swaps: boolean;
+  };
+  /** The bounds of a time-locked transfer, or `null` where the milestone sets none: the most entries, and the last unlock slot. */
+  readonly timeLocks: { readonly maxEntries: number; readonly lastSlot: number } | null;
+  /** The least amount of one time-locked entry in whole units of the asset, a decimal string, or `null`. */
+  readonly timeLockMinEntryWholeUnits: string | null;
+  /** The fewest blocks between the next block and a hash lock's expiry, or `null`. */
+  readonly htlcMinLockBlocks: number | null;
 }
 
 /** The nonce and fee floor of an account's next transaction. */
 export interface SigningFacts {
   /** The next nonce: the highest of the node's and the account's pending transactions, plus one. */
   readonly nonce: bigint;
+  /** The account's confirmed nonce, the one a swap offer names as `makerNonce` (the next nonce is the wrong one for an offer). */
+  readonly confirmedNonce: bigint;
   /** Whether the transaction carries the account key (the account's first). */
   readonly carriesKey: boolean;
   /** The fee floor of the transaction. */
@@ -1478,12 +2006,12 @@ export function signingFacts(
 ): SigningFacts {
   const bytes = uint(length, U32, "the length");
   const count = uint(signatures, U32, "the number of signatures");
-  const facts = parse<{ nonce: string; carriesKey: boolean; feeFloor: string }>(
+  const facts = parse<{ nonce: string; confirmedNonce: string; carriesKey: boolean; feeFloor: string }>(
     idCall((module) =>
       module.idSigningFacts(object(details, "the details"), typeof pending === "string" ? pending : wire(pending), fees.handle, kind, bytes, count),
     ),
   );
-  return { nonce: BigInt(facts.nonce), carriesKey: facts.carriesKey, feeFloor: BigInt(facts.feeFloor) };
+  return { nonce: BigInt(facts.nonce), confirmedNonce: BigInt(facts.confirmedNonce), carriesKey: facts.carriesKey, feeFloor: BigInt(facts.feeFloor) };
 }
 
 /** Options of {@link IdRelay.connect}. */
@@ -1615,17 +2143,22 @@ export class IdRelay {
   }
 
   /**
-   * The capabilities of the network as this relay shows them: the profile's, with `finality` on
-   * exactly when {@link IdRelay.finalityConfiguration} says the milestone values enforce finality.
+   * The capabilities of the network as this relay shows them: the profile's, with `assets`,
+   * `migration-exit`, `time-locks`, `htlc` and `swaps` on exactly when the milestone of the relay's
+   * configuration switches each on, and `finality` on exactly when
+   * {@link IdRelay.finalityConfiguration} says the milestone values enforce finality.
    * It is off in the shadow mode and on a network that does not lift the finality fields, and it
    * is never assumed from anything else. Read from the relay's own answer for now; the answer of a
    * relay can only hide the capability or show `finalized`, which a client believes the relay about
    * in any case.
    */
   async capabilities(): Promise<Capabilities> {
-    const configuration = wire(await this.finalityConfiguration());
+    const finality = wire(await this.finalityConfiguration());
+    const milestone = wire(this.configuration);
     const profile = idProfileHandle(this.#source);
-    const names = idCall((module) => module.idProfileWithFinality(profile, configuration).capabilities()) as Capability[];
+    const names = idCall((module) =>
+      module.idProfileWithFinality(module.idProfileWithMilestone(profile, milestone), finality).capabilities(),
+    ) as Capability[];
     const list = Object.freeze([...names]);
     const set: ReadonlySet<string> = new Set(list);
     return Object.freeze({ has: (capability: Capability) => set.has(capability), list: () => list });

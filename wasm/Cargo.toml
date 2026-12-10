@@ -15,16 +15,23 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [features]
-# The two packages ship three WebAssembly modules, each built from this crate with default features off.
+# The two packages ship WebAssembly modules, each built from this crate with default features off.
 # @iceroot-network/sdk ships the core module (`--no-default-features --features core`: recovery phrases, the keystore, the
 # vote library and the profile) and the ID module (`--no-default-features --features id`: the IceRoot
-# chain's own formats, ML-DSA-65 keys and the version 2 node API); @iceroot-network/sdk-legacy
+# chain's own formats, ML-DSA-65 keys and the version 2 node API; its Node build adds
+# `validator-builders`); @iceroot-network/sdk-legacy
 # ships the legacy module (`--no-default-features --features legacy`: the ownership proofs of Solar
 # addresses, the only code with secp256k1). They share no state at run time. All are on by default so
 # that the native tests and examples see the whole crate.
-default = ["core", "id", "legacy"]
+default = ["core", "id", "legacy", "validator-builders"]
 core = []
 id = ["iceroot-sdk-bindings/id"]
+# The validator's own builders of the `id` module (`validatorRegister`, `validatorUpdate`,
+# `validatorResign`, `shareDeclare`) and the proofs of a validator's consensus and node keys. Off in
+# every build of the browser: a browser or a mobile wallet has no validator function in its code, so
+# the web and the classic-script builds of the ID module are made without it. The Node build of
+# the package turns it on, for the SDKs and a validator's own tools.
+validator-builders = ["id", "iceroot-sdk-bindings/validator-builders"]
 legacy = ["iceroot-sdk-bindings/legacy", "dep:secp256k1"]
 # Test seam: reproducible signatures for the cross-checks against native Rust. Only the test build
 # of the package enables it; the published build never does.
