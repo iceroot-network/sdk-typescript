@@ -15,6 +15,7 @@ use iceroot_sdk_bindings::id::api::{PreparedCall, Session};
 use iceroot_sdk_bindings::id::build::{Authorization, Builder, Draft, Signed};
 use iceroot_sdk_bindings::id::chain::{Ceremony, FeeScheduleHandle, IdChainHandle};
 use iceroot_sdk_bindings::id::keys::IdKey;
+use iceroot_sdk_bindings::id::offer::{Offer, SignedOffer};
 use wasm_bindgen::prelude::wasm_bindgen;
 
 use crate::error::{BindingError, Result};
@@ -455,6 +456,133 @@ impl IdBuilder {
     pub fn validator_update(&self, slot: &str, key: &str) -> Result<IdDraft> {
         self.builder.validator_update(slot, key).map(IdDraft::of)
     }
+
+    /// `VALIDATOR_RESIGN`: `kind` is `temporary`, `permanent` or `revoke`. A validator operation:
+    /// the fee is 0. The SDKs and the desktop wallet build it; a phone or browser wallet does not.
+    #[wasm_bindgen(js_name = validatorResign)]
+    pub fn validator_resign(&self, kind: &str) -> Result<IdDraft> {
+        self.builder.validator_resign(kind).map(IdDraft::of)
+    }
+
+    /// `BURN` of `amount` (a decimal string of base units) of `asset` (its id, 64 hexadecimal
+    /// digits, or `ROOT`).
+    #[wasm_bindgen(js_name = burnAsset)]
+    pub fn burn_asset(&self, asset: &str, amount: &str) -> Result<IdDraft> {
+        self.builder.burn_asset(asset, amount).map(IdDraft::of)
+    }
+
+    /// `ASSET_CREATE`: `spec` is JSON `{ name, symbol, decimals, supply, metadata?, distribution? }`.
+    #[wasm_bindgen(js_name = assetCreate)]
+    pub fn asset_create(&self, spec: &str) -> Result<IdDraft> {
+        self.builder.asset_create(spec).map(IdDraft::of)
+    }
+
+    /// `ASSET_METADATA_UPDATE`: `metadata` is JSON `{ uri, contentHash }`, or `null` to remove the
+    /// pointer.
+    #[wasm_bindgen(js_name = assetMetadataUpdate)]
+    pub fn asset_metadata_update(&self, asset: &str, metadata: &str) -> Result<IdDraft> {
+        self.builder
+            .asset_metadata_update(asset, metadata)
+            .map(IdDraft::of)
+    }
+
+    /// `AUTHORITY_PROPOSE`: the authority of `asset` is offered to `holder` (address text).
+    #[wasm_bindgen(js_name = authorityPropose)]
+    pub fn authority_propose(&self, asset: &str, holder: &str) -> Result<IdDraft> {
+        self.builder
+            .authority_propose(asset, holder)
+            .map(IdDraft::of)
+    }
+
+    /// `AUTHORITY_ACCEPT`: the proposed holder takes the authority of `asset`.
+    #[wasm_bindgen(js_name = authorityAccept)]
+    pub fn authority_accept(&self, asset: &str) -> Result<IdDraft> {
+        self.builder.authority_accept(asset).map(IdDraft::of)
+    }
+
+    /// `AUTHORITY_CANCEL`: the authority withdraws its pending proposal.
+    #[wasm_bindgen(js_name = authorityCancel)]
+    pub fn authority_cancel(&self, asset: &str) -> Result<IdDraft> {
+        self.builder.authority_cancel(asset).map(IdDraft::of)
+    }
+
+    /// `AUTHORITY_RENOUNCE`: the authority of `asset` is given up for good.
+    #[wasm_bindgen(js_name = authorityRenounce)]
+    pub fn authority_renounce(&self, asset: &str) -> Result<IdDraft> {
+        self.builder.authority_renounce(asset).map(IdDraft::of)
+    }
+
+    /// `ASSET_EXIT`: `amount` of `asset` leaves this chain; the builder's memo names the
+    /// destination and an exit without one is refused.
+    #[wasm_bindgen(js_name = assetExit)]
+    pub fn asset_exit(&self, asset: &str, amount: &str) -> Result<IdDraft> {
+        self.builder.asset_exit(asset, amount).map(IdDraft::of)
+    }
+
+    /// `TIME_LOCK_TRANSFER`: `entries` is `[{ address, amount, unlockSlot }]` in JSON.
+    #[wasm_bindgen(js_name = timeLockTransfer)]
+    pub fn time_lock_transfer(&self, asset: &str, entries: &str) -> Result<IdDraft> {
+        self.builder
+            .time_lock_transfer(asset, entries)
+            .map(IdDraft::of)
+    }
+
+    /// `TIME_LOCK_CLAIM`: `ids` is a JSON array of lock ids (64 hexadecimal digits each).
+    #[wasm_bindgen(js_name = timeLockClaim)]
+    pub fn time_lock_claim(&self, asset: &str, ids: &str) -> Result<IdDraft> {
+        self.builder.time_lock_claim(asset, ids).map(IdDraft::of)
+    }
+
+    /// `HTLC_LOCK`: `amount` of `asset` for `recipient`, claimable with the secret of `hash_lock`
+    /// until `expiry_height`, refundable to the sender after it.
+    #[wasm_bindgen(js_name = htlcLock)]
+    pub fn htlc_lock(
+        &self,
+        asset: &str,
+        recipient: &str,
+        amount: &str,
+        hash_lock: &str,
+        expiry_height: u32,
+    ) -> Result<IdDraft> {
+        self.builder
+            .htlc_lock(asset, recipient, amount, hash_lock, expiry_height)
+            .map(IdDraft::of)
+    }
+
+    /// `HTLC_CLAIM`: the recipient claims the lock `lock_id` of `asset` with `secret`.
+    #[wasm_bindgen(js_name = htlcClaim)]
+    pub fn htlc_claim(&self, asset: &str, lock_id: &str, secret: &str) -> Result<IdDraft> {
+        self.builder
+            .htlc_claim(asset, lock_id, secret)
+            .map(IdDraft::of)
+    }
+
+    /// `HTLC_REFUND`: the sender takes back the lock `lock_id` of `asset` after its expiry.
+    #[wasm_bindgen(js_name = htlcRefund)]
+    pub fn htlc_refund(&self, asset: &str, lock_id: &str) -> Result<IdDraft> {
+        self.builder.htlc_refund(asset, lock_id).map(IdDraft::of)
+    }
+
+    /// `SWAP`: the account, the taker, carries the maker's signed offer.
+    pub fn swap(&self, offer: &IdSignedOffer) -> Result<IdDraft> {
+        self.builder.swap(&offer.offer).map(IdDraft::of)
+    }
+
+    /// Whether every entry of `entries` (as for [`IdBuilder::time_lock_transfer`]) is at least the
+    /// network's minimum for an asset of `decimals` decimals; `BuildRefused` otherwise. Nothing is
+    /// checked until [`IdBuilder::with_relay_milestone`] gave the builder the milestone's facts.
+    #[wasm_bindgen(js_name = checkTimeLockMinimum)]
+    pub fn check_time_lock_minimum(&self, decimals: u8, entries: &str) -> Result<()> {
+        self.builder.check_time_lock_minimum(decimals, entries)
+    }
+
+    /// Whether a hash lock may expire at `expiry_height` when the next block is at `next_height`
+    /// (a decimal string); `BuildRefused` otherwise. Nothing is checked until
+    /// [`IdBuilder::with_relay_milestone`] gave the builder the milestone's facts.
+    #[wasm_bindgen(js_name = checkHtlcExpiry)]
+    pub fn check_htlc_expiry(&self, next_height: &str, expiry_height: u32) -> Result<()> {
+        self.builder.check_htlc_expiry(next_height, expiry_height)
+    }
 }
 
 /// A transaction built and ready to sign.
@@ -514,6 +642,21 @@ impl IdDraft {
         self.draft.preview_for(hrp_text, Some(&key.key))
     }
 
+    /// For an `ASSET_CREATE`, the id the new asset gets (64 hexadecimal digits), known before
+    /// anyone signs; `undefined` for every other operation.
+    #[wasm_bindgen(js_name = createdAsset)]
+    pub fn created_asset(&self) -> Option<String> {
+        self.draft.created_asset()
+    }
+
+    /// The ids of the locks the transaction opens, a JSON array of 64-digit hexadecimal text: one
+    /// per entry of a `TIME_LOCK_TRANSFER`, the transaction's own id for an `HTLC_LOCK`, `[]` for
+    /// every other operation.
+    #[wasm_bindgen(js_name = escrowIds)]
+    pub fn escrow_ids(&self) -> String {
+        self.draft.escrow_ids()
+    }
+
     /// Puts the witness entries (a JSON array, in any order) together with the draft.
     pub fn attach(&self, witnesses: &str) -> Result<IdSigned> {
         self.draft
@@ -534,6 +677,17 @@ impl IdSigned {
     /// Reads `bytes` with Heartwood's decoder under the transaction rules of the fresh genesis.
     pub fn decode(bytes: &[u8]) -> Result<IdSigned> {
         Signed::decode(bytes).map(|signed| IdSigned { signed })
+    }
+
+    /// Reads `bytes` under the rules of the milestone the checked relay `session` states: the
+    /// switches of the asset release and the time-lock bounds. A transaction of the asset group
+    /// (a native asset, a time lock, a hash lock, a swap) is read only under them;
+    /// [`IdSigned::decode`] refuses it as `reserved_type`. Refused with `RelayNotChecked` until
+    /// the session's configuration was accepted.
+    #[wasm_bindgen(js_name = decodeUnder)]
+    pub fn decode_under(bytes: &[u8], session: &IdSession) -> Result<IdSigned> {
+        let facts = session.session.milestone_facts()?;
+        Signed::decode_under(bytes, &facts).map(|signed| IdSigned { signed })
     }
 
     /// The wire bytes.
@@ -640,6 +794,115 @@ impl IdAuthorization {
     }
 }
 
+/// A swap offer: the maker's terms with no signature yet.
+#[wasm_bindgen]
+#[derive(Debug, Clone)]
+pub struct IdOffer {
+    offer: Offer,
+}
+
+#[wasm_bindgen]
+impl IdOffer {
+    /// The offer in `terms` (JSON): `{ maker, give: { asset, amount }, want: { asset, amount },
+    /// expiryHeight, makerNonce }`. `makerNonce` is the maker's confirmed nonce (the node's
+    /// `accountDetails` `nonce`): the offer holds while the maker's nonce is still that value.
+    #[wasm_bindgen(constructor)]
+    pub fn new(chain: &IdChain, terms: &str) -> Result<IdOffer> {
+        Offer::new(&chain.chain, terms).map(|offer| IdOffer { offer })
+    }
+
+    /// The offer's id in hexadecimal text.
+    pub fn id(&self) -> String {
+        self.offer.id()
+    }
+
+    /// What signing the offer commits the maker to, in JSON: `{ kind: "offer", id, maker, give,
+    /// want, expiryHeight, makerNonce }`.
+    pub fn preview(&self) -> String {
+        self.offer.preview()
+    }
+
+    /// The message every signing key of the maker signs.
+    #[wasm_bindgen(js_name = signingPayload)]
+    pub fn signing_payload(&self) -> Result<Vec<u8>> {
+        self.offer.signing_payload()
+    }
+
+    /// The witness entry of `member` made with `key`, as `{ member, publicKey?, signature }`;
+    /// `carry_key` is for a maker whose account has no keys on chain yet.
+    pub fn witness(&self, member: u8, key: &IdKeyHandle, carry_key: bool) -> Result<String> {
+        self.offer.witness(member, &key.key, carry_key)
+    }
+
+    /// The offer with witness entries (a JSON array) made by [`IdOffer::witness`].
+    #[wasm_bindgen(js_name = withWitness)]
+    pub fn with_witness(&self, witnesses: &str) -> Result<IdSignedOffer> {
+        self.offer
+            .with_witness(witnesses)
+            .map(|offer| IdSignedOffer { offer })
+    }
+}
+
+/// An offer with its maker's witness: what a taker puts into a `SWAP`.
+#[wasm_bindgen]
+#[derive(Debug, Clone)]
+pub struct IdSignedOffer {
+    offer: SignedOffer,
+}
+
+#[wasm_bindgen]
+impl IdSignedOffer {
+    /// Reads the body of a `SWAP`'s offer part strictly.
+    #[wasm_bindgen(js_name = fromBytes)]
+    pub fn from_bytes(chain: &IdChain, bytes: &[u8]) -> Result<IdSignedOffer> {
+        SignedOffer::from_bytes(&chain.chain, bytes).map(|offer| IdSignedOffer { offer })
+    }
+
+    /// Reads an offer file made for this chain. The signatures are not checked: see
+    /// [`IdSignedOffer::verify`].
+    #[wasm_bindgen(js_name = fromFile)]
+    pub fn from_file(chain: &IdChain, text: &str) -> Result<IdSignedOffer> {
+        SignedOffer::from_file(&chain.chain, text).map(|offer| IdSignedOffer { offer })
+    }
+
+    /// The body of a `SWAP`'s offer part.
+    #[wasm_bindgen(js_name = toBytes)]
+    pub fn to_bytes(&self) -> Vec<u8> {
+        self.offer.to_bytes()
+    }
+
+    /// The offer file, a JSON object with sorted keys.
+    #[wasm_bindgen(js_name = toFile)]
+    pub fn to_file(&self) -> String {
+        self.offer.to_file()
+    }
+
+    /// What the offer says, in JSON: `{ id, maker, give, want, expiryHeight, makerNonce, signers,
+    /// carriedKey }`.
+    pub fn summary(&self) -> String {
+        self.offer.summary()
+    }
+
+    /// Verifies the maker's signatures against `key`, the maker's account key (an account without
+    /// a second key). The first failure is `InvalidSignature`.
+    pub fn verify(&self, key: &IdKeyHandle) -> Result<()> {
+        self.offer.verify(Some(&key.key), None)
+    }
+
+    /// As [`IdSignedOffer::verify`] for a maker with a second key: both keys sign.
+    #[wasm_bindgen(js_name = verifyWithSecond)]
+    pub fn verify_with_second(&self, key: &IdKeyHandle, second: &IdKeyHandle) -> Result<()> {
+        self.offer.verify(Some(&key.key), Some(&second.key))
+    }
+
+    /// Verifies the signatures against the key the offer carries (a maker with no key on chain
+    /// yet); `InvalidSignature` when it carries none.
+    #[wasm_bindgen(js_name = verifyCarried)]
+    pub fn verify_carried(&self) -> Result<()> {
+        self.offer.verify(None, None)
+    }
+}
+
 /// One prepared call of the node API (version 2): the request to send and the decoder of its
 /// answer.
 #[wasm_bindgen]
@@ -733,7 +996,9 @@ impl IdSession {
     }
 
     /// What the milestone of the checked configuration says besides the fee floor, in JSON:
-    /// `{ assets, nameListVersion }` (the version is `null` when the milestone sets none). Refused
+    /// `{ assets, nameListVersion, seedbed: { assets, timeLocks, htlc, swaps }, timeLocks: {
+    /// maxEntries, lastSlot } | null, timeLockMinEntryWholeUnits (a decimal string) | null,
+    /// htlcMinLockBlocks | null }` (the version is `null` when the milestone sets none). Refused
     /// with `RelayNotChecked` until the configuration was accepted.
     #[wasm_bindgen(js_name = milestoneFacts)]
     pub fn milestone_facts(&self) -> Result<String> {
@@ -741,6 +1006,20 @@ impl IdSession {
         Ok(serde_json::json!({
             "assets": facts.assets,
             "nameListVersion": facts.name_list_version,
+            "seedbed": {
+                "assets": facts.seedbed.assets,
+                "timeLocks": facts.seedbed.time_locks,
+                "htlc": facts.seedbed.htlc,
+                "swaps": facts.seedbed.swaps,
+            },
+            "timeLocks": facts.time_locks.map(|bounds| serde_json::json!({
+                "maxEntries": bounds.max_entries,
+                "lastSlot": bounds.last_slot,
+            })),
+            "timeLockMinEntryWholeUnits": facts
+                .time_lock_min_entry_whole_units
+                .map(|units| units.to_string()),
+            "htlcMinLockBlocks": facts.htlc_min_lock_blocks,
         })
         .to_string())
     }
@@ -849,4 +1128,36 @@ pub fn id_check_asset_id(text: &str) -> Result<String> {
 #[wasm_bindgen(js_name = idCheckName)]
 pub fn id_check_name(version: u32, name: &str, in_genesis: bool) -> Result<()> {
     shared::chain::check_name(version, name, in_genesis)
+}
+
+/// The hash lock of `secret` (64 hexadecimal digits): its plain SHA-256, as 64 hexadecimal
+/// digits.
+#[wasm_bindgen(js_name = idHtlcHashLock)]
+pub fn id_htlc_hash_lock(secret: &str) -> Result<String> {
+    shared::offer::hash_lock(secret)
+}
+
+/// A new random secret for a hash lock, as 64 hexadecimal digits. Keep it private until the claim.
+#[wasm_bindgen(js_name = idHtlcSecretNew)]
+pub fn id_htlc_secret_new() -> Result<String> {
+    shared::offer::new_secret()
+}
+
+/// Whether a swap's offer is still open when the next block is at `next_height` (a decimal
+/// string): the node takes a swap only below the offer's `expiry_height`; `BuildRefused`
+/// otherwise.
+#[wasm_bindgen(js_name = idCheckOfferExpiry)]
+pub fn id_check_offer_expiry(next_height: &str, expiry_height: u32) -> Result<()> {
+    Builder::check_offer_expiry(next_height, expiry_height)
+}
+
+/// `profile` with the capabilities of the asset release (`assets`, `migration-exit`,
+/// `time-locks`, `htlc`, `swaps`) read from `configuration`, the answer to `networkConfiguration`
+/// (JSON): each on exactly when the milestone it states has the matching switch on.
+#[wasm_bindgen(js_name = idProfileWithMilestone)]
+pub fn id_profile_with_milestone(
+    profile: &ProfileHandle,
+    configuration: &str,
+) -> Result<ProfileHandle> {
+    shared::api::profile_with_milestone(profile.profile(), configuration).map(ProfileHandle::of)
 }
