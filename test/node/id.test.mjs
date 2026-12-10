@@ -301,8 +301,9 @@ test("the fee schedule of a configuration, and the nonce and floor of the next t
   const pending = id.signingFacts(details, [pooled], first, "transfer", 5426, 1);
   assert.equal(pending.nonce, 6n);
   // The confirmed nonce, which a swap offer names, is not moved by the pool.
-  assert.equal(pending.confirmedNonce, facts.confirmedNonce);
-  assert.equal(facts.confirmedNonce, facts.nonce - 1n);
+  // (the account's `nonce` is 0 and the pool holds 1: the next nonce is 2, the confirmed one 0).
+  assert.equal(facts.confirmedNonce, 0n);
+  assert.equal(pending.confirmedNonce, 0n);
   const fresh = id.signingFacts(json("account-details.new.answer.json"), [], first, "name-register", 400, 1);
   assert.deepEqual([fresh.nonce, fresh.carriesKey], [1n, true]);
 });

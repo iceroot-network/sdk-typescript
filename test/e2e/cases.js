@@ -249,9 +249,14 @@
 
     /**
      * Runs one step of a case. options: chain (needs the live chain), needs (flags that must be set
-     * by earlier steps), provides (the flag this step sets when it passes).
+     * by earlier steps), provides (the flag this step sets when it passes), validators (the step uses
+     * the validator's own builders, which only the Node build has: where the build has none, the
+     * browser's, the step is not part of the run and leaves no record).
      */
     async function step(number, name, options, f) {
+      if (options.validators && typeof ctx.id.IdBuilder.prototype.validatorRegister !== "function") {
+        return { name: name, status: NOT_RUN, reason: "not in this build", detail: "the validator's builders are in the Node build only" };
+      }
       var started = Date.now();
       current = { number: number, name: name };
       if (ctx.stepStarted) {
@@ -1008,7 +1013,7 @@
     var validatorEntry = seeds.validators[env.validatorIndex];
     var validatorKey;
 
-    await step(6, "SHARE_DECLARE is built by a fixture validator's account key and read back", {}, function () {
+    await step(6, "SHARE_DECLARE is built by a fixture validator's account key and read back", { validators: true }, function () {
       var key = phraseKey(devnetPhrase, Number(/\/(\d+)'$/.exec(validatorEntry.accountPath)[1]));
       var draft = id.IdBuilder.create(chain, fees, key.address(hrp), 1n).shareDeclare(1000, 7, key.address(hrp));
       var read = id.IdTransaction.decode(draft.sign(key).bytes).summary(hrp);
@@ -1017,7 +1022,7 @@
       expectEqual(read.operation.intervalDays, 7, "the interval");
     });
 
-    await step(6, "the validator declares its terms and the node shows them", { chain: true, needs: ["alice"], provides: "terms" }, async function () {
+    await step(6, "the validator declares its terms and the node shows them", { chain: true, validators: true, needs: ["alice"], provides: "terms" }, async function () {
       validatorKey = phraseKey(devnetPhrase, Number(/\/(\d+)'$/.exec(validatorEntry.accountPath)[1]));
       await fund(validatorKey.address(hrp), 100n * ROOT);
       await sendAndWait(validatorKey, function (builder) {
@@ -1045,7 +1050,7 @@
 
     var declaredAt;
 
-    await step(7, "the declaration is read back from the indexer's /validator/declarations", { chain: true, needs: ["terms", "indexer"], provides: "declared" }, async function () {
+    await step(7, "the declaration is read back from the indexer's /validator/declarations", { chain: true, validators: true, needs: ["terms", "indexer"], provides: "declared" }, async function () {
       var sent = await sendAndWait(validatorKey, function (builder) {
         return builder.transfer([{ address: alice.address(hrp), amount: 1n }]);
       }, { builder: { memo: memo } });
@@ -1064,7 +1069,7 @@
       expectEqual(id.IdDeclaration.parse(found.memo).operator, "E2E Operator " + ctx.label, "the operator read back");
     });
 
-    await step(7, "the declaration is read back by VoteSnapshot.fromIndexer from /validator/snapshot", { chain: true, needs: ["declared", "indexer"] }, async function () {
+    await step(7, "the declaration is read back by VoteSnapshot.fromIndexer from /validator/snapshot", { chain: true, validators: true, needs: ["declared", "indexer"] }, async function () {
       await waitIndexed(declaredAt);
       // Every page of one read, all at the block of the first (the vote library refuses pages of two blocks).
       var first = await indexer.request("validatorSnapshot", { page: { offset: 0, limit: 100 } });
@@ -1103,7 +1108,7 @@
     var consensusKey;
     var nodeKey;
 
-    await step(8, "VALIDATOR_REGISTER is built with two seed keys and their proofs", {}, function () {
+    await step(8, "VALIDATOR_REGISTER is built with two seed keys and their proofs", { validators: true }, function () {
       var account = phraseKey(phrase, 20);
       var builder = id.IdBuilder.create(chain, fees, account.address(hrp), 1n);
       var draft = builder.validatorRegister(candidateName, builder.prove("consensus", seedKey()), builder.prove("node", seedKey()));
@@ -1112,7 +1117,7 @@
       expectEqual(read.id, draft.id, "the id");
     });
 
-    await step(8, "the validator registers and the node shows its two keys", { chain: true, needs: ["alice"], provides: "candidate" }, async function () {
+    await step(8, "the validator registers and the node shows its two keys", { chain: true, validators: true, needs: ["alice"], provides: "candidate" }, async function () {
       candidate = phraseKey(phrase, 20);
       consensusKey = seedKey();
       nodeKey = seedKey();
@@ -1127,7 +1132,7 @@
       expectEqual(shown.validator.keys.node.public_key, nodeKey.publicKey, "the node public key");
     });
 
-    await step(9, "VALIDATOR_UPDATE is built for each role", {}, function () {
+    await step(9, "VALIDATOR_UPDATE is built for each role", { validators: true }, function () {
       var account = phraseKey(phrase, 21);
       ["node", "consensus"].forEach(function (slot, offset) {
         var builder = id.IdBuilder.create(chain, fees, account.address(hrp), BigInt(2 + offset));
@@ -1136,7 +1141,7 @@
       });
     });
 
-    await step(9, "the node key is replaced and the node shows it", { chain: true, needs: ["candidate"], provides: "node-updated" }, async function () {
+    await step(9, "the node key is replaced and the node shows it", { chain: true, validators: true, needs: ["candidate"], provides: "node-updated" }, async function () {
       var replacement = seedKey();
       await sendAndWait(candidate, function (builder) {
         return builder.validatorUpdate("node", builder.prove("node", replacement));
@@ -1145,7 +1150,7 @@
       expectEqual(shown.validator.keys.node.key_id, replacement.keyId, "the node key id after the update");
     });
 
-    await step(9, "the consensus key is replaced and the node shows it, pending or in force", { chain: true, needs: ["candidate"] }, async function () {
+    await step(9, "the consensus key is replaced and the node shows it, pending or in force", { chain: true, validators: true, needs: ["candidate"] }, async function () {
       var replacement = seedKey();
       await sendAndWait(candidate, function (builder) {
         return builder.validatorUpdate("consensus", builder.prove("consensus", replacement));
