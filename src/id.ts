@@ -78,6 +78,7 @@ import {
 export * from "./id-errors.js";
 export * from "./id-activity.js";
 export * from "./id-finality.js";
+export * from "./id-signers.js";
 export * from "./id-indexer.js";
 export { IdCall, type IdAnswer, type IdRequest, type IdResponse } from "./id-call.js";
 export { initId, initIdSync, isIdInitialized } from "./id-init.js";
