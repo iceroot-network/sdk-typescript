@@ -7,8 +7,8 @@ The WebAssembly modules of this package are compiled from the Rust SDK, [sdk-rus
 | | |
 |---|---|
 | Repository | `iceroot-network/sdk-rust` |
-| Branch | `all-tx-types-1210` |
-| Commit | `6b7d6db20fb293431bf6e33f800bd6c3795036d4` |
+| Branch | `dev` |
+| Commit | `773fa2f376d82ae8c8c7007d03f67802c72cde8c` (the merge of the pull request `all-tx-types-1210`) |
 | What it adds | the builders, the offer file and the readers for native assets, time locks, hash locks, swaps and the key operations; the named refusal codes of the builders; the confirmed maker nonce of an offer; the burn minimum; the cargo feature `validator-builders` that keeps the validator's builders out of the browser's module; the Tauri plugin's commands for them, and the validator's own commands for desktop builds only |
 
 To reproduce a build of this package from that commit:
@@ -16,11 +16,11 @@ To reproduce a build of this package from that commit:
 <!-- sample: plain -->
 ```sh
 git clone https://github.com/iceroot-network/sdk-rust.git ../sdk-rust
-git -C ../sdk-rust checkout 6b7d6db20fb293431bf6e33f800bd6c3795036d4
+git -C ../sdk-rust checkout 773fa2f376d82ae8c8c7007d03f67802c72cde8c
 npm ci && npm run build
 ```
 
-CI checks sdk-rust out at the branch a pull request targets (`dev`), so this change passes CI only once the sdk-rust branch above is merged into `dev`. Release builds use the sdk-rust tag that matches the package version.
+CI checks sdk-rust out at the branch a pull request targets (`dev`). Release builds use the sdk-rust tag that matches the package version.
 
 ## What this package adds over the Rust SDK
 
