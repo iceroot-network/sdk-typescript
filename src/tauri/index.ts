@@ -33,7 +33,14 @@ export {
 } from "./profiles.js";
 
 export { Mnemonic, type AccountOptions, type PhraseCheck, type PhraseProblem } from "./keys.js";
-export { IdWallet, type IdWalletDraft, type IdWalletKey, type IdWalletLink, type IdWalletSigned } from "./id.js";
+export {
+  IdWallet,
+  type IdWalletDraft,
+  type IdWalletKey,
+  type IdWalletLink,
+  type IdWalletSigned,
+  type IdWalletSigner,
+} from "./id.js";
 export type { MessageSignature, SignedMessage } from "../messages.js";
 export type { SignInExpectations, SignInFields, SignInRequest, SignInSigning } from "../signin.js";
 
