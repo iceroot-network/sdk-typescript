@@ -175,47 +175,6 @@ const PLAIN: Readonly<Record<string, Plain>> = {
   EventStream: EventStreamError,
 };
 
-/**
- * The refusals of the builders of the asset group that the shared bindings report with the problem
- * `other` and no fields (their `build_details` names only the older problems), told apart by the
- * text of their message so that an application can branch on `details.problem`. A refusal that
- * names its problem already is returned as it is, so this becomes a no-op once the bindings name
- * these themselves.
- */
-const UNNAMED_BUILD_PROBLEMS: readonly (readonly [RegExp, string, readonly string[]])[] = [
-  [/^an exit needs a memo that names the destination/, "exit-needs-memo", []],
-  [/^ROOT never exits$/, "root-cannot-exit", []],
-  [/^the hash lock expires at height (\d+); the earliest the network accepts is (\d+)$/, "htlc-expiry-too-soon", ["expiry", "earliest"]],
-  [/^the offer expires at height (\d+); the next block is (\d+)$/, "offer-expired", ["expiry", "height"]],
-  [/^a time-locked entry of (\d+) is below the minimum of (\d+) base units$/, "time-lock-entry-below-minimum", ["amount", "minimum"]],
-  [/^(.+) is not taken by this network yet \(reserved_type\)$/, "not-in-force", ["operation"]],
-  [/^the transaction's witness does not hold: /, "witness-verify", []],
-  [/^the offer's signatures do not hold: /, "offer-signature", []],
-  [/^the offer was made for another maker than the account that signs it$/, "offer-maker", []],
-  [/^the taker of a swap cannot be the offer's maker$/, "swap-self-trade", []],
-  [/^the swap does not fit a transaction: /, "swap-too-large", []],
-  [/^the offer file is refused: (.+)$/, "offer-file", ["reason"]],
-];
-
-function namedBuildProblem(message: string, details: ErrorDetails): ErrorDetails {
-  if (details["problem"] !== "other") {
-    return details;
-  }
-  // The bindings put the name of the failing step in front of the text ("transaction: ...").
-  const text = message.replace(/^(?:transaction|offer|swap): /, "");
-  for (const [pattern, problem, names] of UNNAMED_BUILD_PROBLEMS) {
-    const found = pattern.exec(text);
-    if (found !== null) {
-      const fields: Record<string, string> = {};
-      names.forEach((name, index) => {
-        fields[name] = found[index + 1] ?? "";
-      });
-      return { ...details, ...fields, problem };
-    }
-  }
-  return details;
-}
-
 /** The longest text of a node's own that an error's details keep. */
 const MAX_NODE_TEXT = 200;
 
@@ -244,7 +203,7 @@ function nodeText(details: Record<string, unknown>): Record<string, unknown> {
  * separator and invisible characters escaped.
  */
 export function errorFromCode(code: string, rawMessage: string, rawDetails: ErrorDetails): IceRootError {
-  const details = boundedDetails(code === "BuildRefused" ? namedBuildProblem(rawMessage, rawDetails) : rawDetails);
+  const details = boundedDetails(rawDetails);
   const message = bounded(rawMessage, MAX_TEXT);
   switch (code) {
     case "Refused": {

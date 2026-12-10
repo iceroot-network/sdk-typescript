@@ -12,8 +12,7 @@ import type {
   IdVoteEntry,
   NameAuthorizationFields,
 } from "../id.js";
-import { BuildRefused } from "../id-errors.js";
-import { decimal, U32, U8, uint, wire } from "../internal/id-wire.js";
+import { decimal, ROOT_ASSET, U32, U8, uint, wire } from "../internal/id-wire.js";
 import { pathNumber } from "../internal/key-args.js";
 import { profileOf, type ProfileSource } from "../profiles.js";
 import type { KeystoreData } from "../keystore.js";
@@ -174,8 +173,11 @@ export const IdWallet = {
     return (await invoke<{ authorization: string }>("id_name_authorization_sign", { draft })).authorization;
   },
 
-  /** `BURN` of a native asset (`ROOT` is the ROOT burn). */
+  /** `BURN` of a native asset (`"ROOT"` is the ROOT burn, the same as {@link IdWallet.draftBurn}). */
   draftBurnAsset(link: number, key: number, asset: string, amount: bigint, memo?: string): Promise<IdWalletDraft> {
+    if (asset === ROOT_ASSET) {
+      return IdWallet.draftBurn(link, key, amount, memo);
+    }
     return invoke("id_draft_burn_asset", { link, key, asset, amount: decimal(amount, "an amount"), memo });
   },
 
@@ -213,17 +215,10 @@ export const IdWallet = {
   },
 
   /**
-   * `ASSET_EXIT`: the `memo` names the destination on the other chain and is required (a blank
-   * memo is refused here and by the plugin with `BuildRefused`, problem `exit-needs-memo`).
+   * `ASSET_EXIT`: the `memo` names the destination on the other chain and is required (the plugin
+   * refuses a missing, blank or invisible memo with `BuildRefused`, problem `exit-needs-memo`).
    */
   draftAssetExit(link: number, key: number, asset: string, amount: bigint, memo: string): Promise<IdWalletDraft> {
-    if (typeof memo !== "string" || memo.trim() === "") {
-      return Promise.reject(
-        new BuildRefused("an exit needs a memo that names the destination: without one the units are lost", {
-          problem: "exit-needs-memo",
-        }),
-      );
-    }
     return invoke("id_draft_asset_exit", { link, key, asset, amount: decimal(amount, "an amount"), memo });
   },
 

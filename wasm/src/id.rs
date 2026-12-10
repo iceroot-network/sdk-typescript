@@ -317,8 +317,9 @@ impl IdBuilder {
             .map(|builder| IdBuilder { builder })
     }
 
-    /// The proof of possession of `key` for the slot `role` (`account`, `second`, `consensus` or
-    /// `node`), as `{ publicKey, proof }` in JSON.
+    /// The proof of possession of `key` for the slot `role` (`account` or `second`; with the
+    /// feature `validator-builders` also `consensus` or `node`), as `{ publicKey, proof }` in JSON.
+    /// A build without the feature refuses the roles of a validator's keys.
     pub fn prove(&self, role: &str, key: &IdKeyHandle) -> Result<String> {
         self.builder.prove(role, &key.key)
     }
@@ -423,7 +424,9 @@ impl IdBuilder {
             .map(IdDraft::of)
     }
 
-    /// `SHARE_DECLARE`: a validator's reward-sharing terms, paid from the address `payout`.
+    /// `SHARE_DECLARE`: a validator's reward-sharing terms, paid from the address `payout`. Only
+    /// with the feature `validator-builders`: the browser's module does not have it.
+    #[cfg(feature = "validator-builders")]
     #[wasm_bindgen(js_name = shareDeclare)]
     pub fn share_declare(
         &self,
@@ -438,7 +441,8 @@ impl IdBuilder {
 
     /// `VALIDATOR_REGISTER` with the `consensus` and `node` keys, each `{ publicKey, proof }`.
     /// `name` is the name to register with the validator, or `undefined` for an account that
-    /// holds one.
+    /// holds one. Only with the feature `validator-builders`.
+    #[cfg(feature = "validator-builders")]
     #[wasm_bindgen(js_name = validatorRegister)]
     pub fn validator_register(
         &self,
@@ -451,21 +455,25 @@ impl IdBuilder {
             .map(IdDraft::of)
     }
 
-    /// `VALIDATOR_UPDATE`: the key of `slot` (`consensus` or `node`) becomes `key`.
+    /// `VALIDATOR_UPDATE`: the key of `slot` (`consensus` or `node`) becomes `key`. Only with the
+    /// feature `validator-builders`.
+    #[cfg(feature = "validator-builders")]
     #[wasm_bindgen(js_name = validatorUpdate)]
     pub fn validator_update(&self, slot: &str, key: &str) -> Result<IdDraft> {
         self.builder.validator_update(slot, key).map(IdDraft::of)
     }
 
     /// `VALIDATOR_RESIGN`: `kind` is `temporary`, `permanent` or `revoke`. A validator operation:
-    /// the fee is 0. The SDKs and the desktop wallet build it; a phone or browser wallet does not.
+    /// the fee is 0. The SDKs and the desktop wallet build it; a phone or browser wallet does not,
+    /// and the browser's module is built without it (the feature `validator-builders`).
+    #[cfg(feature = "validator-builders")]
     #[wasm_bindgen(js_name = validatorResign)]
     pub fn validator_resign(&self, kind: &str) -> Result<IdDraft> {
         self.builder.validator_resign(kind).map(IdDraft::of)
     }
 
     /// `BURN` of `amount` (a decimal string of base units) of `asset` (its id, 64 hexadecimal
-    /// digits, or `ROOT`).
+    /// digits; the ROOT burn is [`IdBuilder::burn`], which the TypeScript wrapper uses for `ROOT`).
     #[wasm_bindgen(js_name = burnAsset)]
     pub fn burn_asset(&self, asset: &str, amount: &str) -> Result<IdDraft> {
         self.builder.burn_asset(asset, amount).map(IdDraft::of)

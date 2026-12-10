@@ -90,7 +90,10 @@ const crateDir = join(repo, "wasm");
 
 // The modules of both packages. `features` are the crate's features per variant (default features are always
 // off); `seams` are the exports of the test seams, which the test module must have and the release
-// module must not; `iifeEntry` is the classic-script entry per variant.
+// module must not; `iifeEntry` is the classic-script entry per variant. `nodeFeatures`, where a
+// module has it, are the features of the module the Node build ships, which differs from the one
+// the browser's builds (web and classic script) ship: the ID module's Node build has the
+// validator's builders (`validator-builders`) and the browser's never has them.
 const ALL_MODULES = [
   {
     key: "core",
@@ -111,6 +114,7 @@ const ALL_MODULES = [
     iifeInner: "__icerootSdkId",
     bytesGlobal: "IceRootSdkIdWasmBytes",
     features: { release: "id", test: "id,fixed-aux" },
+    nodeFeatures: { release: "id,validator-builders", test: "id,fixed-aux,validator-builders" },
     seams: ["wasmMemory"],
     iifeEntry: { release: "iife-id.ts", test: "testing-id.ts" },
   },
@@ -128,6 +132,27 @@ const ALL_MODULES = [
 ];
 // The modules of the package being built.
 const MODULES = ALL_MODULES.filter((module) => (module.key === "legacy") === isLegacy);
+
+// The exports of the validator's builders: the Node build of the ID module has them, no browser
+// build (web, classic script) does, and neither does any file of the browser's JavaScript.
+const VALIDATOR_EXPORTS = ["validatorRegister", "validatorUpdate", "validatorResign", "shareDeclare"];
+
+// The builds of one module: the one build for every target, or (the ID module) one for the
+// browser's targets and one for Node.
+function buildsOf(module) {
+  if (module.nodeFeatures === undefined) {
+    return [{ tag: "", features: module.features[variant], targets: ["web", "node", "iife"] }];
+  }
+  return [
+    { tag: "", features: module.features[variant], targets: ["web", "iife"] },
+    { tag: ":node", features: module.nodeFeatures[variant], targets: ["node"] },
+  ];
+}
+
+// The key of the optimized module that `target` ships.
+function optimizedKey(module, target) {
+  return module.nodeFeatures !== undefined && target === "node" ? `${module.key}:node` : module.key;
+}
 
 // The features rustc enables by default for wasm32-unknown-unknown. wasm-bindgen drops the
 // target_features section, so wasm-opt is told the same set explicitly and never adds others.
@@ -148,10 +173,13 @@ async function main() {
   rmSync(wasmDir, { recursive: true, force: true });
   const optimized = new Map();
   for (const module of MODULES) {
-    const wasm = compileBindings(tools, module);
-    runWasmBindgen(tools, module, wasm);
-    optimized.set(module.key, optimize(tools, module));
+    for (const build of buildsOf(module)) {
+      const wasm = compileBindings(tools, module, build);
+      runWasmBindgen(tools, module, build, wasm);
+      optimized.set(`${module.key}${build.tag}`, optimize(tools, module, build));
+    }
     checkTestSeam(module);
+    checkValidatorSurface(module);
   }
 
   rmSync(outDir, { recursive: true, force: true });
@@ -239,9 +267,13 @@ function rustFlags() {
   ];
 }
 
-function compileBindings(tools, module) {
-  step(`compiling the ${module.key} module for wasm32-unknown-unknown`);
-  const targetDir = join(crateDir, "target", `${variant === "release" ? "release-build" : "test-build"}-${module.key}`);
+function compileBindings(tools, module, build) {
+  step(`compiling the ${module.key} module (${build.features}) for wasm32-unknown-unknown`);
+  const targetDir = join(
+    crateDir,
+    "target",
+    `${variant === "release" ? "release-build" : "test-build"}-${module.key}${build.tag.replace(":", "-")}`,
+  );
   const args = [
     "build",
     "--release",
@@ -252,7 +284,7 @@ function compileBindings(tools, module) {
     "--target-dir",
     targetDir,
   ];
-  args.push("--no-default-features", "--features", module.features[variant]);
+  args.push("--no-default-features", "--features", build.features);
   const env = { ...process.env, ...tools.compilerEnv, CARGO_ENCODED_RUSTFLAGS: rustFlags().join("\x1f") };
   delete env.RUSTFLAGS;
   run("cargo", args, { cwd: crateDir, env });
@@ -265,25 +297,26 @@ const GLUE_TARGETS = [
   { name: "iife", target: "no-modules" },
 ];
 
-function runWasmBindgen(tools, module, wasm) {
-  step(`generating the JavaScript glue of the ${module.key} module`);
-  for (const { name, target } of GLUE_TARGETS) {
+function runWasmBindgen(tools, module, build, wasm) {
+  step(`generating the JavaScript glue of the ${module.key} module for ${build.targets.join(", ")}`);
+  const glue = GLUE_TARGETS.filter(({ name }) => build.targets.includes(name));
+  for (const { name, target } of glue) {
     run(tools.bindgen, ["--target", target, "--out-dir", join(wasmDir, name), "--out-name", module.outName, wasm]);
   }
-  const first = readFileSync(join(wasmDir, "web", `${module.outName}_bg.wasm`));
-  for (const { name } of GLUE_TARGETS) {
+  const first = readFileSync(join(wasmDir, glue[0].name, `${module.outName}_bg.wasm`));
+  for (const { name } of glue) {
     if (!first.equals(readFileSync(join(wasmDir, name, `${module.outName}_bg.wasm`)))) {
       fail(`wasm-bindgen produced a different ${module.key} module for the ${name} target`);
     }
   }
 }
 
-function optimize(tools, module) {
+function optimize(tools, module, build) {
   // The ID module compresses better with -O1. The size gate measures the gzip payload.
   const level = module.key === "id" ? "-O1" : "-Oz";
-  step(`optimizing the ${module.key} module with wasm-opt ${level}`);
-  const input = join(wasmDir, "web", `${module.outName}_bg.wasm`);
-  const optimized = join(wasmDir, `${module.outName}_bg.opt.wasm`);
+  step(`optimizing the ${module.key} module${build.tag} with wasm-opt ${level}`);
+  const input = join(wasmDir, build.targets[0], `${module.outName}_bg.wasm`);
+  const optimized = join(wasmDir, `${module.outName}_bg.opt${build.tag.replace(":", "-")}.wasm`);
   // --converge repeats the passes while the module still shrinks.
   run(tools.wasmOpt, [level, "--converge", ...WASM_FEATURES, input, "-o", optimized]);
   return optimized;
@@ -298,6 +331,29 @@ function checkTestSeam(module) {
     }
     if (variant === "test" && !present) {
       fail(`the test ${module.key} module lacks the test seam ${seam}`);
+    }
+  }
+}
+
+// The validator's builders are in the Node build of the ID module and in no browser build: not in
+// the WebAssembly glue of the web and classic-script targets (which names every export of the
+// module), and the Node glue has all of them.
+function checkValidatorSurface(module) {
+  if (module.nodeFeatures === undefined) {
+    return;
+  }
+  for (const target of ["web", "iife"]) {
+    const glue = readFileSync(join(wasmDir, target, `${module.outName}.js`), "utf8");
+    for (const name of VALIDATOR_EXPORTS) {
+      if (glue.includes(name)) {
+        fail(`the ${target} build of the ${module.key} module exports ${name}: a browser build has no validator function`);
+      }
+    }
+  }
+  const node = readFileSync(join(wasmDir, "node", `${module.outName}.js`), "utf8");
+  for (const name of VALIDATOR_EXPORTS) {
+    if (!node.includes(name)) {
+      fail(`the node build of the ${module.key} module lacks ${name}`);
     }
   }
 }
@@ -333,6 +389,10 @@ function targetPlugin(target) {
       build.onResolve({ filter: /^#glue\/(web|node)$/ }, () => ({ path: glueOf("core"), external: true }));
       build.onResolve({ filter: /^#glue-id\/(web|node)$/ }, () => ({ path: glueOf("id"), external: true }));
       build.onResolve({ filter: /^#glue-legacy\/(web|node)$/ }, () => ({ path: glueOf("legacy"), external: true }));
+      // The validator's builders of the ID entry: in the Node build only.
+      build.onResolve({ filter: /^#id-validator$/ }, () => ({
+        path: join(repo, "src", target === "node" ? "id-validator.ts" : "id-validator-none.ts"),
+      }));
       build.onResolve({ filter: /\/internal\/(id-)?loader\.js$/ }, (args) => {
         const kind = args.path.includes("id-loader") ? "id-loader" : "loader";
         return {
@@ -371,7 +431,7 @@ async function bundle(target, optimized) {
   });
   for (const module of MODULES) {
     cpSync(join(wasmDir, target, `${module.outName}.js`), join(dir, `${module.outName}.js`));
-    cpSync(optimized.get(module.key), join(dir, `${module.outName}_bg.wasm`));
+    cpSync(optimized.get(optimizedKey(module, target)), join(dir, `${module.outName}_bg.wasm`));
   }
   checkIsolation(target, result.metafile);
 }
@@ -590,8 +650,34 @@ function emitDeclarations() {
   }
   for (const file of reachable) {
     mkdirSync(dirname(join(outDir, "web", file)), { recursive: true });
-    cpSync(join(types, file), join(outDir, "web", file));
+    // TypeScript 7 keeps the entry's import of its build-time module for the validator's builders
+    // (`#id-validator`) in the declaration; it names no type, and consumers cannot resolve it.
+    const text = readFileSync(join(types, file), "utf8").replace(/^import "#id-validator";\n/m, "");
+    writeFileSync(join(outDir, "web", file), text);
   }
+  if (!isLegacy) {
+    emitNodeDeclarations(types);
+  }
+}
+
+// The declarations of the Node build of the ID entry: the web entry's, with the validator's
+// builders of IdBuilder added by a module augmentation. The browser's declarations (dist/web) do not
+// have them, as the browser's build does not. The package's `exports` points the `node` condition's
+// types here.
+function emitNodeDeclarations(types) {
+  const source = readFileSync(join(types, "id-validator.d.ts"), "utf8");
+  if (/#glue|build\//.test(source)) {
+    fail("the declaration id-validator.d.ts refers to build internals");
+  }
+  const augmentation = source
+    .replaceAll('"./id.js"', '"../web/id.js"')
+    .replaceAll('"./id-activity.js"', '"../web/id-activity.js"');
+  mkdirSync(join(outDir, "node"), { recursive: true });
+  writeFileSync(join(outDir, "node", "id-validator.d.ts"), augmentation);
+  writeFileSync(
+    join(outDir, "node", "id.d.ts"),
+    'export * from "../web/id.js";\n// The validator\'s builders, which the Node build has and the browser\'s does not.\nimport "./id-validator.js";\n',
+  );
 }
 
 // What each package holds -------------------------------------------------------------------
@@ -682,7 +768,7 @@ function pack() {
 // Output -------------------------------------------------------------------------------------
 
 function report(optimized) {
-  const sizes = MODULES.map((module) => `${module.key} ${statSync(optimized.get(module.key)).size} bytes`);
+  const sizes = [...optimized].map(([key, file]) => `${key} ${statSync(file).size} bytes`);
   step(`done: ${relative(root, outDir)} (modules: ${sizes.join(", ")})`);
 }
 

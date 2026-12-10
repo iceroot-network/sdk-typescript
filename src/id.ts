@@ -19,12 +19,13 @@
  * @module
  */
 
+import { installValidatorBuilders } from "#id-validator";
+
 import { BadResponse, InvalidArgument, KeyReleased } from "./errors.js";
 import type { ConnectOptions, Transport } from "./client.js";
 import { parse } from "./internal/bindings.js";
 import { idCall } from "./internal/id-bindings.js";
 import { IdCall, bodyBytes, pairsJson, type IdAnswer, type IdRequest, type IdResponse } from "./id-call.js";
-import { BuildRefused } from "./id-errors.js";
 import type {
   CeremonyHandle,
   IdAuthorizationHandle,
@@ -41,7 +42,7 @@ import type {
 import { fromHex, messageBytes, toHex } from "./internal/hex.js";
 import { registerRelaySession, relaySessionHandle } from "./internal/id-handles.js";
 import { connectSettings, Relays, type Answer, type RequestJson } from "./internal/http.js";
-import { defaultTransport, decimal, idProfileHandle, uint, U16, U32, U8, wire } from "./internal/id-wire.js";
+import { defaultTransport, decimal, idProfileHandle, uint, ROOT_ASSET, U16, U32, U8, wire } from "./internal/id-wire.js";
 import { pathNumber } from "./internal/key-args.js";
 import { expectedWire, fieldsFromWire, requestWire, signingWire } from "./internal/signin-args.js";
 import { profileFromText, profileOf, type Capabilities, type NetworkProfile, type ProfileSource } from "./profiles.js";
@@ -1105,12 +1106,9 @@ export class NameAuthorization {
 /** The builder of the transactions of one account at one nonce. */
 export class IdBuilder {
   readonly #handle: IdBuilderHandle;
-  /** The memo the builder was made with: an exit needs one that names the destination. */
-  readonly #memo: string;
 
-  private constructor(handle: IdBuilderHandle, memo: string | undefined) {
+  private constructor(handle: IdBuilderHandle) {
     this.#handle = handle;
-    this.#memo = memo ?? "";
   }
 
   /**
@@ -1126,10 +1124,7 @@ export class IdBuilder {
   ): IdBuilder {
     const text = decimal(nonce, "the nonce");
     const settings = wire(options);
-    return new IdBuilder(
-      idCall((module) => new module.IdBuilder(chain.handle, fees.handle, sender, text, settings)),
-      options.memo,
-    );
+    return new IdBuilder(idCall((module) => new module.IdBuilder(chain.handle, fees.handle, sender, text, settings)));
   }
 
   /**
@@ -1145,7 +1140,7 @@ export class IdBuilder {
   ): IdBuilder {
     const text = decimal(nonce, "the nonce");
     const settings = wire(options);
-    return new IdBuilder(idCall((module) => module.IdBuilder.forCeremony(ceremony.handle, sender, text, settings)), options.memo);
+    return new IdBuilder(idCall((module) => module.IdBuilder.forCeremony(ceremony.handle, sender, text, settings)));
   }
 
   /** The proof of possession of `key` for the slot `role`, bound to this builder's sender, nonce and chain. */
@@ -1185,7 +1180,7 @@ export class IdBuilder {
     if (handle === undefined) {
       throw new InvalidArgument("the session is not a session of this module");
     }
-    return new IdBuilder(idCall(() => this.#handle.withRelayMilestone(handle)), this.#memo);
+    return new IdBuilder(idCall(() => this.#handle.withRelayMilestone(handle)));
   }
 
   /** `BURN` of `amount` base units of ROOT. For a native asset, see {@link IdBuilder.burnAsset}. */
@@ -1195,12 +1190,17 @@ export class IdBuilder {
   }
 
   /**
-   * `BURN` of `amount` base units of `asset` (its id, 64 lowercase hex digits; `ROOT` is the ROOT
-   * burn): the units leave the supply for good. To take them to another chain use
-   * {@link IdBuilder.assetExit}. The fee of a burn of a native asset is the ordinary one, in ROOT;
-   * it needs the asset release ({@link IdBuilder.withRelayMilestone}).
+   * `BURN` of `amount` base units of `asset` (its id, 64 lowercase hex digits; `"ROOT"` is the ROOT
+   * burn, the same as {@link IdBuilder.burn}): the units leave the supply for good. To take them to
+   * another chain use {@link IdBuilder.assetExit}. The fee of a burn of a native asset is the
+   * ordinary one, in ROOT; it needs the asset release ({@link IdBuilder.withRelayMilestone}). A burn
+   * of ROOT under the network's minimum is refused (`BuildRefused`, problem `burn-below-minimum`)
+   * once the builder knows the milestone.
    */
   burnAsset(asset: string, amount: bigint): IdDraft {
+    if (asset === ROOT_ASSET) {
+      return this.burn(amount);
+    }
     const text = decimal(amount, "an amount");
     return this.draft((builder) => builder.burnAsset(asset, text));
   }
@@ -1247,35 +1247,6 @@ export class IdBuilder {
     const nonce = decimal(holderNonceNow, "the holder's nonce");
     const height = decimal(nextHeight, "the next height");
     return this.draft((builder) => builder.nameClaim(authorization.handle, nonce, height));
-  }
-
-  /** `SHARE_DECLARE`: a validator's reward-sharing terms, paid from the address `payout`. */
-  shareDeclare(shareBasisPoints: number, intervalDays: 1 | 7, payout: string): IdDraft {
-    const basisPoints = uint(shareBasisPoints, U16, "the share");
-    const days = uint(intervalDays, U8, "the interval");
-    return this.draft((builder) => builder.shareDeclare(basisPoints, days, payout));
-  }
-
-  /** `VALIDATOR_REGISTER` with the proved `consensus` and `node` keys; `name` is the name to register with it, or `undefined` for an account that holds one. */
-  validatorRegister(name: string | undefined, consensus: ProvenKey, node: ProvenKey): IdDraft {
-    const keys = [wire(consensus), wire(node)] as const;
-    return this.draft((builder) => builder.validatorRegister(name, keys[0], keys[1]));
-  }
-
-  /** `VALIDATOR_UPDATE`: the key of `slot` becomes `key`, proved for the slot's role. */
-  validatorUpdate(slot: "consensus" | "node", key: ProvenKey): IdDraft {
-    const text = wire(key);
-    return this.draft((builder) => builder.validatorUpdate(slot, text));
-  }
-
-  /**
-   * `VALIDATOR_RESIGN`: the sender, a validator, resigns for a time (`"temporary"`), for good
-   * (`"permanent"`), or takes back a temporary resignation (`"revoke"`). The fee is 0. This is an
-   * operation of a validator: the SDKs and the desktop wallet build it, a phone or browser wallet
-   * does not offer it.
-   */
-  validatorResign(kind: IdResignKind): IdDraft {
-    return this.draft((builder) => builder.validatorResign(kind));
   }
 
   // ---- the asset group: native assets, their authority, the exit, locks and swaps -----------
@@ -1328,16 +1299,11 @@ export class IdBuilder {
   /**
    * `ASSET_EXIT`: `amount` of `asset` leaves this chain. The builder's `memo` option names the
    * destination on the other chain; the chain never reads it, and an exit without one would lose
-   * the units, so it is refused here (`BuildRefused`, problem `exit-needs-memo`; a memo of blanks
-   * is no memo). ROOT never exits (`root-cannot-exit`).
+   * the units, so the Rust SDK refuses it (`BuildRefused`, problem `exit-needs-memo`; a memo of
+   * blanks or of invisible characters is no memo). ROOT never exits (`root-cannot-exit`).
    */
   assetExit(asset: string, amount: bigint): IdDraft {
     const text = decimal(amount, "an amount");
-    if (this.#memo.trim() === "") {
-      throw new BuildRefused("an exit needs a memo that names the destination: without one the units are lost", {
-        problem: "exit-needs-memo",
-      });
-    }
     return this.draft((builder) => builder.assetExit(asset, text));
   }
 
@@ -1412,6 +1378,10 @@ export class IdBuilder {
     idCall(() => this.#handle.checkHtlcExpiry(height, expiry));
   }
 }
+
+// The validator's own builders (`shareDeclare`, `validatorRegister`, `validatorUpdate`,
+// `validatorResign`) are in the Node build only; in a browser build this installs nothing.
+installValidatorBuilders(IdBuilder.prototype);
 
 // ---- swap offers and hash locks --------------------------------------------------------------
 
@@ -1500,7 +1470,7 @@ export class IdSignedOffer {
     this.#handle = handle;
   }
 
-  /** Reads the offer file ({@link IdSignedOffer.toFile}) made for `chain`, with the specification's refusal codes (`BuildRefused`, problem `offer-file`). The signatures are not checked in this module (like every signature, it never verifies one): the node judges them when the swap is submitted, and a wrong one is refused there with `witness_members` or `bad_signature` before anything moves. The maker's nonce and the offer's expiry are the node's to judge too: read them from {@link IdSignedOffer.summary} and check the expiry before building the swap ({@link checkOfferExpiry}). */
+  /** Reads the offer file ({@link IdSignedOffer.toFile}) made for `chain`, with the specification's refusal codes (`BuildRefused`, problem `offer-file:<code>` with the code in `details.code`). The signatures are not checked in this module (like every signature, it never verifies one): the node judges them when the swap is submitted, and a wrong one is refused there with `witness_members` or `bad_signature` before anything moves. The maker's nonce and the offer's expiry are the node's to judge too: read them from {@link IdSignedOffer.summary} and check the expiry before building the swap ({@link checkOfferExpiry}). */
   static fromFile(chain: IdChain, file: string | object): IdSignedOffer {
     const text = object(file, "the offer file");
     return new IdSignedOffer(idCall((module) => module.IdSignedOffer.fromFile(chain.handle, text)));
@@ -2009,6 +1979,8 @@ export interface MilestoneFacts {
 export interface SigningFacts {
   /** The next nonce: the highest of the node's and the account's pending transactions, plus one. */
   readonly nonce: bigint;
+  /** The account's confirmed nonce, the one a swap offer names as `makerNonce` (the next nonce is the wrong one for an offer). */
+  readonly confirmedNonce: bigint;
   /** Whether the transaction carries the account key (the account's first). */
   readonly carriesKey: boolean;
   /** The fee floor of the transaction. */
@@ -2031,12 +2003,12 @@ export function signingFacts(
 ): SigningFacts {
   const bytes = uint(length, U32, "the length");
   const count = uint(signatures, U32, "the number of signatures");
-  const facts = parse<{ nonce: string; carriesKey: boolean; feeFloor: string }>(
+  const facts = parse<{ nonce: string; confirmedNonce: string; carriesKey: boolean; feeFloor: string }>(
     idCall((module) =>
       module.idSigningFacts(object(details, "the details"), typeof pending === "string" ? pending : wire(pending), fees.handle, kind, bytes, count),
     ),
   );
-  return { nonce: BigInt(facts.nonce), carriesKey: facts.carriesKey, feeFloor: BigInt(facts.feeFloor) };
+  return { nonce: BigInt(facts.nonce), confirmedNonce: BigInt(facts.confirmedNonce), carriesKey: facts.carriesKey, feeFloor: BigInt(facts.feeFloor) };
 }
 
 /** Options of {@link IdRelay.connect}. */

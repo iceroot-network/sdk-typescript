@@ -66,3 +66,6 @@ export function defaultTransport(connect: string): Transport {
   }
   return (input, init) => fetch(input, init);
 }
+
+/** How an asset argument names ROOT: the ROOT burn has its own path in the Rust SDK, which the asset functions of the wrapper use for it. */
+export const ROOT_ASSET = "ROOT";
