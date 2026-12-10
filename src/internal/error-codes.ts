@@ -201,8 +201,10 @@ function namedBuildProblem(message: string, details: ErrorDetails): ErrorDetails
   if (details["problem"] !== "other") {
     return details;
   }
+  // The bindings put the name of the failing step in front of the text ("transaction: ...").
+  const text = message.replace(/^(?:transaction|offer|swap): /, "");
   for (const [pattern, problem, names] of UNNAMED_BUILD_PROBLEMS) {
-    const found = pattern.exec(message);
+    const found = pattern.exec(text);
     if (found !== null) {
       const fields: Record<string, string> = {};
       names.forEach((name, index) => {
