@@ -264,6 +264,63 @@ test("the history reader gives amounts, assets, counterparties and kinds of ever
   assert.equal(id.readActivity(views["multisig-register"]).detail.threshold, 2);
 });
 
-test("the error of an unnamed build problem keeps the node's text out of the problem", () => {
-  assert.throws(() => builder().checkHtlcExpiry(1n, 1), (error) => error.details.expiry === "1" && Number(error.details.earliest) >= 2);
+test("burnAsset('ROOT') is the ROOT burn, as the documentation says", () => {
+  const amount = 10n ** 17n;
+  const burn = builder().burn(amount);
+  assert.equal(builder().burnAsset("ROOT", amount).id, burn.id);
+  assert.equal(builder().burnAsset(ROOT, amount).id, burn.id);
+  assert.equal(builder().burnAsset(ASSET, amount).preview(HRP).operation.asset, ASSET);
+  // A burn of ROOT under the network's minimum (0.02 ROOT here) is refused the same way by either name.
+  const { session: strict } = sessionWith({ ...RELEASE, "burn.minimumAmount": "20000000000000000" });
+  const minimal = () => id.IdBuilder.create(chain, id.FeeSchedule.fromConfiguration(configuration), A, 2n).withRelayMilestone(strict);
+  for (const name of ["ROOT", ROOT]) {
+    assert.throws(() => minimal().burnAsset(name, 1n), (error) => error.code === "BuildRefused" && error.problem === "burn-below-minimum");
+  }
+  assert.throws(() => minimal().burn(1n), (error) => error.problem === "burn-below-minimum");
+  assert.equal(minimal().burnAsset("ROOT", 10n ** 17n).id, minimal().burn(10n ** 17n).id);
 });
+
+test("the validator's builders are in the Node build and in no browser build", async () => {
+  const names = ["shareDeclare", "validatorRegister", "validatorUpdate", "validatorResign"];
+  for (const name of names) {
+    assert.equal(typeof builder()[name], "function", name);
+  }
+  const web = await import("../../dist/web/id.js");
+  for (const name of names) {
+    assert.equal(web.IdBuilder.prototype[name], undefined, name);
+  }
+});
+
+test("a refusal of a builder is named by the Rust SDK and is a typed value", () => {
+  const refused = (f) => {
+    try {
+      f();
+    } catch (error) {
+      return error;
+    }
+    assert.fail("expected a refusal");
+  };
+  const error = refused(() => builder().checkHtlcExpiry(1n, 1));
+  assert.equal(error.code, "BuildRefused");
+  assert.equal(error.details.problem, "htlc-expiry-too-soon");
+  assert.equal(error.problem, "htlc-expiry-too-soon");
+  assert.equal(error.details.expiry, 1);
+  assert.ok(Number(error.details.earliest) >= 2);
+  const refusal = error.refusal;
+  assert.equal(refusal.problem, "htlc-expiry-too-soon");
+  assert.equal(refusal.expiry, 1);
+  assert.equal(refusal.earliest, error.details.earliest);
+  // The other refusals the Rust SDK names: ROOT never exits, and a memo that shows nothing is no memo.
+  assert.equal(refused(() => builder(A, 2n, { memo: "x" }).assetExit(ROOT, 10n)).problem, "root-cannot-exit");
+  for (const memo of ["", "   ", "\u3164", "\u2800"]) {
+    const exit = refused(() => builder(A, 2n, memo === "" ? {} : { memo }).assetExit(ASSET, 10n));
+    assert.equal(exit.refusal.problem, "exit-needs-memo", JSON.stringify(memo));
+  }
+  // A name this release does not know is `other`, and an offer file's refusal keeps its code.
+  assert.equal(new id.BuildRefused("x", { problem: "from-a-later-release" }).problem, "other");
+  assert.equal(new id.BuildRefused("x", {}).problem, "other");
+  const file = new id.BuildRefused("x", { problem: "offer-file:offer_expired", code: "offer_expired" });
+  assert.equal(file.problem, "offer-file:offer_expired");
+  assert.equal(file.refusal.code, "offer_expired");
+});
+

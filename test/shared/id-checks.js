@@ -95,9 +95,18 @@
     return new TextDecoder("utf-8", { fatal: true }).decode(hexToBytes(hex));
   }
 
+  // The validator's own builders are in the Node build only: the browser's builds (the web entry and
+  // the classic scripts) have none, and refuse the proofs of a validator's keys.
+  // What the stored vectors hold without the validator's transactions: no genesis transaction is built
+  // (the genesis block registers validators) and 13 signing payloads are compared.
+  var VALIDATOR_TYPES = ["SHARE_DECLARE", "VALIDATOR_REGISTER", "VALIDATOR_UPDATE"];
+  var GENESIS_WITHOUT_VALIDATORS = 0;
+  var COMPARED_WITHOUT_VALIDATORS = 13;
+
   async function run(ctx) {
     var id = ctx.id;
     var sdk = ctx.sdk;
+    var validators = typeof id.IdBuilder.prototype.validatorRegister === "function";
     var failures = [];
     var tally = {};
     var signed = [];
@@ -209,10 +218,19 @@
           return builder.nameClaim(authorization, body.holder_nonce, "1");
         }
         case "SHARE_DECLARE":
+          if (!validators) {
+            return undefined;
+          }
           return builder.shareDeclare(body.share_basis_points, body.interval_days, chain.addressText(body.payout));
         case "VALIDATOR_REGISTER":
+          if (!validators) {
+            return undefined;
+          }
           return builder.validatorRegister(body.name === "" ? undefined : body.name, proven(body.keys[0]), proven(body.keys[1]));
         case "VALIDATOR_UPDATE":
+          if (!validators) {
+            return undefined;
+          }
           return builder.validatorUpdate(body.role === 2 ? "consensus" : "node", proven(body));
         default:
           return undefined;
@@ -276,8 +294,9 @@
       equal(note + " (decoded nonce)", summary.nonce, fields.nonce);
       built[fields.type_name] = (built[fields.type_name] || 0) + 1;
     });
-    equal("I02 transactions built by type", Object.keys(built).sort().map(function (name) { return [name, built[name]]; }), Object.keys(EXPECTED_BUILT).sort().map(function (name) { return [name, EXPECTED_BUILT[name]]; }));
-    equal("I02 transactions of the genesis block", inGenesis, 5);
+    var expectedTypes = Object.keys(EXPECTED_BUILT).filter(function (name) { return validators || VALIDATOR_TYPES.indexOf(name) < 0; });
+    equal("I02 transactions built by type", Object.keys(built).sort().map(function (name) { return [name, built[name]]; }), expectedTypes.sort().map(function (name) { return [name, EXPECTED_BUILT[name]]; }));
+    equal("I02 transactions of the genesis block", inGenesis, validators ? 5 : GENESIS_WITHOUT_VALIDATORS);
     count("I02 transactions", Object.keys(built).reduce(function (sum, name) { return sum + built[name]; }, 0));
 
     // ---- I03: signing payloads and the name-transfer message ---------------------------------
@@ -304,7 +323,7 @@
       compared += 1;
       genesisPayloads += ceremonyId === undefined ? 0 : 1;
     });
-    equal("I03 signing payloads compared", [compared, genesisPayloads], [22, 5]);
+    equal("I03 signing payloads compared", [compared, genesisPayloads], validators ? [22, 5] : [COMPARED_WITHOUT_VALIDATORS, GENESIS_WITHOUT_VALIDATORS]);
     count("I03 signing payloads", compared);
 
     var messages = 0;
@@ -634,9 +653,24 @@
       ["second", sender1.secondKeyRegister(sender1.prove("second", sibling))],
       ["account (rotation)", sender1.keyRotate("account", sender1.prove("account", sibling))],
       ["second (rotation)", sender1.keyRotate("second", sender1.prove("second", sibling))],
-      ["consensus (update)", sender1.validatorUpdate("consensus", sender1.prove("consensus", sibling))],
-      ["node (update)", sender1.validatorUpdate("node", sender1.prove("node", sibling))],
     ];
+    if (validators) {
+      proofs.push(["consensus (update)", sender1.validatorUpdate("consensus", sender1.prove("consensus", sibling))]);
+      proofs.push(["node (update)", sender1.validatorUpdate("node", sender1.prove("node", sibling))]);
+    } else {
+      // A browser build has no validator function: no builder of one, and no proof of a validator's key.
+      ["shareDeclare", "validatorRegister", "validatorUpdate", "validatorResign"].forEach(function (name) {
+        equal("the browser's builder has no " + name, typeof sender1[name], "undefined");
+      });
+      ["consensus", "node"].forEach(function (role) {
+        var refused = refusal("a proof for the validator's " + role + " key", function () {
+          sender1.prove(role, sibling);
+        });
+        if (refused !== undefined) {
+          equal("a proof for the " + role + " key (code)", refused.code, "InvalidArgument");
+        }
+      });
+    }
     proofs.forEach(function (entry) {
       var proof = sender1.prove(entry[0].split(" ")[0], sibling);
       equal("a proof (" + entry[0] + ") is a signature of the key's size", [proof.publicKey.length, proof.proof.length > 0], [3904, true]);
@@ -650,9 +684,11 @@
     var ceremonyNonce = "09".repeat(32);
     var ceremony = id.IdCeremony.forChain(chain, ceremonyNonce);
     var genesis = id.IdBuilder.forCeremony(ceremony, made.address("tice"), 1n);
-    var registration = genesis.validatorRegister("alpha", genesis.prove("consensus", sibling), genesis.prove("node", third));
-    signed.push({ label: "validator registration in the genesis block", hex: registration.sign(made).hex, account: null, ceremony: ceremony.id });
-    count("proofs", 2);
+    if (validators) {
+      var registration = genesis.validatorRegister("alpha", genesis.prove("consensus", sibling), genesis.prove("node", third));
+      signed.push({ label: "validator registration in the genesis block", hex: registration.sign(made).hex, account: null, ceremony: ceremony.id });
+      count("proofs", 2);
+    }
 
     // The ceremony of a chain is the ceremony its fields derive.
     var derived = id.IdCeremony.derive({

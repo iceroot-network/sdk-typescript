@@ -47,3 +47,25 @@ test("the wallet routes every draft and signature through the native plugin", as
     globalThis.__TAURI_INTERNALS__ = original;
   }
 });
+
+test("a burn of ROOT by asset name goes through the ROOT burn command, a native asset through its own", async () => {
+  const calls = [];
+  const original = globalThis.__TAURI_INTERNALS__;
+  globalThis.__TAURI_INTERNALS__ = {
+    async invoke(command, args) {
+      calls.push([command.replace(/^plugin:iceroot\|/, ""), args]);
+      return { draft: 3, preview: "{}" };
+    },
+  };
+  try {
+    const asset = "bd".repeat(32);
+    await IdWallet.draftBurnAsset(1, 2, "ROOT", 7n, "memo");
+    await IdWallet.draftBurnAsset(1, 2, asset, 8n);
+    assert.deepEqual(calls, [
+      ["id_draft_burn", { link: 1, key: 2, amount: "7", memo: "memo" }],
+      ["id_draft_burn_asset", { link: 1, key: 2, asset, amount: "8", memo: undefined }],
+    ]);
+  } finally {
+    globalThis.__TAURI_INTERNALS__ = original;
+  }
+});

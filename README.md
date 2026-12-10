@@ -67,7 +67,7 @@ try {
 | `@iceroot-network/sdk/wasm`, `/wasm/id` | `dist/web/iceroot_sdk_bg.wasm`, `iceroot_sdk_id_bg.wasm` | Raw WebAssembly binaries for custom hosting |
 | `@iceroot-network/sdk/tauri`, `/tauri/vote`, `/tauri/keystore` | `dist/tauri` | Calls the native Rust Tauri plugin over IPC (`await init()` checks plugin access; `IdWallet` drafts and signs natively) |
 
-Every build variant shares identical WebAssembly modules (`dist/SHA256SUMS` records every file). The size guard (`scripts/check-size.mjs`) enforces a 450 KiB gzipped ceiling on the core WebAssembly module and a dedicated budget on the ID module.
+The web and classic-script builds share identical WebAssembly modules, and so does the Node build for the core module; the Node build of the ID module is the browser's plus the validator's builders (`dist/SHA256SUMS` records every file). The size guard (`scripts/check-size.mjs`) enforces a 450 KiB gzipped ceiling on the core WebAssembly module and a 580 KiB ceiling on each build of the ID module (the browser's, which has no validator builder, and Node's).
 
 ---
 

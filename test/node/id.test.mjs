@@ -298,7 +298,11 @@ test("the fee schedule of a configuration, and the nonce and floor of the next t
   assert.equal(facts.carriesKey, false);
   assert.ok(facts.feeFloor > 0n);
   const pooled = json("mempool-transaction.nonce-five.answer.json").transaction;
-  assert.equal(id.signingFacts(details, [pooled], first, "transfer", 5426, 1).nonce, 6n);
+  const pending = id.signingFacts(details, [pooled], first, "transfer", 5426, 1);
+  assert.equal(pending.nonce, 6n);
+  // The confirmed nonce, which a swap offer names, is not moved by the pool.
+  assert.equal(pending.confirmedNonce, facts.confirmedNonce);
+  assert.equal(facts.confirmedNonce, facts.nonce - 1n);
   const fresh = id.signingFacts(json("account-details.new.answer.json"), [], first, "name-register", 400, 1);
   assert.deepEqual([fresh.nonce, fresh.carriesKey], [1n, true]);
 });
