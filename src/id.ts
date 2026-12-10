@@ -1500,7 +1500,7 @@ export class IdSignedOffer {
     this.#handle = handle;
   }
 
-  /** Reads the offer file ({@link IdSignedOffer.toFile}) made for `chain`, with the specification's refusal codes (`BuildRefused`, problem `offer-file`). The signatures are not checked: see {@link IdSignedOffer.verify}. */
+  /** Reads the offer file ({@link IdSignedOffer.toFile}) made for `chain`, with the specification's refusal codes (`BuildRefused`, problem `offer-file`). The signatures are not checked in this module (like every signature, it never verifies one): the node judges them when the swap is submitted, and a wrong one is refused there with `witness_members` or `bad_signature` before anything moves. The maker's nonce and the offer's expiry are the node's to judge too: read them from {@link IdSignedOffer.summary} and check the expiry before building the swap ({@link checkOfferExpiry}). */
   static fromFile(chain: IdChain, file: string | object): IdSignedOffer {
     const text = object(file, "the offer file");
     return new IdSignedOffer(idCall((module) => module.IdSignedOffer.fromFile(chain.handle, text)));
@@ -1544,29 +1544,6 @@ export class IdSignedOffer {
       signers: Object.freeze(summary.signers),
       carriedKey: summary.carriedKey,
     });
-  }
-
-  /**
-   * Verifies the maker's signatures against `keys`: the maker's account key, and its second key
-   * when the account has one; without keys, against the key the offer carries. The first failure
-   * is `InvalidSignature`. The maker's nonce and the offer's expiry are the node's to judge: read
-   * them from {@link IdSignedOffer.summary} and check them against the node before building the
-   * swap ({@link checkOfferExpiry}).
-   */
-  verify(keys: { readonly key?: IdKey; readonly second?: IdKey } = {}): void {
-    const { key, second } = keys;
-    if (key === undefined && second === undefined) {
-      idCall(() => this.#handle.verifyCarried());
-    } else if (key !== undefined && second === undefined) {
-      const account = keyOf(key);
-      idCall(() => this.#handle.verify(account));
-    } else if (key !== undefined && second !== undefined) {
-      const account = keyOf(key);
-      const other = keyOf(second);
-      idCall(() => this.#handle.verifyWithSecond(account, other));
-    } else {
-      throw new InvalidArgument("a second key is verified together with the account key");
-    }
   }
 
   /** @internal */

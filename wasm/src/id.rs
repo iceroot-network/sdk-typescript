@@ -858,8 +858,8 @@ impl IdSignedOffer {
         SignedOffer::from_bytes(&chain.chain, bytes).map(|offer| IdSignedOffer { offer })
     }
 
-    /// Reads an offer file made for this chain. The signatures are not checked: see
-    /// [`IdSignedOffer::verify`].
+    /// Reads an offer file made for this chain. The signatures are not checked here: the node checks
+    /// them when the swap is submitted (verifying one is ML-DSA work this module leaves out).
     #[wasm_bindgen(js_name = fromFile)]
     pub fn from_file(chain: &IdChain, text: &str) -> Result<IdSignedOffer> {
         SignedOffer::from_file(&chain.chain, text).map(|offer| IdSignedOffer { offer })
@@ -881,25 +881,6 @@ impl IdSignedOffer {
     /// carriedKey }`.
     pub fn summary(&self) -> String {
         self.offer.summary()
-    }
-
-    /// Verifies the maker's signatures against `key`, the maker's account key (an account without
-    /// a second key). The first failure is `InvalidSignature`.
-    pub fn verify(&self, key: &IdKeyHandle) -> Result<()> {
-        self.offer.verify(Some(&key.key), None)
-    }
-
-    /// As [`IdSignedOffer::verify`] for a maker with a second key: both keys sign.
-    #[wasm_bindgen(js_name = verifyWithSecond)]
-    pub fn verify_with_second(&self, key: &IdKeyHandle, second: &IdKeyHandle) -> Result<()> {
-        self.offer.verify(Some(&key.key), Some(&second.key))
-    }
-
-    /// Verifies the signatures against the key the offer carries (a maker with no key on chain
-    /// yet); `InvalidSignature` when it carries none.
-    #[wasm_bindgen(js_name = verifyCarried)]
-    pub fn verify_carried(&self) -> Result<()> {
-        self.offer.verify(None, None)
     }
 }
 
