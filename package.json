@@ -33,8 +33,11 @@
       "default": "./dist/web/keystore.js"
     },
     "./id": {
+      "node": {
+        "types": "./dist/node/id.d.ts",
+        "default": "./dist/node/id.js"
+      },
       "types": "./dist/web/id.d.ts",
-      "node": "./dist/node/id.js",
       "default": "./dist/web/id.js"
     },
     "./tauri": {

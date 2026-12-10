@@ -10,7 +10,10 @@
 //! `{ "transactions": [{ "label", "hex", "account", "ceremony" }] }`. `account` is the phrase
 //! account (0, 1 or 2) whose key is on record for the sender, or `null` for a transaction that
 //! carries its own key; `ceremony` is the id of the genesis ceremony the transaction is signed
-//! under, or `null` for the chain. Each transaction is read by Heartwood's decoder and its
+//! under, or `null` for the chain. A transaction of the asset release has `"configuration"` too,
+//! the `/network/configuration` answer (JSON text) whose milestone turns the release on: it is
+//! read under that milestone's rules ([`Signed::decode_under`]), as a wallet reads its history.
+//! Each transaction is read by Heartwood's decoder and its
 //! signatures and proofs of possession are verified by Heartwood's verifier, as a node would.
 //! The input may also carry `"signIns": [{ "label", "request", "message", "signature", "origin",
 //! "address", "nowMs", "against" }]`, the sign-in messages of version 2 that the module built and signed:
@@ -24,6 +27,7 @@ use std::io::Read;
 
 use iceroot_sdk::Profile;
 use iceroot_sdk::profile::IdDevnetOptions;
+use iceroot_sdk_bindings::id::api::Session;
 use iceroot_sdk_bindings::id::build::Signed;
 use iceroot_sdk_bindings::id::chain::{Ceremony, IdChainHandle};
 use iceroot_sdk_bindings::id::keys::IdKey;
@@ -71,8 +75,19 @@ fn main() {
         let ceremony = entry["ceremony"]
             .as_str()
             .map(|id| Ceremony::from_id(&chain, id).expect("the ceremony"));
-        let result = Signed::decode(&bytes)
-            .and_then(|signed| signed.verify(&chain, ceremony.as_ref(), key.as_ref()));
+        let decoded = match entry["configuration"].as_str() {
+            None => Signed::decode(&bytes),
+            Some(configuration) => {
+                let mut session = Session::new(&profile, "iceroot-devnet").expect("a session");
+                session
+                    .accept_configuration(200, "[]", configuration.as_bytes())
+                    .expect("the configuration");
+                let facts = session.milestone_facts().expect("the milestone facts");
+                Signed::decode_under(&bytes, &facts)
+            }
+        };
+        let result =
+            decoded.and_then(|signed| signed.verify(&chain, ceremony.as_ref(), key.as_ref()));
         match result {
             Ok(()) => println!("ok   {label}"),
             Err(error) => {

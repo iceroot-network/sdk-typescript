@@ -17,14 +17,16 @@ import { dist, root } from "./helpers.mjs";
 const RECORDER = join(root, "test", "node", "modules", "record.mjs");
 const size = (build, file) => statSync(join(dist, build, file)).size;
 const CORE_BYTES = size("node", "iceroot_sdk_bg.wasm");
+// The Node build of the ID module has the validator's builders; the web build (the browser's) has none.
 const ID_BYTES = size("node", "iceroot_sdk_id_bg.wasm");
+const ID_WEB_BYTES = size("web", "iceroot_sdk_id_bg.wasm");
 const href = (build, file) => pathToFileURL(join(dist, build, file)).href;
 
 /**
  * The sizes of the package's modules among the modules a process compiled. Node compiles modules of
  * its own (its HTTP parser, the first time a `Response` is used), which are not the package's.
  */
-const packageModules = (record) => record.compiled.map((entry) => entry.bytes).filter((bytes) => bytes === CORE_BYTES || bytes === ID_BYTES);
+const packageModules = (record) => record.compiled.map((entry) => entry.bytes).filter((bytes) => bytes === CORE_BYTES || bytes === ID_BYTES || bytes === ID_WEB_BYTES);
 
 /** Runs `program` (an ES module) with the recorder; returns what the process did and printed. */
 function run(program) {
@@ -39,8 +41,10 @@ function run(program) {
 }
 
 test("the two modules are not the same module", () => {
-  assert.equal(new Set([CORE_BYTES, ID_BYTES]).size, 2);
-  assert.ok(CORE_BYTES > 0 && ID_BYTES > 0);
+  assert.equal(new Set([CORE_BYTES, ID_BYTES, ID_WEB_BYTES]).size, 3);
+  assert.ok(CORE_BYTES > 0 && ID_BYTES > 0 && ID_WEB_BYTES > 0);
+  // The browser's ID module is the Node one without the validator's builders.
+  assert.ok(ID_WEB_BYTES < ID_BYTES);
 });
 
 test("importing the root entries in Node reads and compiles the core module only", () => {
@@ -126,7 +130,7 @@ test("the web build of the id entry loads the ID module on initId and not before
     console.log(before, refusal, compiledBefore, id.isIdInitialized(), id.FeeSchedule.firstMilestone().toJSON().minFee.length > 0);
   `);
   assert.equal(output, "false SdkNotInitialized true 0 true true");
-  assert.deepEqual(packageModules(record), [ID_BYTES]);
+  assert.deepEqual(packageModules(record), [ID_WEB_BYTES]);
   assert.deepEqual(record.fetched, []);
 });
 

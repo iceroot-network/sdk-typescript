@@ -28,6 +28,10 @@ export type IdDraftHandle = Glue.IdDraft;
 export type IdSignedHandle = Glue.IdSigned;
 /** The holder's signed permission for a name claim. */
 export type IdAuthorizationHandle = Glue.IdAuthorization;
+/** A swap offer with no signature yet. */
+export type IdOfferHandle = Glue.IdOffer;
+/** A swap offer with its maker's witness. */
+export type IdSignedOfferHandle = Glue.IdSignedOffer;
 /** One prepared call of the node API (version 2). */
 export type IdCallHandle = Glue.IdCall;
 /** The state of one relay of the node API (version 2). */

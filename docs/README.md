@@ -17,6 +17,7 @@ The package is pre-release and speaks the IceRoot network's own chain: the one p
 5. [Devnet](devnet.md) and the quickstarts: [Node](quickstart/node.md), [Vite and React](quickstart/vite-react.md), [Next.js](quickstart/nextjs.md), [Manifest V3 extension](quickstart/mv3-extension.md), [Tauri](quickstart/tauri.md) and [Rust backend](quickstart/rust-backend.md).
 6. [The legacy proof package](legacy.md) (`@iceroot-network/sdk-legacy`, a separate package): ownership proofs of Solar addresses, for the Legacy Signer and the services that check its proofs.
 7. [The end-to-end run](e2e.md) and [Development](development.md): testing against a devnet, building, testing and releasing the package.
+8. [Vendor notes](vendor.md): the commit of sdk-rust this package is built from, and what it adds to it.
 
 ## What version 0.1.0 covers
 
@@ -24,7 +25,7 @@ The package is pre-release and speaks the IceRoot network's own chain: the one p
 |---|---|
 | Loading in Node, browsers, Next.js, Vite, Tauri webviews and Manifest V3 extensions | Yes |
 | 24-word recovery phrases, import of 18, 21 or 24 words | Yes |
-| The IceRoot chain's own formats (`@iceroot-network/sdk/id`): ML-DSA-65 keys, Bech32m addresses, ROOT with 18 decimals, builders for transfers, burns, votes, second keys, key rotation, multisig, names and reward sharing, message signatures, the sign-in message of version 2, the node API and the indexer | Yes, in a WebAssembly module of its own |
+| The IceRoot chain's own formats (`@iceroot-network/sdk/id`): ML-DSA-65 keys, Bech32m addresses, ROOT with 18 decimals, builders for transfers, burns, votes, second keys, key rotation, multisig, names and reward sharing, and for the asset release (native assets, time locks, hash locks, swaps; the validator operations for desktop wallets), their history readers, message signatures, the sign-in message of version 2, the node API and the indexer | Yes, in a WebAssembly module of its own |
 | Vote selection library (Diversity, Reliability, Maximum Rewards, Support Newcomers), `check`, manual votes | Yes |
 | Keystore format: a recovery phrase encrypted under a password | Yes, in WebAssembly and natively in the Tauri plugin |
 | Ownership proofs of Solar addresses (version 1, the Legacy Signer's format) | Yes, in the separate package `@iceroot-network/sdk-legacy`, with a WebAssembly module of its own, pinned to the last classical release of Heartwood Core |

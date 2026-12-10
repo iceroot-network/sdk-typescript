@@ -11,5 +11,5 @@
     "skipLibCheck": false,
     "noEmit": true
   },
-  "files": ["consumer.ts"]
+  "files": ["consumer.ts", "consumer-validator-node.ts"]
 }

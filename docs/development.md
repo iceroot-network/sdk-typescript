@@ -40,7 +40,7 @@ npm run check:vectors  # the vector file equals what native Rust produces now
 npm run check:differential  # 10,000 random cases and 10,000 random vote snapshots give the same results natively and in WebAssembly
 npm run check:signatures    # the transactions the WebAssembly module signs verify in native Rust, signatures and proofs of possession
 npm run check:types    # sources and an application's use of the declarations, TypeScript 7.0 and 5.7
-npm run check:size     # the core module at most 450 KiB gzipped, the ID module within its own budget; the legacy package's module at most 112 KiB (npm --prefix legacy run check:size)
+npm run check:size     # the core module at most 450 KiB gzipped, each build of the ID module (the browser's, without the validator's builders, and Node's) at most 580 KiB, and no validator builder in any file of the browser's builds; the legacy package's module at most 112 KiB (npm --prefix legacy run check:size)
 npm run check:notice   # NOTICE and legacy/NOTICE match wasm/Cargo.lock and package-lock.json
 npm run test:node      # Node: the Node, browser and classic-script builds; the two modules; the chain's formats; the vote library and the keystore (`npm --prefix legacy run test:node` for the legacy proofs)
 npm run test:browser   # Chromium: the core and ID modules in pages (`npm --prefix legacy run test:browser` for the legacy module)

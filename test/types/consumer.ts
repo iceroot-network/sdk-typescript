@@ -111,6 +111,8 @@ export async function idFormatsExample(phrase: string, network: string, transpor
   const fee: bigint = draft.summary.fee;
   const signed: idFormats.IdTransaction = draft.sign(key);
   const read: idFormats.IdTransactionSummary = idFormats.IdTransaction.decode(signed.bytes).summary("tice");
+  const burnt: idFormats.IdDraft = builder.burnAsset("ROOT", 5n);
+  void burnt;
   const vote: idFormats.IdDraft = builder.vote([{ validator: "validatoraa", basisPoints: 500 }]);
   const relay: idFormats.IdRelay = await idFormats.IdRelay.connect(profile, "http://127.0.0.1:4003/api", { transport });
   const details: idFormats.IdAccountDetails = await relay.request("accountDetails", { address: sender });
@@ -119,7 +121,22 @@ export async function idFormatsExample(phrase: string, network: string, transpor
     idFormats.checkName(1, "alice");
     idFormats.IdAddress.bytes("tice", sender);
   } catch (error) {
-    if (error instanceof idFormats.BuildRefused || error instanceof idFormats.NodeError) {
+    if (error instanceof idFormats.BuildRefused) {
+      // The refusal as a value: branch on `problem`, and its fields are typed.
+      const problem: idFormats.BuildRefusalProblem = error.problem;
+      const refusal: idFormats.BuildRefusal = error.refusal;
+      if (refusal.problem === "htlc-expiry-too-soon") {
+        const expiry: number = refusal.expiry;
+        const earliest: string = refusal.earliest;
+        return `${problem} ${expiry} ${earliest}`;
+      }
+      if (refusal.problem === "burn-below-minimum") {
+        const minimum: string = refusal.minimum;
+        return minimum;
+      }
+      return error.code;
+    }
+    if (error instanceof idFormats.NodeError) {
       return error.code;
     }
     if (error instanceof InvalidAddress) {

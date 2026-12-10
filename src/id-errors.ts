@@ -56,15 +56,148 @@ export class FeeBelowFloor extends IceRootError {
   }
 }
 
+/** The name of a refusal of a builder, `details.problem` of a {@link BuildRefused}: the Rust SDK's stable name for each rule. */
+export type BuildRefusalProblem =
+  | "nonce-zero"
+  | "nonce-exhausted"
+  | "signers"
+  | "witness-members"
+  | "missing-signers"
+  | "not-in-genesis"
+  | "genesis-fee"
+  | "claim-not-first"
+  | "claimant-mismatch"
+  | "foreign-authorization"
+  | "self-claim"
+  | "no-authorization"
+  | "authorization-members"
+  | "stale-authorization"
+  | "authorization-expired"
+  | "milestone-unset"
+  | "not-in-force"
+  | "exit-needs-memo"
+  | "root-cannot-exit"
+  | "burn-below-minimum"
+  | "htlc-expiry-too-soon"
+  | "offer-expired"
+  | "time-lock-entry-below-minimum"
+  | "witness-verify"
+  | "offer-signature"
+  | "offer-maker"
+  | "swap-self-trade"
+  | "swap-too-large"
+  | `offer-file:${string}`
+  | "builder"
+  | "other";
+
+/** Why a signature does not hold: the verifier's code, or `unavailable` when it could not judge. */
+export type BuildVerifyReason = "witness_members" | "bad_signature" | "unavailable";
+
 /**
- * A transaction cannot be put together. `details.problem` names the rule (`nonce-zero`,
- * `signers`, `witness-members`, `not-in-genesis`, `stale-authorization`, `authorization-expired`,
- * `builder` with `details.reason`, ...).
+ * The refusal of a builder as a value to branch on: `problem` names the rule, and the other fields
+ * are the ones the Rust SDK states for it (heights, amounts and nonces are decimal strings, except
+ * the `expiry` of a hash lock, an offer or an authorization, which is a number). Read it with
+ * {@link BuildRefused.refusal}.
+ */
+export type BuildRefusal =
+  | {
+      readonly problem:
+        | "nonce-zero"
+        | "nonce-exhausted"
+        | "signers"
+        | "genesis-fee"
+        | "claim-not-first"
+        | "claimant-mismatch"
+        | "foreign-authorization"
+        | "self-claim"
+        | "no-authorization"
+        | "authorization-members"
+        | "exit-needs-memo"
+        | "root-cannot-exit"
+        | "offer-maker"
+        | "swap-self-trade"
+        | "swap-too-large"
+        | "other";
+    }
+  | { readonly problem: "witness-members"; readonly planned: readonly number[]; readonly given: readonly number[] }
+  | { readonly problem: "missing-signers"; readonly state: string; readonly needed: string }
+  | { readonly problem: "not-in-genesis"; readonly operation: string }
+  | { readonly problem: "milestone-unset"; readonly key: string }
+  | { readonly problem: "stale-authorization"; readonly signedFor: string; readonly current: string }
+  | { readonly problem: "authorization-expired"; readonly expiry: number; readonly height: string }
+  | { readonly problem: "not-in-force"; readonly operation: string }
+  | { readonly problem: "burn-below-minimum"; readonly amount: string; readonly minimum: string }
+  | { readonly problem: "time-lock-entry-below-minimum"; readonly amount: string; readonly minimum: string }
+  | { readonly problem: "htlc-expiry-too-soon"; readonly expiry: number; readonly earliest: string }
+  | { readonly problem: "offer-expired"; readonly expiry: number; readonly height: string }
+  | {
+      readonly problem: "witness-verify" | "offer-signature";
+      readonly reason: BuildVerifyReason;
+      readonly member?: number;
+    }
+  | { readonly problem: `offer-file:${string}`; readonly code: string }
+  | { readonly problem: "builder"; readonly reason: string };
+
+/**
+ * A transaction cannot be put together. `details.problem` names the rule, one name for each
+ * refusal of the Rust SDK ({@link BuildRefusalProblem}: `nonce-zero`, `signers`, `witness-members`,
+ * `not-in-genesis`, `stale-authorization`, `exit-needs-memo`, `burn-below-minimum`,
+ * `htlc-expiry-too-soon`, `offer-expired`, `offer-file:<code>`, `builder` with `details.reason`,
+ * ...), with the fields the rule states. {@link BuildRefused.problem} and {@link BuildRefused.refusal}
+ * read them as typed values; a refusal of a later release is `other`.
  */
 export class BuildRefused extends IceRootError {
   constructor(message: string, details: ErrorDetails = {}) {
     super("BuildRefused", message, details);
   }
+
+  /** The name of the rule (`details.problem`), or `other` for a name this release does not know. */
+  get problem(): BuildRefusalProblem {
+    const problem = this.details["problem"];
+    return typeof problem === "string" && isProblemName(problem) ? problem : "other";
+  }
+
+  /** The refusal with its fields, to branch on `problem`. */
+  get refusal(): BuildRefusal {
+    return { ...this.details, problem: this.problem } as BuildRefusal;
+  }
+}
+
+const PROBLEM_NAMES: ReadonlySet<string> = new Set<BuildRefusalProblem>([
+  "nonce-zero",
+  "nonce-exhausted",
+  "signers",
+  "witness-members",
+  "missing-signers",
+  "not-in-genesis",
+  "genesis-fee",
+  "claim-not-first",
+  "claimant-mismatch",
+  "foreign-authorization",
+  "self-claim",
+  "no-authorization",
+  "authorization-members",
+  "stale-authorization",
+  "authorization-expired",
+  "milestone-unset",
+  "not-in-force",
+  "exit-needs-memo",
+  "root-cannot-exit",
+  "burn-below-minimum",
+  "htlc-expiry-too-soon",
+  "offer-expired",
+  "time-lock-entry-below-minimum",
+  "witness-verify",
+  "offer-signature",
+  "offer-maker",
+  "swap-self-trade",
+  "swap-too-large",
+  "builder",
+  "other",
+]);
+
+function isProblemName(name: string): name is BuildRefusalProblem {
+  return PROBLEM_NAMES.has(name) || (name.startsWith("offer-file:") && name.length > "offer-file:".length);
 }
 
 /** The release has no list for the name list version asked for. */

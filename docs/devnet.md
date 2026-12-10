@@ -70,3 +70,29 @@ The answer names the network (`iceroot-devnet`); the next call, `/network/config
 ## Reading and writing
 
 Reads go to the relay (`IdRelay`) and, for history and measurements, to the indexer (`IdIndexer`). A transaction is built with `IdBuilder`, signed, and sent with the relay's `submit` operation; it is in a block when the account's confirmed nonce has passed its nonce. The pages [The IceRoot chain's formats](id.md) and the [Node quickstart](quickstart/node.md) show each step.
+
+## The asset release on a local devnet
+
+A local devnet of Heartwood can switch the asset release on from its first block. Start it with the milestone entries below (the binary is Heartwood's `heartwood devnet`), and the five nodes answer on the addresses of the prefix you gave:
+
+<!-- sample: plain -->
+```sh
+heartwood devnet --dir devnet init --validators 5 --address-prefix 127.28.113 --rounds-by-slot --fields-from \
+  --milestone-entry 1:finality.rulesFrom=true \
+  --milestone-entry 1:seedbed.assets=true --milestone-entry 1:seedbed.timeLocks=true \
+  --milestone-entry 1:seedbed.htlc=true --milestone-entry 1:seedbed.swaps=true \
+  --milestone-entry 1:timeLocks.maxEntries=256 --milestone-entry 1:timeLocks.minEntryWholeUnits=1 \
+  --milestone-entry 1:htlc.minLockBlocks=10 \
+  --milestone-entry '1:dynamicFees.addonBytes={"assetCreate":2400000,"assetMetadataUpdate":32000,"authorityPropose":32000,"authorityAccept":32000,"authorityCancel":32000,"authorityRenounce":32000,"timeLockTransfer":32000,"timeLockClaim":0,"htlcLock":32000,"htlcClaim":0,"htlcRefund":0,"swap":0,"assetExit":0}'
+heartwood devnet --dir devnet start
+```
+
+`test/live/asset-release.mjs` then builds, signs and submits every user type of the release with the built package (`npm run build` first), checks the refusals that need a chain, and reads the history back:
+
+<!-- sample: plain -->
+```sh
+ICEROOT_LIVE_RELAY=http://127.28.113.11:27669/api ICEROOT_LIVE_GENESIS_HASH=<the genesis hash init printed> \
+  node test/live/asset-release.mjs
+```
+
+It takes about twelve minutes on a new devnet: the refund of a hash lock waits for the expiry to be final, and a time lock for its round to end. Run it once per devnet. It uses the accounts 0, 1 and 2 of the development genesis and keys of the fixture phrase from index 100 on. A fixture key below that index may already belong to a validator, and the node then refuses it as a second key (`key_in_use`). The validator operations are not part of this script: they are for desktop wallets, and the [end-to-end run](e2e.md) covers them.
