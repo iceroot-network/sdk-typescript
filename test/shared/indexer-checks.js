@@ -470,10 +470,10 @@
     (function shared() {
       equal("networkStatus target", session.prepare("networkStatus").request.target, "/network/status");
       equal("block target", session.prepare("block", { block: { index: 2 } }).request.target, "/block");
-      equal("assetList target", session.prepare("assetList").request.target, "/asset/list");
-      ["mempool", "submit", "accountDetails", "validatorList", "name", "networkConfiguration"].forEach(function (operation) {
+      // The signed indexer routes the two asset reads to the relay (not_supported, served_by relay).
+      ["mempool", "submit", "accountDetails", "validatorList", "name", "assetList", "asset", "networkConfiguration"].forEach(function (operation) {
         var error = refusal("relay-only " + operation, function () {
-          session.prepare(operation, operation === "name" ? { name: "exampleval" } : {});
+          session.prepare(operation, operation === "name" ? { name: "exampleval" } : operation === "asset" ? { assetId: "ROOT" } : {});
         });
         if (error) equal("relay-only " + operation + " code", error.code, "InvalidArgument");
         count("relay-only operations refused");

@@ -354,8 +354,6 @@ export interface IndexerOperations {
   blockTransaction: IdOperations["blockTransaction"];
   accountBalance: IdOperations["accountBalance"];
   accountAllBalances: IdOperations["accountAllBalances"];
-  assetList: IdOperations["assetList"];
-  asset: IdOperations["asset"];
   searchTransactions: {
     args: IdPageArgument &
       IdBlockBounds & {

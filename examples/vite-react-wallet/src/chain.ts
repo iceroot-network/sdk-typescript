@@ -6,6 +6,8 @@ import { init } from "@iceroot-network/sdk";
 export interface Session {
   readonly relay: IdRelay;
   readonly chain: IdChain;
+  /** Whether the browser kept the chain's identity for the next visit. False when it blocks site storage. */
+  readonly pinSaved: boolean;
 }
 
 const PIN_KEY = "iceroot.devnet.pin";   // the public identity of the chain, not a secret
@@ -15,6 +17,15 @@ function savedPin(): { chainId?: string; genesisHash?: string } {
     return JSON.parse(localStorage.getItem(PIN_KEY) ?? "{}") as { chainId?: string; genesisHash?: string };
   } catch {
     return {};
+  }
+}
+
+function savePin(pin: { chainId: string; genesisHash: string }): boolean {
+  try {
+    localStorage.setItem(PIN_KEY, JSON.stringify(pin));
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -37,8 +48,10 @@ export async function openSession(): Promise<Session> {
     token: live.token,
     slip44: 1,
   });
-  localStorage.setItem(PIN_KEY, JSON.stringify({ chainId: String(live.chain_id), genesisHash: live.genesis_hash }));
-  return { relay, chain };
+  // A browser that blocks site storage still gets a session held to the chain it met first; only
+  // the next visit starts again from what the relay says. The page tells the holder (App.tsx).
+  const pinSaved = savePin({ chainId: String(live.chain_id), genesisHash: live.genesis_hash });
+  return { relay, chain, pinSaved };
 }
 
 /** The ROOT balance of an address, in base units. */
