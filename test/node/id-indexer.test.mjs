@@ -39,7 +39,7 @@ const EXPECTED_TALLY = {
   "reaches": 6,
   routes: 14,
   "corrected examples": 2,
-  "relay-only operations refused": 6,
+  "relay-only operations refused": 8,
   "route errors": 3,
   paging: 3,
   "stream requests": 4,

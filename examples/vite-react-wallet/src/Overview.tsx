@@ -9,11 +9,25 @@ export function Overview({ session, address }: { session: Session; address: stri
 
   useEffect(() => {
     let live = true;
-    const read = () =>
-      balanceOf(session, address).then(
-        (value) => live && (setBalance(value), setFailed(false)),
-        () => live && setFailed(true),
+    // Reads can overlap and come back in any order. A read that comes back after a later read has
+    // already been shown is dropped, so the screen keeps the newest answer it has had.
+    let issued = 0;
+    let shown = 0;
+    const read = () => {
+      const mine = ++issued;
+      return balanceOf(session, address).then(
+        (value) => {
+          if (live && mine > shown) {
+            shown = mine;
+            setBalance(value);
+            setFailed(false);
+          }
+        },
+        () => {
+          if (live && mine > shown) setFailed(true);
+        },
       );
+    };
     void read();
     const timer = setInterval(read, 8000);
     return () => {

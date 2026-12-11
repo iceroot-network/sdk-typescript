@@ -10,11 +10,11 @@ What it does, and where:
 | Restore | An 18-, 21- or 24-word phrase; a phrase that is not valid is refused with the reason | `src/App.tsx` |
 | Account | The address and the ROOT balance, refreshed every few seconds | `src/Overview.tsx` |
 | Send | One transfer with a memo, through a review screen that shows the fee before anything is signed | `src/Send.tsx` |
-| Sign in | A website's sign-in message (version 2), checked for the website's origin, this account, the chain and the times, then signed | `src/SignIn.tsx` |
+| Sign in | A sign-in message (version 2) that the website which opened the wallet sends with `postMessage`, checked for the origin the browser reports for it, this account, the chain and the times, then signed and sent back | `src/SignIn.tsx` |
 
 The connection is `src/chain.ts`: it loads the two WebAssembly modules, connects to the relay held to the chain pinned last time (kept in the browser, a public value) and loads the chain's description from the relay's configuration. The key lives in WebAssembly memory while the wallet is open and is wiped on lock; the wallet keeps no phrase. A wallet app keeps its phrase in the [keystore](../../docs/keystore.md).
 
-Two habits to copy. A draft is built before any key is used, so the review shows what will be signed and the key signs only when the holder confirms. Text that comes from the chain, such as a memo or a name, must be shown as text and never as markup.
+Three habits to copy. A draft is built before any key is used, so the review shows what will be signed (read back from the draft's own bytes, never from the form) and the key signs only when the holder confirms; editing a field after the review discards the draft. The origin a sign-in is signed for is the one the browser attaches to the website's message, never text that the holder or the message supplies. A browser that blocks site storage still connects: the page says the chain's identity is not kept for the next visit. Text that comes from the chain, such as a memo or a name, must be shown as text and never as markup.
 
 ## Run it
 
@@ -36,4 +36,4 @@ To try a transfer, restore a devnet account that holds some ROOT: the public dev
 
 ## Tested
 
-`test/node/example.test.mjs` builds it (the packed package installed, both compilers, Vite) and checks the build holds both modules and the page policy. [The end-to-end run](../../docs/e2e.md) drives the same calls against a devnet.
+`test/node/example.test.mjs` builds it (the packed package installed, both compilers, Vite) and checks the build holds both modules and the page policy. `test/browser/example-wallet.spec.ts` runs the built wallet in Chromium against a model of the chain: the confirmation, the balance polling, blocked storage and the website sign-in. [The end-to-end run](../../docs/e2e.md) drives the same calls against a devnet.
