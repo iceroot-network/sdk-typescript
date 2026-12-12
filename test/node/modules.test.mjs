@@ -12,7 +12,7 @@ import { dirname, join, posix } from "node:path";
 import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 
-import { dist, root } from "./helpers.mjs";
+import { dist, packageVersion, root } from "./helpers.mjs";
 
 const RECORDER = join(root, "test", "node", "modules", "record.mjs");
 const size = (build, file) => statSync(join(dist, build, file)).size;
@@ -54,7 +54,7 @@ test("importing the root entries in Node reads and compiles the core module only
     await import(${JSON.stringify(href("node", "keystore.js"))});
     console.log(sdk.isInitialized(), sdk.bindingsVersion());
   `);
-  assert.equal(output, "true 0.1.0");
+  assert.equal(output, `true ${packageVersion}`);
   assert.deepEqual(packageModules(record), [CORE_BYTES]);
   assert.deepEqual(record.read, ["iceroot_sdk_bg.wasm"]);
   assert.deepEqual(record.fetched, []);
@@ -107,7 +107,7 @@ test("the web build of the root entry loads the core module on init and never fe
     await sdk.init(readFileSync(${JSON.stringify(join(dist, "web", "iceroot_sdk_bg.wasm"))}));
     console.log(sdk.isInitialized(), sdk.bindingsVersion());
   `);
-  assert.equal(output, "false\ntrue 0.1.0");
+  assert.equal(output, `false\ntrue ${packageVersion}`);
   assert.deepEqual(packageModules(record), [CORE_BYTES]);
   assert.deepEqual(record.fetched, []);
   assert.ok(record.read.every((name) => !name.includes("_id_")), JSON.stringify(record.read));

@@ -30,6 +30,8 @@ import { parseArgs } from "node:util";
 import { heartwoodSource } from "./release-provenance.mjs";
 import { gzipSync } from "node:zlib";
 
+import { cargoWorkspaceVersion, checkVersions, compareVersions, isVersion } from "./version.mjs";
+
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const packDir = join(root, "build", "pack");
 const legacyPackDir = join(root, "legacy", "build", "pack");
@@ -52,6 +54,11 @@ function main() {
   if (tag !== `v${pkg.version}`) {
     fail(`the tag ${tag ?? "(none)"} is not v${pkg.version}, the version in package.json`);
   }
+  // Every file that holds the version holds this one, and it is a semantic version.
+  const mismatches = checkVersions(root);
+  if (mismatches.length > 0) {
+    fail(`the version is not the same everywhere:\n  ${mismatches.join("\n  ")}`);
+  }
   const head = git(root, "rev-parse", "HEAD");
   const tagged = gitOrNull(root, "rev-parse", `${tag}^{commit}`);
   if (tagged === null) {
@@ -69,6 +76,9 @@ function main() {
       fail(`${head} is not on ${branch}`);
     }
   }
+
+  checkNewer(pkg.version, head);
+  checkSdkRust(pkg.version, tag);
 
   if (!options["no-build"]) {
     run(process.execPath, [join(root, "scripts", "build.mjs"), "--pack"], root);
@@ -102,6 +112,47 @@ function main() {
   }
   run("gh", args, root);
   process.stdout.write(`release: published ${tag}\n`);
+}
+
+// A release is higher than the previous one, by Semantic Versioning precedence: numbers per part, so
+// that 0.1.10 follows 0.1.9 and 0.1.11 follows 0.1.10 (never compared as text), and a prerelease is
+// lower than its release.
+function checkNewer(version, head) {
+  const previous = gitOrNull(root, "describe", "--tags", "--abbrev=0", "--match", "v*", `${head}^`);
+  if (previous === null || !isVersion(previous.slice(1))) {
+    return;
+  }
+  if (compareVersions(version, previous.slice(1)) <= 0) {
+    fail(`version ${version} is not higher than the previous release ${previous}`);
+  }
+}
+
+// The bindings build on the sdk-rust checkout next to this repository (the workflow checks it out at the
+// same tag), and wasm/Cargo.lock records its crates: sdk-rust must be released first, at this version.
+function checkSdkRust(version, tag) {
+  const sdkRust = join(root, "..", "sdk-rust");
+  const manifest = join(sdkRust, "Cargo.toml");
+  const problems = [];
+  if (!existsSync(manifest)) {
+    problems.push(`no sdk-rust checkout at ${sdkRust}`);
+  } else {
+    const sdkRustVersion = cargoWorkspaceVersion(readFileSync(manifest, "utf8"));
+    if (sdkRustVersion !== version) {
+      problems.push(`sdk-rust is version ${sdkRustVersion ?? "(none)"}, not ${version}`);
+    }
+    const sdkRustTag = gitOrNull(sdkRust, "describe", "--tags", "--exact-match", "HEAD");
+    if (sdkRustTag !== null && sdkRustTag !== tag) {
+      problems.push(`sdk-rust is at the tag ${sdkRustTag}, not ${tag}`);
+    }
+  }
+  if (problems.length > 0) {
+    const message = `${problems.join("; ")}: release sdk-rust at the same version first`;
+    if (options["dry-run"]) {
+      process.stderr.write(`release: warning: ${message}\n`);
+    } else {
+      fail(message);
+    }
+  }
 }
 
 // The assets in build/pack/ (the main package) and legacy/build/pack/ (the legacy package), each
