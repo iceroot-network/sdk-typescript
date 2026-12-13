@@ -5,9 +5,8 @@
 // connection, a rate limit waited out once, and the event stream read as it arrives, resumed after a
 // drop with no gap and no duplicate.
 //
-// Only recorded, well-formed answers and frames are used. A refusal is shown by another recorded
-// answer (an indexer of another chain), by a stream read at a position the client did not hold, or
-// by a connection that ends or fails; an answer edited in memory is a plain number and says so.
+// Recorded answers and frames supply the fixtures. The roster tests edit copies in memory to
+// separate vote rank from membership and to exercise incomplete and inconsistent replies.
 
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
@@ -18,6 +17,8 @@ import "../shared/indexer-checks.js";
 import * as sdk from "../../dist/node/index.js";
 import * as id from "../../dist/node/id.js";
 import * as vote from "../../dist/node/vote.js";
+import * as webSdk from "../../dist/web/index.js";
+import * as webVote from "../../dist/web/vote.js";
 import * as webId from "../../dist/web/id.js";
 import { dist, root } from "./helpers.mjs";
 
@@ -650,6 +651,94 @@ test("the snapshot of the indexer's pages is the text the vote library deseriali
   }
   assert.equal(vote.evaluate(snapshot, "reliability").length, 2);
 });
+
+// A one-seat round with a waiting leader. The older snapshot reports the vote cutoff.
+// Read the relay's roster and both pages through the public, checked clients.
+async function rosterClients(api, profile, edit = () => {}) {
+  const tip = json("network-status.answer.json");
+  const roster = json("round-validators.answer.json");
+  const both = json("indexer-validator-snapshot.two.answer.json");
+  const [leader, incumbent] = both.validators;
+  Object.assign(incumbent, { status: "active", rank: 2 });
+  Object.assign(roster.validators[0], { address: incumbent.address, name: incumbent.name });
+  roster.block_identifier = { ...both.block_identifier };
+  roster.timestamp = both.timestamp;
+  tip.current_block_identifier = { ...both.block_identifier };
+  tip.current_block_timestamp = both.timestamp;
+  tip.sync_status.current_index = tip.sync_status.target_index = both.block_identifier.index;
+  const first = { ...both, validators: [leader], next_offset: 1 };
+  const second = { ...both, validators: [incumbent] };
+  edit({ tip, roster, first, second, leader, incumbent });
+  const reply = (answer) => ({ text: JSON.stringify(answer) });
+  const { transport, sent } = indexerTransport({
+    ...BASIC,
+    "/network/status": reply(tip),
+    "/round/validators": reply(roster),
+    "/validator/snapshot": [reply(first), reply(second)],
+  });
+  const indexer = await api.IdIndexer.connect(profile, BASE, { transport });
+  const relay = await api.IdRelay.connect(profile, BASE, { transport });
+  return { indexer, relay, sent, tip };
+}
+
+for (const [build, core, api, votes] of [["Node", sdk, id, vote], ["web", webSdk, webId, webVote]]) {
+  async function initProfile() {
+    if (build === "web") {
+      await core.init(readFileSync(join(dist, "web", "iceroot_sdk_bg.wasm")));
+      await api.initId(readFileSync(join(dist, "web", "iceroot_sdk_id_bg.wasm")));
+    }
+    return core.profiles.idDevnet({ relays: [BASE], chainId: "27668", genesisHash: GENESIS });
+  }
+
+  test(`${build} Maximum Rewards follows the checked roster while vote rank remains independent`, async () => {
+    const profile = await initProfile();
+    for (const rank of [2, undefined]) {
+      const { indexer, relay, sent, tip } = await rosterClients(api, profile, ({ incumbent }) => { incumbent.rank = rank; });
+      const snapshot = votes.VoteSnapshot.deserialize(await indexer.voteSnapshot(relay));
+      const candidates = votes.evaluate(snapshot, "maximum-rewards");
+      assert.equal(candidates.length, 2);
+      for (const [at, seated, expectedRank] of [[0, false, 1], [1, true, rank ?? null]]) {
+        const candidate = candidates[at];
+        const status = candidate.reasons.find((reason) => reason.kind === "status");
+        assert.equal(status.rank, expectedRank);
+        assert.equal(status.seated, seated);
+        assert.equal(candidate.shortfalls.some((item) => item.kind === "not-seated"), !seated);
+      }
+      const reads = sent.filter(({ path }) => path === "/validator/snapshot");
+      assert.equal(reads.length, 2);
+      for (const read of reads) assert.deepEqual(JSON.parse(read.body).block_identifier, tip.current_block_identifier);
+    }
+  });
+
+  test(`${build} refuses a roster from a different ceremony before reading seats`, async () => {
+    const profile = await initProfile();
+    const { indexer, sent } = await rosterClients(api, profile);
+    const configuration = json("network-configuration.answer.json");
+    configuration.ceremony_id = "e".repeat(64);
+    const { transport } = indexerTransport({ ...BASIC, "/network/configuration": { text: JSON.stringify(configuration) } });
+    const other = await api.IdRelay.connect(profile, BASE, { transport });
+    await assert.rejects(indexer.voteSnapshot(other), (error) => error instanceof api.WrongChain && error.details.problem === "ceremony-id");
+    assert.ok(!sent.some(({ path }) => path === "/validator/snapshot"));
+  });
+
+  test(`${build} withholds a vote snapshot on incomplete, conflicting or mixed evidence`, async () => {
+    const profile = await initProfile();
+    for (const edit of [
+      ({ roster }) => { roster.validators = []; },
+      ({ roster }) => { roster.block_identifier.hash = "f".repeat(64); },
+      ({ roster }) => { roster.round++; },
+      ({ roster }) => { roster.validators[0].name = "absent"; },
+      ({ leader, incumbent }) => { incumbent.address = leader.address; },
+      ({ first }) => { first.total_count = 1; delete first.next_offset; },
+      ({ second }) => { second.validators = []; },
+      ({ second }) => { second.timestamp -= 1000; },
+      ({ second }) => { second.block_identifier = { ...second.block_identifier, hash: "f".repeat(64) }; },
+    ]) {
+      const { indexer, relay } = await rosterClients(api, profile, edit);
+      await assert.rejects(indexer.voteSnapshot(relay), (error) => ["SnapshotPages", "BadResponse"].includes(error.code), String(edit));
+    }
+  });
+}
 
 // ---- errors ----------------------------------------------------------------------------------
 
