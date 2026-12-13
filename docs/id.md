@@ -346,7 +346,7 @@ An indexer is held to the profile's chain before any of its facts is used. `IdIn
 
 <!-- sample: verified 0.1.0 -->
 ```ts
-import { IdIndexer, IdDeclaration, nameFacts, voteSnapshotFromIndexer } from "@iceroot-network/sdk/id";
+import { IdIndexer, IdDeclaration, nameFacts, IdRelay } from "@iceroot-network/sdk/id";
 import { profiles } from "@iceroot-network/sdk";
 
 const profile = profiles.idDevnet({ relays: ["http://127.0.0.1:4003/api"] });
@@ -363,10 +363,9 @@ for await (const page of indexer.pages("validatorDeclarations", { validator: { n
 // Before a request that needs a height, make sure the indexer has indexed it.
 await indexer.ensureIndexed(found.block_identifier.index);
 
-// The vote library reads the snapshot of the indexer's pages: every page of one read, in order.
-const pages = [];
-for await (const page of indexer.pages("validatorSnapshot")) pages.push(page);
-const snapshotText = voteSnapshotFromIndexer(pages);   // VoteSnapshot.deserialize(snapshotText) in @iceroot-network/sdk/vote
+// Check the relay roster and read every snapshot page at the same block.
+const relay = await IdRelay.connect(profile, "http://127.0.0.1:4003/api");
+const snapshotText = await indexer.voteSnapshot(relay);
 console.log(snapshotText.length, typeof nameFacts);
 ```
 
