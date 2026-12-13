@@ -316,12 +316,19 @@ test("a stream that fails costs only the early wake-up: the wait polls and goes 
   assert.equal(result.final, true);
 });
 
-test("the wait ends on a timeout and on an abort, and refuses bad options", async () => {
+test("the wait ends on a timeout and on an abort, and refuses bad options", async (t) => {
   const { relay } = await connect({
     "/block/transaction": { file: "block-transaction.pending.answer.json" },
     "/network/status": { file: "network-status.enforced.answer.json" },
   });
-  const result = await relay.waitFinal(TX, { block: tip, intervalMs: 5, timeoutMs: 40 });
+  // Advance the deadline only between polls so both replies reach the progress tracker
+  // even on a busy host. The next test exercises real deadlines during an outstanding call.
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  const result = await relay.waitFinal(TX, {
+    block: tip, intervalMs: 5, timeoutMs: 40,
+    sleep: async (ms) => t.mock.timers.tick(ms),
+  });
+  t.mock.timers.reset();
   assert.deepEqual([result.final, result.reason], [false, "timeout"]);
   assert.equal(result.progress.finalizedHeight, 1);
 
