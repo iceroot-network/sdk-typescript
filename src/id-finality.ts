@@ -380,7 +380,7 @@ export interface IdWaitFinalOptions {
   readonly events?: AsyncIterable<IdStreamOutput>;
   /** The time between two requests, in milliseconds (0 to 2^31 - 1); 2,000 by default. A rate limit that names a longer wait is waited out, up to a minute. */
   readonly intervalMs?: number;
-  /** The longest the wait lasts, in milliseconds; none by default. The wait then ends with the reason `timeout`. */
+  /** The longest the wait lasts, in milliseconds, a request in flight included; none by default. The wait then ends with the reason `timeout`; an answer that arrives after it is not used. */
   readonly timeoutMs?: number;
   /** Ends the wait with the signal's reason (an `AbortError` when it names none). */
   readonly signal?: AbortSignal;
@@ -428,6 +428,59 @@ function defaultSleep(milliseconds: number, signal?: AbortSignal): Promise<void>
 function abortReason(signal: AbortSignal | undefined): unknown {
   const reason: unknown = signal?.reason;
   return reason ?? new DOMException("the wait was aborted", "AbortError");
+}
+
+/**
+ * The answer of `pending`, or `undefined` when `deadline` (a `Date.now()` value) comes first; the
+ * signal's reason is thrown when it aborts first. An answer or a failure of `pending` that comes
+ * later is dropped, and its failure is not reported as unhandled.
+ */
+function untilDeadlineOrAbort(pending: Promise<IdResponse>, deadline: number, signal: AbortSignal | undefined): Promise<IdResponse | undefined> {
+  if (deadline === Number.POSITIVE_INFINITY && signal === undefined) {
+    return pending;
+  }
+  return new Promise((resolve, reject) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const done = (): void => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+      }
+      signal?.removeEventListener("abort", onAbort);
+    };
+    const onAbort = (): void => {
+      done();
+      reject(abortReason(signal));
+    };
+    if (signal?.aborted === true) {
+      pending.catch(() => undefined);
+      reject(abortReason(signal));
+      return;
+    }
+    signal?.addEventListener("abort", onAbort, { once: true });
+    if (deadline !== Number.POSITIVE_INFINITY) {
+      // A timer holds at most 2^31 - 1 ms; a longer deadline checks again when it fires.
+      const arm = (): void => {
+        const left = deadline - Date.now();
+        if (left <= 0) {
+          done();
+          resolve(undefined);
+          return;
+        }
+        timer = setTimeout(arm, Math.min(left, MAX_TIMER_MS));
+      };
+      arm();
+    }
+    pending.then(
+      (response) => {
+        done();
+        resolve(response);
+      },
+      (failure: unknown) => {
+        done();
+        reject(failure);
+      },
+    );
+  });
 }
 
 /**
@@ -501,14 +554,20 @@ export async function waitFinal(relay: IdFinalityRelay, transaction: Hex, option
       if (Date.now() >= deadline) {
         return end("timeout");
       }
-      let response: IdResponse;
+      let pending: Promise<IdResponse>;
       if (step.want === "locate") {
         if (options.indexer === undefined) {
           return end("blockUnknown");
         }
-        response = await options.indexer.exchange(wait.requestLocate(options.indexer.session));
+        pending = options.indexer.exchange(wait.requestLocate(options.indexer.session));
       } else {
-        response = await relay.exchange(wait.request(relay.session));
+        pending = relay.exchange(wait.request(relay.session));
+      }
+      // The deadline and the signal bind the request in flight too: a slow relay does not hold the
+      // wait past either, and an answer that comes after the deadline is not taken as the result.
+      const response = await untilDeadlineOrAbort(pending, deadline, signal);
+      if (response === undefined || Date.now() >= deadline) {
+        return end("timeout");
       }
       step = wait.feed(response);
       options.onProgress?.(wait.progress, step);
