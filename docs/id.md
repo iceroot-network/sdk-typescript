@@ -334,7 +334,7 @@ if (result.final) {
 }
 ```
 
-A network that does not enforce finality ends the wait with the reason `notEnforced`, never as "not final yet" and never as final. The pool does not say where a transaction went and the relay has no route from a transaction's id to its block, so once the pool lets go the wait asks the indexer's search; without an indexer, start from the block you know (`block` in the options) or the wait ends with `blockUnknown`. An error that repeating the request does not mend (another chain, a route the process does not serve) is thrown with its code; a transport failure is thrown as it is; an HTTP 429 that names a wait is waited out; a node that is syncing or unavailable is asked again. `signal` ends the wait with its reason, and `timeoutMs` ends it with the reason `timeout`, each also while a request is in flight: an answer that arrives after the deadline is not used, and a request that is already on its way is not cancelled by the wait (give the transport its own timeout or signal to stop it). The flag is the relay's word: it is not a proof that a client who distrusts its relay can check.
+A network that does not enforce finality ends the wait with the reason `notEnforced`, never as "not final yet" and never as final. The pool does not say where a transaction went and the relay has no route from a transaction's id to its block, so once the pool lets go the wait asks the indexer's search; without an indexer, start from the block you know (`block` in the options) or the wait ends with `blockUnknown`. An error that repeating the request does not mend (another chain, a route the process does not serve) is thrown with its code; a transport failure is thrown as it is; an HTTP 429 that names a wait is waited out; a node that is syncing or unavailable is asked again. `signal` ends the wait with its reason. The flag is the relay's word: it is not a proof that a client who distrusts its relay can check.
 
 A host with a transport of its own drives `IdFinalityWait` itself: `IdFinalityWait.start(transaction)` (or `IdFinalityWait.inBlock(transaction, block)`), then `next()` says what to ask, `request(session)` gives the request, and `feed(response)` reads the answer as the transport got it. The state machine holds no clock and no connection.
 
@@ -346,7 +346,7 @@ An indexer is held to the profile's chain before any of its facts is used. `IdIn
 
 <!-- sample: verified 0.1.0 -->
 ```ts
-import { IdIndexer, IdDeclaration, nameFacts, IdRelay } from "@iceroot-network/sdk/id";
+import { IdIndexer, IdDeclaration, nameFacts, voteSnapshotFromIndexer } from "@iceroot-network/sdk/id";
 import { profiles } from "@iceroot-network/sdk";
 
 const profile = profiles.idDevnet({ relays: ["http://127.0.0.1:4003/api"] });
@@ -363,9 +363,10 @@ for await (const page of indexer.pages("validatorDeclarations", { validator: { n
 // Before a request that needs a height, make sure the indexer has indexed it.
 await indexer.ensureIndexed(found.block_identifier.index);
 
-// Check the relay roster and read every snapshot page at the same block.
-const relay = await IdRelay.connect(profile, "http://127.0.0.1:4003/api");
-const snapshotText = await indexer.voteSnapshot(relay);
+// The vote library reads the snapshot of the indexer's pages: every page of one read, in order.
+const pages = [];
+for await (const page of indexer.pages("validatorSnapshot")) pages.push(page);
+const snapshotText = voteSnapshotFromIndexer(pages);   // VoteSnapshot.deserialize(snapshotText) in @iceroot-network/sdk/vote
 console.log(snapshotText.length, typeof nameFacts);
 ```
 
