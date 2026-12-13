@@ -6,9 +6,19 @@ This package is only for proofs made before the IceRoot chain. It pins the class
 
 ## Install
 
-Until the packages are published to a registry, install the tarball attached to a GitHub release of [sdk-typescript](https://github.com/iceroot-network/sdk-typescript/releases), with no registry account or token. Each release has two tarballs; take `iceroot-network-sdk-legacy-<version>.tgz`.
+No release is available yet: the repository has no `v0.1.0` tag and no release tarball, so the download below does not work until the first release is published. Until then, build the package from source. With [sdk-rust](https://github.com/iceroot-network/sdk-rust) cloned next to this repository (see [Development](../docs/development.md#building-from-source) for the build prerequisites):
 
 <!-- sample: plain -->
+```sh
+npm install
+npm run pack:legacy
+# In your application, install the generated tarball:
+npm install ../sdk-typescript/legacy/build/pack/iceroot-network-sdk-legacy-0.1.0.tgz
+```
+
+Once the packages are published to a registry, the tarball attached to a GitHub release of [sdk-typescript](https://github.com/iceroot-network/sdk-typescript/releases) is the install, with no registry account or token. Each release has two tarballs; take `iceroot-network-sdk-legacy-<version>.tgz`:
+
+<!-- sample: pending; needs: release-tarball -->
 ```sh
 npm install https://github.com/iceroot-network/sdk-typescript/releases/download/v0.1.0/iceroot-network-sdk-legacy-0.1.0.tgz
 ```

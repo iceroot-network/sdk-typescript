@@ -22,8 +22,8 @@
 import type { ConnectOptions } from "./client.js";
 import { IceRootError, InvalidArgument, NodeUnavailable } from "./errors.js";
 import { IdCall, bodyBytes, pairsJson, type IdAnswer, type IdRequest, type IdResponse } from "./id-call.js";
-import { EventStreamError } from "./id-errors.js";
-import type { BlockIdentifier, IdBlockQuery, IdConfiguration, IdOperations, IdPage, IdPin } from "./id.js";
+import { EventStreamError, SnapshotPages, WrongChain } from "./id-errors.js";
+import type { BlockIdentifier, IdBlockQuery, IdConfiguration, IdOperations, IdPage, IdPin, IdRelay } from "./id.js";
 import { parse } from "./internal/bindings.js";
 import { errorFromCode } from "./internal/error-codes.js";
 import { idCall, type IdIndexerSessionHandle, type IdIndexerStreamHandle } from "./internal/id-bindings.js";
@@ -354,8 +354,6 @@ export interface IndexerOperations {
   blockTransaction: IdOperations["blockTransaction"];
   accountBalance: IdOperations["accountBalance"];
   accountAllBalances: IdOperations["accountAllBalances"];
-  assetList: IdOperations["assetList"];
-  asset: IdOperations["asset"];
   searchTransactions: {
     args: IdPageArgument &
       IdBlockBounds & {
@@ -819,7 +817,9 @@ export function nextPage(answer: object | string, asked?: IdPage): { readonly of
  * session, all read at the block the first was). Every registered validator is kept, resigned ones
  * included. `SnapshotPages` (`details.problem`) when the pages are not one read, or the vote
  * library's `InvalidSnapshot`. The pages are not judged against the chain again: they are answers
- * {@link IdIndexerSession} decoded.
+ * {@link IdIndexerSession} decoded. This low-level conversion preserves the indexer's seat flags.
+ * For live recommendations use {@link IdIndexer.voteSnapshot} to check the current roster even
+ * when an older indexer reports the vote cutoff.
  */
 export function voteSnapshotFromIndexer(pages: readonly object[] | string): string {
   const text = typeof pages === "string" ? pages : wire(pages);
@@ -944,6 +944,63 @@ export class IdIndexer {
   /** Prepares `operation` on the session and sends it. */
   request<K extends keyof IndexerOperations>(operation: K, args?: IndexerOperations[K]["args"]): Promise<IndexerOperations[K]["answer"]> {
     return this.send(this.#session.prepare(operation, args));
+  }
+
+  /**
+   * Reads the current round from a checked relay and every snapshot page at that block. Returns
+   * the text for `VoteSnapshot.deserialize`. If the tip moves between reads, the roster is
+   * incomplete or a page is unavailable, withhold seat-based recommendations and retry the read.
+   * Window statistics still come from the indexer.
+   */
+  async voteSnapshot(relay: IdRelay): Promise<string> {
+    for (const [key, problem] of [
+      ["chain_id", "chain-id"], ["genesis_hash", "genesis-hash"], ["ceremony_id", "ceremony-id"],
+      ["hrp", "address-prefix"], ["network", "network"],
+    ] as const) {
+      const expected = relay.configuration[key];
+      const actual = this.configuration[key];
+      if (expected !== actual) {
+        throw new WrongChain("the relay and indexer serve different chains", { problem, expected: String(expected), actual: String(actual) });
+      }
+    }
+
+    const tip = await relay.request("networkStatus");
+    const block = tip.current_block_identifier;
+    const roster = await relay.request("roundValidators", { round: tip.metadata.round });
+    if (
+      roster.block_identifier.index !== block.index || roster.block_identifier.hash !== block.hash ||
+      roster.timestamp !== tip.current_block_timestamp || roster.seats !== tip.metadata.seats ||
+      roster.first_height > block.index
+    ) {
+      throw new SnapshotPages("the roster and relay status are from different tips", { problem: "mixed-pages" });
+    }
+    const remaining = new Map(roster.validators.map((seat) => [seat.address, seat.name]));
+    if (remaining.size !== roster.seats) {
+      throw new SnapshotPages("the current roster is incomplete or repeats an address", { problem: "roster" });
+    }
+
+    // The checked calls validate the block, paging, names and individual records. Match each
+    // seat exactly once by account, keeping the independent vote rank and window measurements.
+    const pages: IdValidatorSnapshot[] = [];
+    const seen = new Set<string>();
+    for await (const page of this.pages("validatorSnapshot", { block })) {
+      if (page.seats !== roster.seats || page.timestamp !== roster.timestamp) {
+        throw new SnapshotPages("the roster and snapshot disagree on the block or seats", { problem: "mixed-pages" });
+      }
+      const validators = page.validators.map((validator) => {
+        const { address, name } = validator;
+        if (seen.has(address) || (remaining.has(address) && remaining.get(address) !== name)) {
+          throw new SnapshotPages("the snapshot repeats or misidentifies a validator", { problem: "roster" });
+        }
+        seen.add(address);
+        return { ...validator, seated: remaining.delete(address) };
+      });
+      pages.push({ ...page, validators });
+    }
+    if (remaining.size !== 0) {
+      throw new SnapshotPages("the snapshot is missing a seated validator", { problem: "roster" });
+    }
+    return voteSnapshotFromIndexer(pages);
   }
 
   /**
