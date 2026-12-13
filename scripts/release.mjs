@@ -27,7 +27,6 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { heartwoodSource } from "./release-provenance.mjs";
 import { gzipSync } from "node:zlib";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -189,7 +188,7 @@ function releaseNotes(pkg, tag, head, assets) {
   const sdkRust = join(root, "..", "sdk-rust");
   const sdkRustCommit = gitOrNull(sdkRust, "rev-parse", "HEAD") ?? "unknown";
   const sdkRustTag = gitOrNull(sdkRust, "describe", "--tags", "--exact-match", "HEAD");
-  const heartwood = provenance(sdkRust);
+  const heartwood = heartwoodSource();
   const profiles = builtProfiles();
   const bindgen = lockedVersion("wasm-bindgen");
   const previous = gitOrNull(root, "describe", "--tags", "--abbrev=0", "--match", "v*", `${head}^`);
@@ -254,13 +253,19 @@ function versionNotes(tag) {
   return existsSync(file) ? readFileSync(file, "utf8").trim() : null;
 }
 
-// Where heartwood-crypto comes from (scripts/release-provenance.mjs).
-function provenance(sdkRust) {
-  try {
-    return heartwoodSource(readFileSync(join(root, "wasm", "Cargo.lock"), "utf8"), sdkRust);
-  } catch (error) {
-    return fail(error.message);
+// Where heartwood-crypto comes from, as wasm/Cargo.lock records it.
+function heartwoodSource() {
+  const lock = readFileSync(join(root, "wasm", "Cargo.lock"), "utf8");
+  const match = /\[\[package\]\]\nname = "heartwood-crypto"\nversion = "([^"]+)"\nsource = "git\+([^"]+)"/.exec(lock);
+  if (match === null) {
+    fail("wasm/Cargo.lock has no git source for heartwood-crypto");
   }
+  const [, version, source] = match;
+  const [location, commit] = source.split("#");
+  const url = new URL(location.replace(/^ssh:\/\/git@[^/]+\//, "https://github.com/"));
+  const pin = url.searchParams.get("tag") ?? url.searchParams.get("rev") ?? url.searchParams.get("branch");
+  const repo = `${url.origin}${url.pathname.replace(/\.git$/, "")}`;
+  return `${version} from ${repo}${pin ? ` at ${pin}` : ""} (commit ${commit})`;
 }
 
 function lockedVersion(name) {

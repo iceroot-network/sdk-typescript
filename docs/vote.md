@@ -18,9 +18,7 @@ When a mode has fewer eligible validators than the picks asked for, the rest com
 
 ## A snapshot of the validators
 
-For a live selection, call `await indexer.voteSnapshot(relay)` with a checked [indexer and relay](id.md) on the same chain. Pass the returned text to `VoteSnapshot.deserialize`. Each validator keeps its vote rank even when a higher-ranked entrant is waiting or an incumbent holds a seat without a rank. If the read fails, show seat status as unavailable and retry the entire read before recommending validators.
-
-The lower-level `voteSnapshotFromIndexer(pages)` accepts a complete set of checked pages and uses their seat flags directly. Use it only with roster-based snapshots. Older indexers report the rank cutoff. The relay check corrects current membership only. Historical seat time and payouts still come from the indexer.
+A selection is computed from a snapshot: validator data at one height. On the IceRoot chain the indexer gives it: `voteSnapshotFromIndexer(pages)` of [`@iceroot-network/sdk/id`](id.md) turns the pages of one read of the indexer's validator snapshot into the snapshot as text, and `VoteSnapshot.deserialize` reads that text.
 
 <!-- sample: verified 0.1.0 -->
 ```ts
