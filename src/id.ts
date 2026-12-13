@@ -1575,22 +1575,6 @@ export interface BlockIdentifier {
   readonly hash: Hex;
 }
 
-/** The relay's current round roster. Seat order is independent of vote rank. */
-export interface IdRoundValidators extends IdAnswer {
-  readonly block_identifier: BlockIdentifier;
-  readonly timestamp: number;
-  readonly round: number;
-  readonly first_height: number;
-  readonly seats: number;
-  readonly validators: readonly {
-    readonly rank: number;
-    readonly name: string;
-    readonly address: string;
-    readonly forging_position: number;
-    readonly blocks_produced: number;
-  }[];
-}
-
 /** The arguments and the answer of each operation of {@link IdSession.prepare}. */
 export interface IdOperations {
   networkStatus: { args: Record<string, never>; answer: IdStatusAnswer };
@@ -1631,7 +1615,7 @@ export interface IdOperations {
   };
   validator: { args: { name?: string; address?: string; includeKeys?: boolean }; answer: IdAnswer };
   validatorVoters: { args: { name?: string; address?: string; page?: IdPage }; answer: IdValidatorVoters };
-  roundValidators: { args: { round?: number | bigint }; answer: IdRoundValidators };
+  roundValidators: { args: { round?: number | bigint }; answer: IdAnswer };
   name: { args: { name: string }; answer: IdNameAnswer };
   /** The assets, in the order of their ids; `creator` (an address) and `symbol` filter where the asset release is in force. */
   assetList: { args: { page?: IdPage; creator?: string; symbol?: string }; answer: IdAssetList };
