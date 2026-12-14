@@ -31,3 +31,23 @@ export function heartwoodSource(lock, sdkRust) {
   }
   throw new Error("wasm/Cargo.lock has no git source and sdk-rust/vendor/heartwood/SOURCE has no commit for heartwood-crypto");
 }
+
+// Only an implicit dry run may preview an untagged version. If the version is already
+// tagged, the preview must describe exactly the commit that would be published.
+export function releaseTag({ version, requested, dryRun, head, tagged }) {
+  const expected = `v${version}`;
+  if (dryRun && requested === undefined && tagged === null) {
+    return expected;
+  }
+  const tag = requested ?? (dryRun ? expected : undefined);
+  if (tag !== expected) {
+    throw new Error(`the tag ${tag ?? "(none)"} is not ${expected}, the version in package.json`);
+  }
+  if (tagged === null) {
+    throw new Error(`the tag ${tag} does not exist here`);
+  }
+  if (tagged !== head) {
+    throw new Error(`the tag ${tag} is ${tagged}, but the checkout is ${head}`);
+  }
+  return tag;
+}

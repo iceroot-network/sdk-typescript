@@ -8,7 +8,9 @@ Built by compiling the [IceRoot Rust SDK](https://github.com/iceroot-network/sdk
 
 **Guides:** [SDK docs](https://docs.iceroot.com/developers/sdk/) · [Concepts](docs/concepts.md) · [Chain formats](docs/id.md) · [Installation](docs/installation.md) · [Development](docs/development.md)
 
-> **Status:** Pre-release; the API may change before 1.0 and the package is not published to npm yet. Public devnet (`https://api-devnet.iceroot.com/api`) and the sealed public testnet (`chain_id: 17668`, `tice`, `genesis_hash: 355df584875be7a1f2d5c581afc3e6cb161e70fc9ea114922336139c16a9f454`, `https://api-testnet.iceroot.com/api`, live at height 1 ahead of block production on Friday, 11 December 2026 at 18:00 UTC) are connectable via `profiles.idDevnet(...)`; mainnet remains inactive until launch. A verified tarball will accompany the first GitHub release.
+> **Status:** The API may change before 1.0. The package is not published to npm yet. A verified tarball will accompany the first GitHub release.
+>
+> The public testnet is live. See the [current block height](https://scan.iceroot.com/?net=testnet) and the latest [Heartwood Core release, v0.2.0-testnet.1](https://github.com/iceroot-network/heartwood-core/releases/tag/v0.2.0-testnet.1). Use `profiles.idDevnet(...)` to connect to testnet (`chain_id: 17668`, `tice`, `genesis_hash: 355df584875be7a1f2d5c581afc3e6cb161e70fc9ea114922336139c16a9f454`) at `https://api-testnet.iceroot.com/api` or to public devnet at `https://api-devnet.iceroot.com/api`. Mainnet remains inactive until launch.
 
 ---
 

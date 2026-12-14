@@ -2,7 +2,7 @@
 // checks of test/shared/finality-checks.js (the five routes, the members of a network that enforces
 // finality, the wait driven by raw responses), then the relay's methods and the wait loop against a
 // fake transport that answers with the recorded and hand-written answers of test/fixtures/v2.
-// Nothing sleeps for real: the loop's `sleep` is recorded.
+// The loop's sleep is recorded. The deadline checks also exercise delayed responses.
 
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
@@ -364,8 +364,8 @@ test("the overall deadline and an abort bind a request in flight, and a late ans
   assert.ok(timedOut.elapsed < 250, `the wait took ${timedOut.elapsed} ms for a 30 ms deadline`);
 
   // An answer that is final but arrives just past the deadline is not taken as success.
-  const justLate = await connect(slow(80));
-  const beyond = await justLate.relay.waitFinal(GENESIS_TX, { block: genesis, timeoutMs: 30, intervalMs: 5 });
+  const justLate = await connect(slow(40));
+  const beyond = await justLate.relay.waitFinal(GENESIS_TX, { block: genesis, timeoutMs: 35, intervalMs: 5 });
   assert.deepEqual([beyond.final, beyond.reason], [false, "timeout"]);
 
   // The same answer within the deadline is the result.

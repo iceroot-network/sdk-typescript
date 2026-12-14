@@ -9,7 +9,7 @@
 //                 and point at the checked-out commit
 // --no-build      use build/pack/ as `npm run pack` left it, instead of building it again
 // --require-on    refuse unless the commit is on origin/BRANCH (the release workflow passes prod)
-// --dry-run       print the notes and the assets, publish nothing
+// --dry-run       print the notes and assets without publishing. Omit --tag to preview HEAD before tagging.
 //
 // The release workflow (.github/workflows/release.yml) runs this for every pushed v* tag, after
 // the checks and tests. It needs the GitHub CLI with a token that may write releases (GH_TOKEN).
@@ -27,7 +27,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { heartwoodSource } from "./release-provenance.mjs";
+import { heartwoodSource, releaseTag } from "./release-provenance.mjs";
 import { gzipSync } from "node:zlib";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -37,7 +37,7 @@ const repository = "iceroot-network/sdk-typescript";
 
 const { values: options } = parseArgs({
   options: {
-    tag: { type: "string", default: process.env.GITHUB_REF_NAME },
+    tag: { type: "string" },
     "no-build": { type: "boolean", default: false },
     "require-on": { type: "string" },
     "dry-run": { type: "boolean", default: false },
@@ -48,20 +48,18 @@ main();
 
 function main() {
   const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-  const tag = options.tag;
-  if (tag !== `v${pkg.version}`) {
-    fail(`the tag ${tag ?? "(none)"} is not v${pkg.version}, the version in package.json`);
-  }
   const head = git(root, "rev-parse", "HEAD");
-  const tagged = gitOrNull(root, "rev-parse", `${tag}^{commit}`);
-  if (tagged === null) {
-    fail(`the tag ${tag} does not exist here`);
-  }
-  if (tagged !== head) {
-    fail(`the tag ${tag} is ${tagged}, but the checkout is ${head}`);
+  const dryRun = options["dry-run"];
+  const requested = options.tag ?? (dryRun && process.env.GITHUB_REF_TYPE !== "tag" ? undefined : process.env.GITHUB_REF_NAME);
+  const tagged = gitOrNull(root, "rev-parse", "--verify", `refs/tags/v${pkg.version}^{commit}`);
+  let tag;
+  try {
+    tag = releaseTag({ version: pkg.version, requested, dryRun, head, tagged });
+  } catch (error) {
+    fail(error.message);
   }
   if (git(root, "status", "--porcelain", "--untracked-files=no") !== "") {
-    fail("the working tree has changes; a release is built from the tagged commit only");
+    fail("the working tree has changes. Build from a clean checkout.");
   }
   if (options["require-on"] !== undefined) {
     const branch = `origin/${options["require-on"]}`;
@@ -77,7 +75,7 @@ function main() {
   const assets = checkAssets(pkg);
   const notes = releaseNotes(pkg, tag, head, assets);
 
-  if (options["dry-run"]) {
+  if (dryRun) {
     process.stdout.write(`release: ${tag} (dry run), assets:\n`);
     for (const asset of assets.files) process.stdout.write(`  ${asset}\n`);
     process.stdout.write(`\n${notes}`);
