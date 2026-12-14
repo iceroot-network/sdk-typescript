@@ -32,6 +32,7 @@ The tests compare every environment with native Rust. `test/vectors/wasm-native-
 
 <!-- sample: plain -->
 ```sh
+npm run check:version  # one valid version in package.json, the lock files, legacy, the example and wasm/Cargo.toml
 npm run check:docs     # the documentation's sample markers, links and anchors
 npm run check:samples  # every TypeScript sample marked verified type-checks against dist/, TypeScript 7.0 and 5.7
 npm run check:rust     # rustfmt, clippy (native and wasm32) with warnings as errors
@@ -66,10 +67,15 @@ The bindings build on sdk-rust, which fetches the public Heartwood Core reposito
 
 ### Releasing
 
-1. Release sdk-rust first, with the same version tag: the package is built from it.
-2. Set `version` in `package.json` on `dev`, write what applications must know about it (changed or removed interfaces) in `release-notes/v<version>.md`, and merge `dev` into `prod` through a pull request.
-3. Tag the merge commit on `prod` with `v` and the version, and push the tag: `git tag -a v0.1.0 -m "IceRoot SDK for TypeScript 0.1.0"`, then `git push origin v0.1.0`.
-4. `.github/workflows/release.yml` checks out sdk-rust at the same tag, runs the checks and tests, packs the package with `npm pack` and publishes the GitHub release with its assets through `scripts/release.mjs`. The script refuses a tag that differs from the version or is not on `prod`, and checks every asset against `SHA256SUMS`. The notes carry the version's notes from `release-notes/` and the commits since the previous tag. Before tagging, run `node scripts/release.mjs --dry-run` in a clean checkout with sdk-rust beside it. This builds both packages and checks the assets, then prints the notes without publishing. An explicit `--tag` or an existing tag for the package version must point to the checked-out commit.
+Versions follow Semantic Versioning 2.0.0. For example, `0.1.9` precedes `0.1.10-rc.1`, then `0.1.10`, `0.1.11` and `0.2.0`. Build metadata does not affect the order. Run `node --test test/node/version.test.mjs` to check the comparison and the bump command.
+
+`npm run check:version` checks the root package and lockfile, the legacy package, the Vite example, `wasm/Cargo.toml` and the `iceroot-sdk-wasm` entry in `wasm/Cargo.lock`. The build also checks that the compiled module's `bindingsVersion()` and the package's `VERSION` both match `package.json`.
+
+1. Release sdk-rust first. Check out its matching tag next to this repository.
+2. Run `npm run bump -- 0.1.10` with the new version. This updates the files together and refreshes the sdk-rust path dependencies in `wasm/Cargo.lock` offline. The command checks the result with `cargo metadata --locked`.
+3. Document any changed or removed interfaces in `release-notes/v<version>.md`. Commit the changes to a branch and merge through a pull request to `dev`, then promote `dev` to `prod`.
+4. Before tagging, run `node scripts/release.mjs --dry-run` in a clean checkout with sdk-rust beside it. This builds both packages, checks their assets against `SHA256SUMS` and prints the notes without publishing. An explicit `--tag` or an existing tag for the package version must point to the checked-out commit. The version must be higher than every previous release tag reachable from that commit.
+5. Tag the merge commit on `prod` with `v` and the version, then push the tag. The release workflow checks out sdk-rust at the same tag, runs the checks and tests, packs both packages and publishes the GitHub release. The script checks the package versions, the sdk-rust version and tag, and the commit's presence on `prod`. The notes include the vendored Heartwood revision, the version's notes and the changes since the previous release.
 
 ## Notices
 
