@@ -283,7 +283,7 @@ export class InvalidDeclaration extends IceRootError {
 /**
  * Pages of the indexer's snapshot route that do not make one read. `details.problem` is `no-pages`,
  * `mixed-pages` (pages of different reads), `out-of-order` or `incomplete` (with `details.held` and
- * `details.total`), or `other` for a problem a later release adds that this one cannot name.
+ * `details.total`), `roster` (missing or inconsistent identities), or `other` for an unknown problem.
  */
 export class SnapshotPages extends IceRootError {
   constructor(message: string, details: ErrorDetails = {}) {

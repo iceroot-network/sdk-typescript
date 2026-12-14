@@ -26,11 +26,19 @@ export function App({ session }: { session: Session }) {
     setKey(null);
   }
 
+  const storage = session.pinSaved ? null : (
+    <p className="notice" role="status">
+      This browser blocks site storage, so the chain's identity (a public value) is not kept for your next visit. This
+      visit is held to the chain it connected to; allow storage for this site to keep that check across visits.
+    </p>
+  );
+
   if (key === null) {
     return (
       <main>
         <h1>IceRoot example wallet</h1>
         <p className="notice">Devnet only. This wallet keeps the key in memory while it is open and nothing else.</p>
+        {storage}
         <section>
           <h2>Create</h2>
           <button onClick={() => setText(Mnemonic.generate())}>New 24-word phrase</button>
@@ -50,6 +58,7 @@ export function App({ session }: { session: Session }) {
   return (
     <main>
       <h1>IceRoot example wallet</h1>
+      {storage}
       <Overview session={session} address={key.address(session.chain.hrp)} />
       <Send session={session} keyOf={key} />
       <SignIn session={session} keyOf={key} />

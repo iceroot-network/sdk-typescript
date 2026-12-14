@@ -2,7 +2,7 @@
 // checks of test/shared/finality-checks.js (the five routes, the members of a network that enforces
 // finality, the wait driven by raw responses), then the relay's methods and the wait loop against a
 // fake transport that answers with the recorded and hand-written answers of test/fixtures/v2.
-// Nothing sleeps for real: the loop's `sleep` is recorded.
+// The loop's sleep is recorded. The deadline checks also exercise delayed responses.
 
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
@@ -73,6 +73,9 @@ function transportOf(base, routes) {
     const route = routes[path];
     assert.ok(route, `no route for ${path}`);
     const next = Array.isArray(route) ? (route.length > 1 ? route.shift() : route[0]) : route;
+    if (next.delayMs !== undefined) {
+      await new Promise((resolve) => setTimeout(resolve, next.delayMs));
+    }
     return new Response(next.text ?? fixture(next.file), { status: next.status ?? 200, headers: next.headers ?? {} });
   };
   return { transport, sent };
@@ -313,12 +316,19 @@ test("a stream that fails costs only the early wake-up: the wait polls and goes 
   assert.equal(result.final, true);
 });
 
-test("the wait ends on a timeout and on an abort, and refuses bad options", async () => {
+test("the wait ends on a timeout and on an abort, and refuses bad options", async (t) => {
   const { relay } = await connect({
     "/block/transaction": { file: "block-transaction.pending.answer.json" },
     "/network/status": { file: "network-status.enforced.answer.json" },
   });
-  const result = await relay.waitFinal(TX, { block: tip, intervalMs: 5, timeoutMs: 40 });
+  // Advance the deadline only between polls so both replies reach the progress tracker
+  // even on a busy host. The next test exercises real deadlines during an outstanding call.
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  const result = await relay.waitFinal(TX, {
+    block: tip, intervalMs: 5, timeoutMs: 40,
+    sleep: async (ms) => t.mock.timers.tick(ms),
+  });
+  t.mock.timers.reset();
   assert.deepEqual([result.final, result.reason], [false, "timeout"]);
   assert.equal(result.progress.finalizedHeight, 1);
 
@@ -337,6 +347,44 @@ test("the wait ends on a timeout and on an abort, and refuses bad options", asyn
   }
   await assert.rejects(relay.waitFinal("abc"), (error) => error.code === "InvalidArgument");
   await assert.rejects(relay.waitFinal(TX, { block: { index: 2 } }), (error) => error.code === "InvalidArgument");
+});
+
+test("the overall deadline and an abort bind a request in flight, and a late answer is not the result", async () => {
+  const slow = (delayMs) => ({ "/block/transaction": { file: "block-transaction.enforced.answer.json", delayMs } });
+  const elapsedOf = async (promise) => {
+    const started = Date.now();
+    const outcome = await promise.then((value) => ({ value }), (error) => ({ error }));
+    return { ...outcome, elapsed: Date.now() - started };
+  };
+
+  // A relay that answers after 400 ms: the wait with a 30 ms deadline ends at the deadline, not at the answer.
+  const late = await connect(slow(400));
+  const timedOut = await elapsedOf(late.relay.waitFinal(GENESIS_TX, { block: genesis, timeoutMs: 30, intervalMs: 5 }));
+  assert.deepEqual([timedOut.value?.final, timedOut.value?.reason], [false, "timeout"], JSON.stringify(timedOut));
+  assert.ok(timedOut.elapsed < 250, `the wait took ${timedOut.elapsed} ms for a 30 ms deadline`);
+
+  // An answer that is final but arrives just past the deadline is not taken as success.
+  const justLate = await connect(slow(40));
+  const beyond = await justLate.relay.waitFinal(GENESIS_TX, { block: genesis, timeoutMs: 35, intervalMs: 5 });
+  assert.deepEqual([beyond.final, beyond.reason], [false, "timeout"]);
+
+  // The same answer within the deadline is the result.
+  const inTime = await connect(slow(10));
+  const done = await inTime.relay.waitFinal(GENESIS_TX, { block: genesis, timeoutMs: 2_000, intervalMs: 5 });
+  assert.equal(done.final, true);
+
+  // An abort reaches the caller while the request is in flight.
+  const aborting = await connect(slow(400));
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(new Error("stop now")), 30);
+  const aborted = await elapsedOf(aborting.relay.waitFinal(GENESIS_TX, { block: genesis, signal: controller.signal }));
+  assert.equal(aborted.error?.message, "stop now", JSON.stringify(aborted));
+  assert.ok(aborted.elapsed < 250, `the abort took ${aborted.elapsed} ms`);
+
+  // An abort that was already made leaves the request unsent and unreported.
+  const before = new AbortController();
+  before.abort();
+  await assert.rejects(aborting.relay.waitFinal(GENESIS_TX, { block: genesis, signal: before.signal }), (error) => error.name === "AbortError");
 });
 
 test("the wait's state machine is exported for hosts with a transport of their own", async () => {
