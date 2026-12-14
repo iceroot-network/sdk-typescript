@@ -48,13 +48,14 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import vm from "node:vm";
 
 import * as esbuild from "esbuild";
 
 import { wasmCompilerEnv } from "./wasm-env.mjs";
+import { checkVersions } from "./version.mjs";
 
 // The repository: the Rust crate, the toolchain in node_modules and the shared sources. `root` is
 // the package being built: the repository itself, or its legacy/ directory.
@@ -80,9 +81,13 @@ const isLegacy = options.package === "legacy";
 const root = isLegacy ? join(repo, "legacy") : repo;
 
 const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-const mainPkg = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"));
-if (pkg.version !== mainPkg.version) {
-  fail(`${pkg.name} is version ${pkg.version} and ${mainPkg.name} ${mainPkg.version}: the two packages have one version`);
+// One version in every file that holds it: both packages, the lock files and wasm/Cargo.toml, which
+// feeds bindingsVersion() while package.json feeds VERSION (scripts/version.mjs).
+{
+  const problems = checkVersions(repo);
+  if (problems.length > 0) {
+    fail(`the version is not the same everywhere (node scripts/bump.mjs <version> sets it):\n  ${problems.join("\n  ")}`);
+  }
 }
 const outDir = join(root, variant === "release" ? "dist" : "build/test/dist");
 const wasmDir = join(root, "build", variant, "wasm");
@@ -195,6 +200,9 @@ async function main() {
     emitDeclarations();
   }
   checkPackageContents();
+  if (!isLegacy) {
+    checkBindingsVersion();
+  }
   writeChecksums(outDir, listFiles(outDir), join(outDir, "SHA256SUMS"));
   report(optimized);
 
@@ -712,6 +720,19 @@ function checkPackageContents() {
         fail(`${file} names or holds ${other} files or code (${pattern})`);
       }
     }
+  }
+}
+
+// The module that was built reports the version of the package: VERSION is package.json's, and
+// bindingsVersion() is the version of wasm/Cargo.toml compiled into the module, so a stale compile (a
+// cached crate of another version) or a file left out of a bump cannot ship.
+function checkBindingsVersion() {
+  step("checking that the module and the package have one version");
+  const entry = pathToFileURL(join(outDir, "node", "index.js")).href;
+  const script = `const sdk = await import(${JSON.stringify(entry)}); console.log(JSON.stringify([sdk.VERSION, sdk.bindingsVersion()]));`;
+  const [version, bindings] = JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8" }));
+  if (version !== pkg.version || bindings !== pkg.version) {
+    fail(`package.json is ${pkg.version}, VERSION is ${version} and bindingsVersion() is ${bindings}: remove wasm/target and build again`);
   }
 }
 

@@ -7,13 +7,15 @@ import * as sdk from "../../dist/node/index.js";
 import * as keystore from "../../dist/node/keystore.js";
 import * as vote from "../../dist/node/vote.js";
 import * as testSdk from "../../build/test/dist/node/index.js";
+import { packageVersion } from "./helpers.mjs";
 
 test("the Node build loads on import", async () => {
   assert.equal(sdk.isInitialized(), true);
   await sdk.init();
   sdk.initSync(new Uint8Array(0));
-  assert.equal(sdk.VERSION, "0.1.0");
-  assert.equal(sdk.bindingsVersion(), "0.1.0");
+  // VERSION comes from package.json and bindingsVersion() from wasm/Cargo.toml: both are the same one.
+  assert.equal(sdk.VERSION, packageVersion);
+  assert.equal(sdk.bindingsVersion(), packageVersion);
 });
 
 test("the published Node build makes and checks recovery phrases", async () => {
