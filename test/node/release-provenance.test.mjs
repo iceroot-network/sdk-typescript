@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 
-import { heartwoodSource } from "../../scripts/release-provenance.mjs";
+import { heartwoodSource, releaseTag } from "../../scripts/release-provenance.mjs";
 import { root } from "./helpers.mjs";
 
 const sdkRust = resolve(root, "..", "sdk-rust");
@@ -36,4 +36,18 @@ test("without a git source and without a commit in SOURCE the notes step names w
   mkdirSync(join(empty, "vendor", "heartwood"), { recursive: true });
   writeFileSync(join(empty, "vendor", "heartwood", "SOURCE"), "no commit here\n");
   assert.throws(() => heartwoodSource(lock, empty), /no commit for heartwood-crypto/);
+});
+
+test("only a dry run without an explicit tag can preview a version before tagging", () => {
+  const state = { version: "1.2.3", head: "abc", tagged: null };
+  assert.equal(releaseTag({ ...state, dryRun: true }), "v1.2.3");
+  assert.throws(() => releaseTag({ ...state, dryRun: false }), /tag .* is not v1.2.3/);
+  for (const dryRun of [true, false]) {
+    const requested = "v1.2.3";
+    assert.throws(() => releaseTag({ ...state, dryRun, requested }), /does not exist/);
+    assert.throws(() => releaseTag({ ...state, dryRun, requested: "v1.2.4" }), /is not v1.2.3/);
+    assert.throws(() => releaseTag({ ...state, dryRun, requested, tagged: "def" }), /checkout is abc/);
+    assert.equal(releaseTag({ ...state, dryRun, requested, tagged: state.head }), requested);
+  }
+  assert.throws(() => releaseTag({ ...state, dryRun: true, tagged: "def" }), /checkout is abc/);
 });
