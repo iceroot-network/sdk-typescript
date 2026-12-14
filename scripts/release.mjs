@@ -27,8 +27,10 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { heartwoodSource, releaseTag } from "./release-provenance.mjs";
 import { gzipSync } from "node:zlib";
+
+import { heartwoodSource, previousRelease, releaseTag } from "./release-provenance.mjs";
+import { cargoWorkspaceVersion, checkVersions } from "./version.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const packDir = join(root, "build", "pack");
@@ -48,6 +50,10 @@ main();
 
 function main() {
   const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+  const mismatches = checkVersions(root);
+  if (mismatches.length > 0) {
+    fail(`the version is not the same everywhere:\n  ${mismatches.join("\n  ")}`);
+  }
   const head = git(root, "rev-parse", "HEAD");
   const dryRun = options["dry-run"];
   const requested = options.tag ?? (dryRun && process.env.GITHUB_REF_TYPE !== "tag" ? undefined : process.env.GITHUB_REF_NAME);
@@ -68,12 +74,23 @@ function main() {
     }
   }
 
+  // releaseTag already verified the current tag, if present. Check every other
+  // reachable release so a more recent non-release tag cannot hide a downgrade.
+  const tags = git(root, "for-each-ref", "--merged", head, "--format=%(refname:strip=2)", "refs/tags/v*");
+  let previous;
+  try {
+    previous = previousRelease(pkg.version, tags.split("\n").filter((name) => name !== tag));
+  } catch (error) {
+    fail(error.message);
+  }
+  checkSdkRust(pkg.version, tag);
+
   if (!options["no-build"]) {
     run(process.execPath, [join(root, "scripts", "build.mjs"), "--pack"], root);
     run(process.execPath, [join(root, "scripts", "build.mjs"), "--package", "legacy", "--pack"], root);
   }
   const assets = checkAssets(pkg);
-  const notes = releaseNotes(pkg, tag, head, assets);
+  const notes = releaseNotes(pkg, tag, head, previous, assets);
 
   if (dryRun) {
     process.stdout.write(`release: ${tag} (dry run), assets:\n`);
@@ -100,6 +117,34 @@ function main() {
   }
   run("gh", args, root);
   process.stdout.write(`release: published ${tag}\n`);
+}
+
+// The bindings build on the sdk-rust checkout next to this repository (the workflow checks it out at the
+// same tag), and wasm/Cargo.lock records its crates: sdk-rust must be released first, at this version.
+function checkSdkRust(version, tag) {
+  const sdkRust = join(root, "..", "sdk-rust");
+  const manifest = join(sdkRust, "Cargo.toml");
+  const problems = [];
+  if (!existsSync(manifest)) {
+    problems.push(`no sdk-rust checkout at ${sdkRust}`);
+  } else {
+    const sdkRustVersion = cargoWorkspaceVersion(readFileSync(manifest, "utf8"));
+    if (sdkRustVersion !== version) {
+      problems.push(`sdk-rust is version ${sdkRustVersion ?? "(none)"}, not ${version}`);
+    }
+    const sdkRustTag = gitOrNull(sdkRust, "describe", "--tags", "--exact-match", "HEAD");
+    if (sdkRustTag !== null && sdkRustTag !== tag) {
+      problems.push(`sdk-rust is at the tag ${sdkRustTag}, not ${tag}`);
+    }
+  }
+  if (problems.length > 0) {
+    const message = `${problems.join("; ")}: release sdk-rust at the same version first`;
+    if (options["dry-run"]) {
+      process.stderr.write(`release: warning: ${message}\n`);
+    } else {
+      fail(message);
+    }
+  }
 }
 
 // The assets in build/pack/ (the main package) and legacy/build/pack/ (the legacy package), each
@@ -182,7 +227,7 @@ function checkDirectory(dir, shown, tarball, modules) {
   };
 }
 
-function releaseNotes(pkg, tag, head, assets) {
+function releaseNotes(pkg, tag, head, previous, assets) {
   const url = `https://github.com/${repository}/releases/download/${tag}/${assets.tarball}`;
   const sdkRust = join(root, "..", "sdk-rust");
   const sdkRustCommit = gitOrNull(sdkRust, "rev-parse", "HEAD") ?? "unknown";
@@ -190,7 +235,6 @@ function releaseNotes(pkg, tag, head, assets) {
   const heartwood = provenance(sdkRust);
   const profiles = builtProfiles();
   const bindgen = lockedVersion("wasm-bindgen");
-  const previous = gitOrNull(root, "describe", "--tags", "--abbrev=0", "--match", "v*", `${head}^`);
   const changes = git(root, "log", "--no-merges", "--format=- %s", previous ? `${previous}..${head}` : head)
     .split("\n")
     .filter(Boolean);

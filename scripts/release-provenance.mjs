@@ -9,6 +9,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { compareVersions, isVersion } from "./version.mjs";
+
 // `lock` is the text of wasm/Cargo.lock; `sdkRust` the checkout of sdk-rust that the build uses.
 // Returns the text for the notes, or throws an Error naming what is missing.
 export function heartwoodSource(lock, sdkRust) {
@@ -50,4 +52,20 @@ export function releaseTag({ version, requested, dryRun, head, tagged }) {
     throw new Error(`the tag ${tag} is ${tagged}, but the checkout is ${head}`);
   }
   return tag;
+}
+
+// Return the same tag for the version check and the release notes. Git lists
+// refs by name, so v0.1.10 can appear before v0.1.9.
+export function previousRelease(version, tags) {
+  let previous = null;
+  for (const tag of tags) {
+    if (!tag.startsWith("v") || !isVersion(tag.slice(1))) continue;
+    if (previous === null || compareVersions(tag.slice(1), previous.slice(1)) > 0) {
+      previous = tag;
+    }
+  }
+  if (previous !== null && compareVersions(version, previous.slice(1)) <= 0) {
+    throw new Error(`version ${version} is not higher than the previous release ${previous}`);
+  }
+  return previous;
 }
