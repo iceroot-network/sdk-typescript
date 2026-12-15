@@ -1,3 +1,5 @@
+![IceRoot SDK for TypeScript](banner.png)
+
 # IceRoot SDK for TypeScript
 
 TypeScript and JavaScript SDK for **IceRoot**, a post-quantum Layer 1 blockchain for digital asset continuity using **ML-DSA-65 (FIPS 204)** signatures, **Bech32m** (`ice` / `tice`) addresses, **QDPoS** validator voting, and **Seedbed** fixed-supply native assets.
