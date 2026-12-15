@@ -205,6 +205,12 @@ console.log(signed.hex.length);
 
 ### History
 
+**Sealing is not active on any network.** Call `relay.request("networkOptions")` and `indexer.request("networkOptions")` separately. Each checked session remembers the versions its own server advertises in memory. Only a server listing `1` in `history_versions` gets `history_version: 1` on `block`, `blockTransaction` and indexer `searchTransactions`. The optional argument `historyVersion: 1` cannot override the server's options. Pool reads always omit the field.
+
+A read can also start without options. If a block or search page needs a version, the client refreshes options and retries the read once if version 1 is advertised. A downgrade clears the version and returns the error immediately. For HTTP 400 code 1000 on the field `history_version`, `NodeError.historyRefusal` gives `history_version_required` or `unknown_field`. The original `details.refusal` and `details.field` remain available. When driving a session directly, decode `networkOptions` on that session before preparing the read again.
+
+Check each transaction separately. A page may contain both `full` and `sealed` rows. History v1 supplies `activity.witnessStatus`, `activity.witnessDigest` and, for a first send carrying a public key, `activity.carriedKey`. A sealed row has no witness or signed bytes even with `includeRaw: true`. Its original `activity.size` is `null` when unknown. Use the body and operations for display. Never submit or decode `metadata.unsigned` as a signed transaction. `IdTransaction.decode(view)` checks the signed bytes against the row's id and throws `SealedTransaction` on a sealed row.
+
 `readActivity(view)` reads a transaction as the node shows it (a block's `transactions`, a `blockTransaction` or `mempoolTransaction` answer, a row of the indexer's `searchTransactions`) and gives the kind, the sender, the fee, the memo, the typed fields of the operation as `detail` (amounts and heights as `bigint`, assets and counterparties as the node names them) and every balance change with its asset, symbol and decimals. `activity.of(address)` is what one account got and gave: its role (`sender` or `counterparty`) and the net change by asset. `isBlockLevel(view)` tells the block's own reward and donation entry apart, which has no sender. The same `detail` is on `draft.preview` and on a decoded `IdTransaction.summary`, so a wallet shows a transaction before and after in the same words; `IdTransaction.decode(bytes, session)` reads the asset group under the milestone of a checked relay.
 
 <!-- sample: verified 0.1.0 -->
@@ -213,14 +219,16 @@ import { IdRelay, isBlockLevel, readActivity } from "@iceroot-network/sdk/id";
 
 declare const relay: IdRelay;
 declare const me: string;
+await relay.request("networkOptions");
 const block = await relay.request("block", {});
 for (const view of block.block.transactions) {
   if (isBlockLevel(view)) continue;
   const activity = readActivity(view);
   const mine = activity.of(me);
+  const size = activity.size === null ? "unknown size" : `${activity.size} bytes`;
   if (mine === undefined) continue;
   for (const change of mine.net) {
-    console.log(activity.kind, mine.role, change.symbol, change.amount, "counterparties:", activity.counterparties);
+    console.log(activity.kind, size, mine.role, change.symbol, change.amount, "counterparties:", activity.counterparties);
   }
 }
 ```
@@ -336,6 +344,8 @@ if (result.final) {
 
 A network that does not enforce finality ends the wait with the reason `notEnforced`, never as "not final yet" and never as final. The pool does not say where a transaction went and the relay has no route from a transaction's id to its block, so once the pool lets go the wait asks the indexer's search; without an indexer, start from the block you know (`block` in the options) or the wait ends with `blockUnknown`. An error that repeating the request does not mend (another chain, a route the process does not serve) is thrown with its code; a transport failure is thrown as it is; an HTTP 429 that names a wait is waited out; a node that is syncing or unavailable is asked again. `signal` ends the wait with its reason, and `timeoutMs` ends it with the reason `timeout`, each also while a request is in flight: an answer that arrives after the deadline is not used, and a request that is already on its way is not cancelled by the wait (give the transport its own timeout or signal to stop it). The flag is the relay's word: it is not a proof that a client who distrusts its relay can check.
 
+A sealed transaction still requires its own `metadata.finalized: true` in a block lookup. The wait handles negotiation internally. Send the exact target returned for each step, which can include `/network/options` on either server.
+
 A host with a transport of its own drives `IdFinalityWait` itself: `IdFinalityWait.start(transaction)` (or `IdFinalityWait.inBlock(transaction, block)`), then `next()` says what to ask, `request(session)` gives the request, and `feed(response)` reads the answer as the transport got it. The state machine holds no clock and no connection.
 
 ## The indexer
@@ -406,6 +416,7 @@ A validator's declaration is a memo of the form `iceroot:decl:v1 operator=... ho
 | `InvalidAsset`, `InvalidNetwork` | the same | an asset id; a network description |
 | `ChainMismatch`, `WrongChain` | the same | a network or profile that is not the chain; a relay or an indexer of another chain or ceremony |
 | `FeeBelowFloor`, `BuildRefused`, `NameListUnavailable` | the same | a fee below the floor; a transaction that cannot be put together (`details.problem`); a name list this release lacks |
+| `SealedTransaction`, `InvalidHistoryBytes` | the same | the original signatures are unavailable, or the signed bytes are missing or disagree with the row's id |
 | `DecodeRefused`, `InvalidPublicKey`, `InvalidSignature` | the same | bytes Heartwood's decoder refuses (`details.reason`); a key or signature of the wrong size |
 | `Node`, `RelayNotChecked` | `NodeError`, `RelayNotChecked` | an error of the node's table; a call on a relay not checked yet |
 | `Indexer` | `IndexerUnusable` | an indexer that halted, whose relay serves another chain, or that has not indexed the height asked for (`details.problem`) |

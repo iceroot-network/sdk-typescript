@@ -147,3 +147,25 @@ export async function idFormatsExample(phrase: string, network: string, transpor
   key.release();
   return `${fee} ${read.kind} ${vote.id} ${facts.nonce} ${key.released}`;
 }
+
+async function historyViews(relay: idFormats.IdRelay, indexer: idFormats.IdIndexer) {
+  const versions: readonly number[] | undefined = (await relay.request("networkOptions")).history_versions;
+  const { block } = await relay.request("block", { historyVersion: 1 });
+  const { transactions } = await indexer.request("searchTransactions", { historyVersion: 1 });
+  const row = transactions[0]?.transaction;
+  if (row && !idFormats.isBlockLevel(row)) {
+    const activity = idFormats.readActivity(row);
+    const bytes: number | null = activity.size;
+    const status: "sealed" | "full" | undefined = activity.witnessStatus;
+    const digest: string | undefined = activity.witnessDigest;
+    const key: string | undefined = activity.carriedKey;
+    const unsigned: string | undefined = row.metadata?.unsigned;
+    const lookup = await relay.request("blockTransaction", {
+      block: block.block_identifier, transaction: row.transaction_identifier.hash, includeRaw: true, historyVersion: 1,
+    });
+    if (lookup.transaction.metadata?.raw) idFormats.IdTransaction.decode(lookup.transaction, relay.session);
+    return { versions, bytes, status, digest, key, unsigned, lag: indexer.status.sealing?.lag };
+  }
+  // @ts-expect-error Only history v1 is supported.
+  relay.session.prepare("block", { historyVersion: 2 });
+}
