@@ -801,11 +801,19 @@ test("an indexer downgrade clears its version with no retry and leaves the relay
   const relay = await historyServer(id, fixtureText, "relay");
   await indexer.client.request("networkOptions");
   await relay.client.request("networkOptions");
+  const saved = indexer.client.session.prepare("searchTransactions");
   indexer.configured = false;
   await assert.rejects(indexer.client.request("searchTransactions"), (error) =>
     error instanceof id.NodeError && error.historyRefusal === "unknown_field" && error.details.field === "history_version");
   assert.deepEqual(indexer.sent.map((r) => r.version), [undefined, 1]);
   assert.equal(JSON.parse(indexer.client.session.prepare("searchTransactions").request.body).history_version, undefined);
+  assert.equal(JSON.parse(saved.request.body).history_version, 1);
+  // Sending a previously prepared read must consult the current session again.
+  await indexer.client.send(saved).catch((error) => {
+    // The unconfigured indexer recording includes a different genesis.
+    assert.ok(error instanceof id.WrongChain);
+  });
+  assert.equal(indexer.sent.at(-1).version, undefined);
   assert.equal(JSON.parse(relay.client.session.prepare("block").request.body).history_version, 1);
 });
 

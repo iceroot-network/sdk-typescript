@@ -81,7 +81,7 @@ interface HistorySession {
   prepare(operation: "networkOptions"): IdCall<IdNetworkOptions>;
 }
 
-const historyCalls = new WeakMap<IdCall<unknown>, { session: HistorySession; rebuild?: () => IdCall<unknown> }>();
+const historyCalls = new WeakMap<IdCall<unknown>, { session: HistorySession; rebuild?: () => IdRequest }>();
 
 /** @internal */
 export function prepareIdCall<T>(session: HistorySession, operation: string, prepare: () => IdCallHandle): IdCall<T> {
@@ -90,7 +90,7 @@ export function prepareIdCall<T>(session: HistorySession, operation: string, pre
   if (operation === "networkOptions") {
     historyCalls.set(call, { session });
   } else if (operation === "block" || operation === "blockTransaction" || operation === "searchTransactions") {
-    historyCalls.set(call, { session, rebuild: build });
+    historyCalls.set(call, { session, rebuild: () => build().request });
   }
   return call;
 }
@@ -108,9 +108,12 @@ export async function sendIdCall<T>(relays: Relays, url: string, session: Histor
   if (history !== undefined && history.session !== session) {
     throw new InvalidArgument("prepare history and network options on the session that sends them");
   }
+  // A caller can keep a prepared read across a downgrade or an options refresh. Use
+  // the session's current version even if it has changed since preparation.
+  const request = history?.rebuild?.() ?? call.request;
   let attempts = 0;
   try {
-    return await relays.sendTo(url, call.request, (answer) => {
+    return await relays.sendTo(url, request, (answer) => {
       attempts++;
       return call.decode(responseOf(answer));
     });
@@ -126,7 +129,6 @@ export async function sendIdCall<T>(relays: Relays, url: string, session: Histor
     if (!advertised.history_versions?.includes(1)) {
       throw error;
     }
-    const retry = history.rebuild();
-    return call.decode(await relays.sendTo(url, retry.request, responseOf));
+    return call.decode(await relays.sendTo(url, history.rebuild(), responseOf));
   }
 }
