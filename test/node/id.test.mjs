@@ -445,3 +445,94 @@ test("a public key or address the module wrote that is not hex is a BadResponse,
     key.release();
   }
 });
+
+const history = (file) => json(`sealed-v1/${file}.json`);
+
+test("the complete history fixture set matches the pinned Core manifest", () => {
+  const sums = fixture("sealed-v1/SHA256SUMS");
+  const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
+  assert.equal(hash(sums), "2c55d880a79a2d9307d998682dc39bb36faacada6c6089ec1dca638edd3db65c");
+  for (const line of sums.toString().trimEnd().split("\n")) {
+    const [digest, name] = line.split("  ");
+    assert.equal(hash(fixture(`sealed-v1/${name}`)), digest, name);
+  }
+});
+
+test("all unconfigured relay captures decode and history request bytes stay unchanged", () => {
+  function capture(n) {
+    const bytes = fixture(`sealed-v1/unchanged-off/api-${n}`);
+    return { status: Number(bytes.subarray(0, 3)), body: bytes.subarray(bytes.indexOf(10) + 1) };
+  }
+  function check(call, n) {
+    const response = capture(n);
+    assert.ok(!call.request.body.includes("history_version"));
+    const result = call.decode(response);
+    assert.deepEqual(result, JSON.parse(response.body), `capture ${n}`);
+    return result;
+  }
+  const network_identifier = check(id.IdCall.networkList(), 0).network_identifiers[0];
+  const session = new id.IdSession(profile({}), network_identifier.network);
+  // The recording's genesis differs from the one in the configuration example.
+  const configuration = json("network-configuration.answer.json");
+  configuration.genesis_hash = JSON.parse(capture(2).body).genesis_block_identifier.hash;
+  session.acceptConfiguration({ status: 200, body: JSON.stringify(configuration) });
+  assert.equal(check(session.prepare("networkOptions"), 1).history_versions, undefined);
+  check(session.prepare("networkStatus"), 2);
+  check(session.prepare("mempool"), 3);
+  for (let index = 1; index <= 4; index++) {
+    const n = 1 + 3 * index;
+    const call = session.prepare("block", { block: { index }, includeRaw: true, historyVersion: 1 });
+    assert.equal(call.request.body, JSON.stringify({ network_identifier, block_identifier: { index }, include_raw: true }));
+    const { block } = check(call, n);
+    for (const [i, row] of block.transactions.entries()) {
+      const lookup = session.prepare("blockTransaction", {
+        block: block.block_identifier, transaction: row.transaction_identifier.hash, includeRaw: true, historyVersion: 1,
+      });
+      assert.equal(lookup.request.body, JSON.stringify({
+        network_identifier, block_identifier: block.block_identifier, transaction_identifier: row.transaction_identifier, include_raw: true,
+      }));
+      assert.deepEqual(check(lookup, n + 1 + i).transaction, row);
+      if (!id.isBlockLevel(row)) {
+        const activity = id.readActivity(row);
+        assert.equal(activity.size, row.metadata.size);
+        assert.equal("witnessStatus" in activity, false);
+      }
+    }
+  }
+  assert.throws(() => session.prepare("block").decode(capture(16)), (e) => e.historyRefusal === "unknown_field");
+});
+
+test("signed decoding checks a full row's id and refuses sealed input before parsing bytes", () => {
+  const full = history("block-transaction.full-negotiated").transaction;
+  const sealed = history("block-transaction.sealed").transaction;
+  for (const session of [undefined, checkedSession("network-configuration.full-milestone.answer.json")]) {
+    assert.equal(id.IdTransaction.decode(full, session).hex, full.metadata.raw);
+    assert.throws(() => id.IdTransaction.decode(sealed, session), id.SealedTransaction);
+    const contradictory = { ...sealed, metadata: { ...sealed.metadata, raw: full.metadata.raw } };
+    assert.throws(() => id.IdTransaction.decode(contradictory, session), id.SealedTransaction);
+    assert.throws(() => id.readActivity(contradictory), sdk.BadResponse);
+    assert.throws(() => id.IdTransaction.decode({ ...full, transaction_identifier: { hash: GENESIS } }, session), id.InvalidHistoryBytes);
+  }
+  assert.throws(() => id.IdTransaction.decode(json("block-transaction.answer.json").transaction), id.InvalidHistoryBytes);
+});
+
+test("only options on this session enable history, never for pool requests", () => {
+  const session = checkedSession();
+  const other = checkedSession();
+  const block = history("block.sealed").block;
+  const transaction = block.transactions[0].transaction_identifier.hash;
+  const lookup = { block: block.block_identifier, transaction, includeRaw: true, historyVersion: 1 };
+  const body = (call) => JSON.parse(call.request.body);
+  for (const versions of [undefined, [2], [1, 2], [1], undefined]) {
+    const options = history("options.unconfigured.relay");
+    options.history_versions = versions;
+    session.prepare("networkOptions").decode({ status: 200, body: JSON.stringify(options) });
+    const version = versions?.includes(1) ? 1 : undefined;
+    assert.equal(body(session.prepare("block")).history_version, version);
+    assert.equal(body(session.prepare("blockTransaction", lookup)).history_version, version);
+    assert.equal(body(other.prepare("blockTransaction", lookup)).history_version, undefined);
+    assert.equal(body(session.prepare("mempoolTransaction", { transaction, historyVersion: 1 })).history_version, undefined);
+  }
+  assert.throws(() => session.prepare("block", { historyVersion: 2 }), sdk.InvalidArgument);
+  assert.throws(() => session.prepare("block", { historyVersion: "1" }), sdk.InvalidArgument);
+});
