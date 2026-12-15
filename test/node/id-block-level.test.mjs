@@ -44,3 +44,53 @@ test("a loop that skips the block's own entries, as the documentation shows, rea
   assert.equal(read.length, page.transactions.filter((row) => !id.isBlockLevel(row.transaction)).length);
   assert.ok(read.some((activity) => activity.kind === "transfer" || activity.typeName === "TRANSFER"));
 });
+
+const history = (name) => JSON.parse(readFileSync(join(root, "test", "fixtures", "v2", "sealed-v1", name + ".json"), "utf8"));
+
+function compareActivities(view, original) {
+  assert.equal(view.transaction_identifier.hash, original.transaction_identifier.hash);
+  if (id.isBlockLevel(original)) {
+    assert.deepEqual(view, original);
+    assert.throws(() => id.readActivity(view), /block-level/);
+    return;
+  }
+  const { of, size, witnessStatus, ...activity } = id.readActivity(view);
+  const { of: before, size: oldSize, witnessStatus: oldStatus, ...expected } = id.readActivity(original);
+  assert.deepEqual(activity, expected);
+  for (const address of [activity.sender, ...activity.counterparties]) assert.deepEqual(of(address), before(address));
+  assert.equal(oldStatus, "full");
+  assert.equal(witnessStatus, view.metadata.witness_status);
+  assert.equal(activity.witnessDigest, original.metadata.witness_digest);
+  assert.equal(activity.carriedKey, original.metadata.carried_key);
+  assert.equal(view.metadata.unsigned, original.metadata.unsigned);
+  if (witnessStatus === "sealed") {
+    assert.equal(view.metadata.witness, undefined);
+    assert.equal(view.metadata.raw, undefined);
+    assert.equal(size, view.metadata.size === undefined ? null : oldSize);
+    assert.throws(() => id.IdTransaction.decode(view), id.SealedTransaction);
+  } else {
+    assert.deepEqual(view, original);
+    assert.equal(size, oldSize);
+  }
+}
+
+test("history retains the block credit and every account effect, including the full second-key registration", () => {
+  for (const [name, before] of [["block.sealed", "block.full-negotiated"], ["block.mixed", "block.mixed-full"]]) {
+    const rows = history(name).block.transactions;
+    const full = history(before).block.transactions;
+    assert.equal(rows.length, full.length);
+    rows.forEach((view, i) => compareActivities(view, full[i]));
+  }
+  const rows = history("search.mixed").transactions;
+  const full = history("search.full-negotiated").transactions;
+  assert.equal(rows.length, full.length);
+  rows.forEach(({ transaction }, i) => compareActivities(transaction, full[i].transaction));
+  const activities = rows.map(({ transaction }) => id.readActivity(transaction));
+  assert.deepEqual(activities.map((a) => a.witnessStatus), ["sealed", "full", "sealed", "sealed"]);
+  assert.equal(activities[1].typeName, "SECOND_KEY_REGISTER");
+  assert.deepEqual(activities.map((a) => a.size), [null, full[1].transaction.metadata.size, null, full[3].transaction.metadata.size]);
+  assert.ok(activities[3].carriedKey);
+  const invalid = full[1].transaction;
+  delete invalid.metadata.size;
+  assert.throws(() => id.readActivity(invalid), { code: "BadResponse" });
+});

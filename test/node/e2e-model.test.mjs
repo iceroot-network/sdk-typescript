@@ -3,6 +3,7 @@
 // registration, a share declaration, a vote, the declarations and the event stream. It finds mistakes in the harness (a wrong field, a wrong wait, a wrong sum)
 // before a run against a devnet. It is not a chain and says nothing about the chain's behaviour.
 
+import { replayHistory } from "../e2e/history.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -52,6 +53,7 @@ async function runAgainstModel(modelOptions = {}, env = {}, context = {}) {
     vote,
     seeds: SEEDS,
     recorded: async (name) => readFileSync(join(FIXTURES, name), "utf8"),
+    replayHistory,
     signer: makeSigner(webId),
     log: () => {},
     ...context,
@@ -94,6 +96,13 @@ test("the live steps of cases 1 to 4, 6, 7, 11, 12 and 13 pass against the model
   assert.notEqual(report.cases["9"].status, "PASS");
   assert.notEqual(report.cases["10"].status, "PASS");
   assert.equal(report.cases["16"].steps.some((step) => step.status === "PASS"), false, "no endpoint is set: nothing passed in case 16");
+});
+
+test("the browser checks the refusal of a validator vote without a share declaration", async () => {
+  const { model, report } = await runAgainstModel({}, {}, { runner: "chromium", label: "web", id: webId });
+  assert.equal(report.cases[6].steps.length, 0);
+  assert.equal(report.cases[11].status, "PASS", JSON.stringify(report.cases[11].steps));
+  assert.ok(model.refusals.includes("validator_cannot_vote"));
 });
 
 test("an indexer that takes a few status reads for each block is waited for, within the bound: cases 7 and 12 pass", async () => {

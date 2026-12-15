@@ -7,7 +7,7 @@ A clean clone needs the following tools and the sibling Rust checkout:
 - Rust 1.98 with the `wasm32-unknown-unknown` target;
 - the `wasm-bindgen` CLI at the exact version of the `wasm-bindgen` crate in `wasm/Cargo.lock` (`cargo install wasm-bindgen-cli --version 0.2.129 --locked`);
 - clang and llvm-ar with the wasm32 target, for libsecp256k1, which only the legacy package builds (found as `clang` or `clang-N`, or set `CC_wasm32_unknown_unknown` and `AR_wasm32_unknown_unknown`);
-- a checkout of [sdk-rust](https://github.com/iceroot-network/sdk-rust) next to this repository (`../sdk-rust`), which `wasm/Cargo.toml` uses by path. Use its `dev` branch for this development checkout; CI uses the target branch and release builds use the matching version tag. The Node client tests also read its recorded devnet answers;
+- a checkout of [sdk-rust](https://github.com/iceroot-network/sdk-rust) next to this repository (`../sdk-rust`), which `wasm/Cargo.toml` uses by path. Use the [revision CI builds](vendor.md) for development. Release builds use the matching version tag. The Node client tests also read its recorded devnet answers;
 - access to the public `https://github.com/iceroot-network/heartwood-core.git` dependency over HTTPS;
 - Node 22 and `npm install`, which brings esbuild, TypeScript and `wasm-opt` (binaryen).
 
@@ -24,7 +24,7 @@ npm run build:legacy   # legacy/dist/: the same for the legacy package (also bui
 
 The legacy package, `@iceroot-network/sdk-legacy`, is in `legacy/`: its own manifest, sources, tests and size budget. It is built by the same script (`node scripts/build.mjs --package legacy`) from the same crate in `wasm/` with only the `legacy` feature, so `dist/` of the main package holds no secp256k1 and no C code, which the build checks (no file named legacy, no mention of the legacy package and no `secp256k1` in any file or module). Both packages have one version. Its WebAssembly module is built from the same crate; its JavaScript shares the error classes' sources with the main package, so an application that uses both has two copies of them (see [the legacy page](legacy.md#errors)).
 
-The build compiles `wasm/` for `wasm32-unknown-unknown` (the test build with the test seams: reproducible signatures, and the keystore vectors' salts, nonces and lowered parameter floor), runs `wasm-bindgen` for the `web`, `experimental-nodejs-module` and `no-modules` targets, optimizes each module once with `wasm-opt -Oz`, bundles the wrapper for each target with esbuild and emits the declarations with TypeScript. The WebAssembly build uses libsecp256k1's small precomputed tables (`lowmemory`); keys and signatures are identical with either table size.
+The build compiles `wasm/` for `wasm32-unknown-unknown` (the test build with the test seams: reproducible signatures, and the keystore vectors' salts, nonces and lowered parameter floor), runs `wasm-bindgen` for the `web`, `experimental-nodejs-module` and `no-modules` targets, optimizes each module once with `wasm-opt` (`-O1 --dae` for ID, `-Oz` for core and legacy, all with `--converge`), bundles the wrapper for each target with esbuild and emits the declarations with TypeScript. The WebAssembly build uses libsecp256k1's small precomputed tables (`lowmemory`); keys and signatures are identical with either table size.
 
 ## Tests and checks
 
@@ -59,7 +59,7 @@ npm run test:webkit    # WebKit (install WebKit first: npx playwright install we
 
 ### Continuous integration
 
-`.github/workflows/ci.yml` runs on pull requests to `dev` and `prod` and on pushes to `prod`. It checks out sdk-rust next to this repository at the branch the change targets, then runs every check and test above; the WebKit tests run as a job of their own, on macOS. The packed tarball of each run is kept as a workflow artifact for a week.
+`.github/workflows/ci.yml` runs on pull requests to `dev` and `prod` and on pushes to `prod`. It checks out sdk-rust next to this repository at the [pinned revision](vendor.md), then runs every check and test above; the WebKit tests run as a job of their own, on macOS. The packed tarball of each run is kept as a workflow artifact for a week.
 
 The WebKit job (`macos-webkit`) runs on `macos-15`. Apple's clang cannot compile for wasm32, so it builds the module with Homebrew's LLVM 18, the version the Linux jobs use. It runs `test:webkit`: a page and a Vite and React app under the page policy, and the refusal without `'wasm-unsafe-eval'`, in Playwright's build of current WebKit. It does not check Safari itself, older Safari releases, iOS or the Tauri plugin on macOS.
 

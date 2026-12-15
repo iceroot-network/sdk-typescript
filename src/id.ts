@@ -22,10 +22,11 @@
 import { installValidatorBuilders } from "#id-validator";
 
 import { BadResponse, InvalidArgument, KeyReleased } from "./errors.js";
+import { InvalidHistoryBytes, SealedTransaction } from "./id-errors.js";
 import type { ConnectOptions, Transport } from "./client.js";
 import { parse } from "./internal/bindings.js";
 import { idCall } from "./internal/id-bindings.js";
-import { IdCall, bodyBytes, pairsJson, type IdAnswer, type IdRequest, type IdResponse } from "./id-call.js";
+import { IdCall, bodyBytes, pairsJson, prepareIdCall, responseOf, sendIdCall, type IdAnswer, type IdNetworkOptions, type IdRequest, type IdResponse } from "./id-call.js";
 import type {
   CeremonyHandle,
   IdAuthorizationHandle,
@@ -59,6 +60,7 @@ import {
   type IdFinalityValidator,
   type IdStatusAnswer,
   type IdTransactionAnswer,
+  type IdTransactionView,
   type IdWaitFinalOptions,
   type IdWaitFinalResult,
 } from "./id-finality.js";
@@ -81,7 +83,7 @@ export * from "./id-activity.js";
 export * from "./id-finality.js";
 export * from "./id-signers.js";
 export * from "./id-indexer.js";
-export { IdCall, type IdAnswer, type IdRequest, type IdResponse } from "./id-call.js";
+export { IdCall, type IdAnswer, type IdNetworkOptions, type IdRequest, type IdResponse } from "./id-call.js";
 export { initId, initIdSync, isIdInitialized } from "./id-init.js";
 // The profile builders compute nothing in WebAssembly: an application that uses only this entry
 // makes its profile here and never imports the root entry (which, in Node, loads the first module).
@@ -941,8 +943,10 @@ export class IdTransaction {
   }
 
   /**
-   * Reads transaction bytes (or their hex text) with Heartwood's decoder; a refusal is
-   * `DecodeRefused` with the decoder's reason.
+   * Reads signed bytes, their hex text, or a node transaction with matching `metadata.raw`.
+   * Pass the whole view for history. A sealed row throws `SealedTransaction` before decoding.
+   * Missing or mismatched signed bytes throw `InvalidHistoryBytes`. Heartwood's decoder
+   * reports malformed bytes as `DecodeRefused` with its reason.
    *
    * Without `session` the bytes are read under the rules of the fresh genesis, which refuse every
    * operation of the asset group (a native asset, a time lock, a hash lock, a swap, an exit) as
@@ -950,7 +954,21 @@ export class IdTransaction {
    * milestone the relay states, as the node reads them; throws `RelayNotChecked` until the
    * session accepted the relay's configuration.
    */
-  static decode(bytes: Uint8Array | string, session?: IdSession): IdTransaction {
+  static decode(bytes: Uint8Array | string | IdTransactionView, session?: IdSession): IdTransaction {
+    if (typeof bytes === "object" && bytes !== null && !(bytes instanceof Uint8Array)) {
+      const metadata = bytes.metadata;
+      if (metadata?.witness_status === "sealed") {
+        throw new SealedTransaction();
+      }
+      if (metadata?.kind !== "transaction" || typeof metadata.raw !== "string") {
+        throw new InvalidHistoryBytes();
+      }
+      const signed = IdTransaction.decode(metadata.raw, session);
+      if (signed.id !== bytes.transaction_identifier?.hash) {
+        throw new InvalidHistoryBytes();
+      }
+      return signed;
+    }
     const raw = bytesOf(bytes, "a transaction");
     if (session === undefined) {
       return new IdTransaction(idCall((module) => module.IdSigned.decode(raw)));
@@ -1594,7 +1612,7 @@ export interface IdRoundValidators extends IdAnswer {
 /** The arguments and the answer of each operation of {@link IdSession.prepare}. */
 export interface IdOperations {
   networkStatus: { args: Record<string, never>; answer: IdStatusAnswer };
-  networkOptions: { args: Record<string, never>; answer: IdAnswer };
+  networkOptions: { args: Record<string, never>; answer: IdNetworkOptions };
   networkConfiguration: { args: Record<string, never>; answer: IdConfiguration };
   networkFees: {
     args: {
@@ -1608,13 +1626,13 @@ export interface IdOperations {
     };
     answer: IdFeesAnswer;
   };
-  block: { args: { block?: IdBlockQuery; includeRaw?: boolean }; answer: IdBlockAnswer };
+  block: { args: { block?: IdBlockQuery; includeRaw?: boolean; historyVersion?: 1 }; answer: IdBlockAnswer };
   blockTransaction: {
-    args: { block: { index: number | bigint; hash: Hex }; transaction: Hex; includeRaw?: boolean };
+    args: { block: { index: number | bigint; hash: Hex }; transaction: Hex; includeRaw?: boolean; historyVersion?: 1 };
     answer: IdTransactionAnswer;
   };
   mempool: { args: { page?: IdPage }; answer: IdMempoolPage };
-  mempoolTransaction: { args: { transaction: Hex; includeRaw?: boolean }; answer: IdTransactionAnswer };
+  mempoolTransaction: { args: { transaction: Hex; includeRaw?: boolean; historyVersion?: 1 }; answer: IdTransactionAnswer };
   accountBalance: {
     args: { address: string; block?: IdBlockQuery; currencies?: readonly string[] };
     answer: IdAccountBalance;
@@ -1969,7 +1987,7 @@ export class IdSession {
   /** Prepares `operation` with its arguments; refused with `RelayNotChecked` until the configuration was accepted. */
   prepare<K extends keyof IdOperations>(operation: K, args?: IdOperations[K]["args"]): IdCall<IdOperations[K]["answer"]> {
     const text = wire(args ?? {});
-    return new IdCall(idCall(() => this.#handle.prepare(operation, text)));
+    return prepareIdCall(this, operation, () => this.#handle.prepare(operation, text));
   }
 }
 
@@ -2072,7 +2090,7 @@ export class IdRelay {
     const relay = relays.relays[0] ?? url;
     const send = <T>(prepared: IdCall<T>): Promise<T> =>
       relays.sendTo(relay, prepared.request as RequestJson, (answer: Answer) =>
-        prepared.decode({ status: answer.status, headers: JSON.parse(answer.headers) as [string, string][], body: answer.body }),
+        prepared.decode(responseOf(answer)),
       );
     let network = options.network;
     if (network === undefined) {
@@ -2085,11 +2103,7 @@ export class IdRelay {
     const session = new IdSession(source, network);
     const prepared = session.configuration();
     const configuration = await relays.sendTo(relay, prepared.request as RequestJson, (answer: Answer) =>
-      session.acceptConfiguration({
-        status: answer.status,
-        headers: JSON.parse(answer.headers) as [string, string][],
-        body: answer.body,
-      }),
+      session.acceptConfiguration(responseOf(answer)),
     );
     return new IdRelay(relays, relay, session, configuration, source);
   }
@@ -2099,11 +2113,9 @@ export class IdRelay {
     return this.#session;
   }
 
-  /** Sends a prepared call and returns its decoded answer. */
+  /** Sends a prepared call. A missing history version can refresh options and retry the read once. */
   send<T>(prepared: IdCall<T>): Promise<T> {
-    return this.#relays.sendTo(this.#url, prepared.request as RequestJson, (answer: Answer) =>
-      prepared.decode({ status: answer.status, headers: JSON.parse(answer.headers) as [string, string][], body: answer.body }),
-    );
+    return sendIdCall(this.#relays, this.#url, this.#session, prepared);
   }
 
   /** Prepares `operation` on the session and sends it. */
@@ -2118,11 +2130,7 @@ export class IdRelay {
    * {@link IdRelay.send}; an HTTP 429 and an error status come back as responses, not as errors.
    */
   exchange(request: IdRequest): Promise<IdResponse> {
-    return this.#relays.sendTo(this.#url, request as RequestJson, (answer: Answer) => ({
-      status: answer.status,
-      headers: JSON.parse(answer.headers) as [string, string][],
-      body: answer.body,
-    }));
+    return this.#relays.sendTo(this.#url, request, responseOf);
   }
 
   /**

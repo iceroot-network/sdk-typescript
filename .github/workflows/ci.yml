@@ -15,6 +15,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  SDK_RUST_REV: 48799ee54e200979dbb6897c74f9e620a2d2ab6e
 
 jobs:
   production-merge:
@@ -53,8 +54,7 @@ jobs:
       run:
         working-directory: sdk-typescript
     steps:
-      # The bindings build on sdk-rust next to this repository (wasm/Cargo.toml), from the branch
-      # this change targets.
+      # Use the sdk-rust revision documented in docs/vendor.md for both builds.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           path: sdk-typescript
@@ -62,7 +62,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: iceroot-network/sdk-rust
-          ref: ${{ github.base_ref || github.ref_name }}
+          ref: ${{ env.SDK_RUST_REV }}
           path: sdk-rust
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master
@@ -140,8 +140,7 @@ jobs:
       run:
         working-directory: sdk-typescript
     steps:
-      # The bindings build on sdk-rust next to this repository (wasm/Cargo.toml), from the branch
-      # this change targets.
+      # Use the sdk-rust revision documented in docs/vendor.md for both builds.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           path: sdk-typescript
@@ -149,7 +148,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: iceroot-network/sdk-rust
-          ref: ${{ github.base_ref || github.ref_name }}
+          ref: ${{ env.SDK_RUST_REV }}
           path: sdk-rust
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master

@@ -187,6 +187,17 @@ export interface IdTransactionView {
   readonly transaction_identifier: { readonly hash: Hex };
   readonly operations: readonly Readonly<Record<string, unknown>>[];
   readonly metadata?: {
+    readonly kind?: "transaction" | "block";
+    /** Original byte length, omitted when it cannot be recovered. */
+    readonly size?: number;
+    /** Signed bytes when requested and available. Never present on a sealed transaction. */
+    readonly raw?: Hex;
+    readonly witness?: readonly Readonly<Record<string, unknown>>[];
+    readonly witness_status?: "sealed" | "full";
+    /** Unsigned bytes from history v1. These cannot be submitted as a signed transaction. */
+    readonly unsigned?: Hex;
+    readonly witness_digest?: Hex;
+    readonly carried_key?: Hex;
     /** Whether the block is at or below the finalized height; absent in the pool and on a network that does not enforce finality. */
     readonly finalized?: boolean;
     readonly [member: string]: unknown;

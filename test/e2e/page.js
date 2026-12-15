@@ -6,6 +6,7 @@
 // Manifest V3 sandbox page has. The page fetches the module's bytes and hands them to it; the worker
 // is described a transfer, builds the draft again, checks it is the one reviewed and signs it.
 
+import { replayHistory } from "./history.mjs";
 import * as sdk from "/dist/web/index.js";
 import * as id from "/dist/web/id.js";
 import * as vote from "/dist/web/vote.js";
@@ -80,6 +81,7 @@ async function main() {
     vote,
     seeds: await text("/test/vectors/id/devnet-fixtures/devnet-seeds.json"),
     recorded: (name) => text(`/test/fixtures/v2/${name}`),
+    replayHistory,
     signer: worker.sign,
     probe: worker.probe,
     stepStarted: (number, name) => console.log(STEP_MARKER + JSON.stringify([number, name])),

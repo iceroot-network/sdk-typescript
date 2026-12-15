@@ -56,6 +56,8 @@ import {
 import {
   BuildRefused,
   ChainMismatch,
+  SealedTransaction,
+  InvalidHistoryBytes,
   DecodeRefused,
   DerivationFailed,
   EventStreamError,
@@ -162,6 +164,8 @@ const PLAIN: Readonly<Record<string, Plain>> = {
   FeeBelowFloor,
   BuildRefused,
   NameListUnavailable,
+  SealedTransaction,
+  InvalidHistoryBytes,
   DecodeRefused,
   InvalidPublicKey,
   InvalidSignature,

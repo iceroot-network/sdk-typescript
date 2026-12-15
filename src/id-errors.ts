@@ -207,6 +207,20 @@ export class NameListUnavailable extends IceRootError {
   }
 }
 
+/** A sealed row has no signed bytes to decode or verify. */
+export class SealedTransaction extends IceRootError {
+  constructor(message = "the transaction is sealed and its signatures cannot be verified", details: ErrorDetails = {}) {
+    super("SealedTransaction", message, details);
+  }
+}
+
+/** A history row does not carry signed bytes matching its transaction id. */
+export class InvalidHistoryBytes extends IceRootError {
+  constructor(message = "the history row lacks matching signed transaction bytes", details: ErrorDetails = {}) {
+    super("InvalidHistoryBytes", message, details);
+  }
+}
+
 /** Transaction bytes were refused by Heartwood's decoder. `details.reason` is the decoder's reason. */
 export class DecodeRefused extends IceRootError {
   constructor(message: string, details: ErrorDetails = {}) {
@@ -236,6 +250,16 @@ export class InvalidSignature extends IceRootError {
 export class NodeError extends IceRootError {
   constructor(message: string, details: ErrorDetails = {}) {
     super("Node", message, details);
+  }
+
+  /** The two history negotiation refusals, only for the version field of an invalid request. */
+  get historyRefusal(): "history_version_required" | "unknown_field" | undefined {
+    const { status, code, field, refusal } = this.details;
+    if (status === 400 && code === 1000 && field === "history_version" &&
+        (refusal === "history_version_required" || refusal === "unknown_field")) {
+      return refusal;
+    }
+    return undefined;
   }
 }
 

@@ -22,6 +22,7 @@
 //   sdk, id    the package's root entry and its id entry
 //   vote       the vote entry (VoteSnapshot), which reads the snapshot case 7 builds from the indexer
 //   seeds      the text of the development seed fixture (devnet-seeds.json)
+//   replayHistory  shared history checks against recorded relay and indexer responses
 //   recorded   async (name) => text of a recorded answer of test/fixtures/v2 (the dry run's chain)
 //   signer     async (request) => the answer of a second WebAssembly instance (case 13)
 //   probe      optional async () => whether the second instance can reach the network (Chromium)
@@ -726,6 +727,10 @@
     });
 
     // (Case 12's stream step runs here, while the chain still forges; it is recorded under case 12.)
+    await step(12, "recorded history: negotiate a sealed block and a mixed page", {}, function () {
+      return ctx.replayHistory(id, ctx.recorded);
+    });
+
     await step(12, "recorded events: the stream resumes from its cursor with no gap and no repeat", {}, async function () {
       var recordedProfile = id.profiles.idDevnet({
         relays: ["http://127.0.0.1:4003/api"],
@@ -1013,6 +1018,16 @@
     var validatorEntry = seeds.validators[env.validatorIndex];
     var validatorKey;
 
+    // The browser can vote but has no share declaration builder. Fund its validator on first use.
+    async function fundedValidator() {
+      if (!validatorKey) {
+        var key = phraseKey(devnetPhrase, Number(/\/(\d+)'$/.exec(validatorEntry.accountPath)[1]));
+        await fund(key.address(hrp), 100n * ROOT);
+        validatorKey = key;
+      }
+      return validatorKey;
+    }
+
     await step(6, "SHARE_DECLARE is built by a fixture validator's account key and read back", { validators: true }, function () {
       var key = phraseKey(devnetPhrase, Number(/\/(\d+)'$/.exec(validatorEntry.accountPath)[1]));
       var draft = id.IdBuilder.create(chain, fees, key.address(hrp), 1n).shareDeclare(1000, 7, key.address(hrp));
@@ -1023,9 +1038,7 @@
     });
 
     await step(6, "the validator declares its terms and the node shows them", { chain: true, validators: true, needs: ["alice"], provides: "terms" }, async function () {
-      validatorKey = phraseKey(devnetPhrase, Number(/\/(\d+)'$/.exec(validatorEntry.accountPath)[1]));
-      await fund(validatorKey.address(hrp), 100n * ROOT);
-      await sendAndWait(validatorKey, function (builder) {
+      await sendAndWait(await fundedValidator(), function (builder) {
         return builder.shareDeclare(1000, 7, validatorKey.address(hrp));
       });
       var shown = await relay.request("validator", { name: validatorEntry.name });
@@ -1271,8 +1284,8 @@
       expect(same(shown.map(function (entry) { return entry.validator; }).sort(), voted.map(function (entry) { return entry.validator; }).sort()), "the validators voted for");
     });
 
-    await step(11, "a validator account's vote is refused (validator_cannot_vote)", { chain: true, needs: ["vote", "terms"] }, async function () {
-      var sent = await send(validatorKey, function (builder) {
+    await step(11, "a validator account's vote is refused (validator_cannot_vote)", { chain: true, needs: ["vote"] }, async function () {
+      var sent = await send(await fundedValidator(), function (builder) {
         return builder.vote(voted);
       }, { allowRefusal: true });
       expectEqual(sent.accepted, false, "the node accepted a vote of a validator");

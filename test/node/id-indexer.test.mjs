@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import "../shared/indexer-checks.js";
+import { historyServer } from "../e2e/history.mjs";
 import * as sdk from "../../dist/node/index.js";
 import * as id from "../../dist/node/id.js";
 import * as vote from "../../dist/node/vote.js";
@@ -748,7 +749,98 @@ test("the codes of the indexer map to their classes, and a code this wrapper doe
   for (const Class of classes) {
     assert.ok(new Class("x") instanceof sdk.IceRootError);
   }
-  // The ID entry has eighteen error classes of its own.
+  // The original eighteen classes and the two errors for signed history input.
   const own = Object.keys(id).filter((name) => typeof id[name] === "function" && id[name].prototype instanceof sdk.IceRootError);
-  assert.equal(own.length, 18, own.join(", "));
+  assert.deepEqual(own.filter((name) => name === "InvalidHistoryBytes" || name === "SealedTransaction").sort(),
+    ["InvalidHistoryBytes", "SealedTransaction"]);
+  assert.equal(own.length, 20, own.join(", "));
+});
+
+test("a search sends the original bytes until this indexer advertises history v1", async () => {
+  const plain = await historyServer(id, fixtureText, "indexer", false);
+  const indexer = await historyServer(id, fixtureText, "indexer");
+  const relay = await historyServer(id, fixtureText, "relay");
+  await relay.client.request("networkOptions");
+  assert.equal((await plain.client.request("networkOptions")).history_versions, undefined);
+  const search = await plain.client.request("searchTransactions", { historyVersion: 1 });
+  assert.deepEqual(search, json("indexer-search-transactions.answer.json"));
+  const common = '{"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}';
+  assert.equal(plain.sent.at(-1).body, common + ',"offset":0,"limit":100}');
+  const args = { minBlock: 2, historyVersion: 1 };
+  const call = indexer.client.session.prepare("searchTransactions", args);
+  args.minBlock = 9;
+  const mixed = await indexer.client.send(call);
+  assert.deepEqual(mixed, json("sealed-v1/search.mixed.json"));
+  assert.deepEqual(indexer.sent.map((r) => r.path), ["/search/transactions", "/network/options", "/search/transactions"]);
+  const prefix = common + ',"min_block":2,"offset":0,"limit":100';
+  assert.deepEqual(indexer.sent.map((r) => r.body), [prefix + "}", common + "}", prefix + ',"history_version":1}']);
+  assert.equal(indexer.client.status.sealing.lag, 0);
+  assert.deepEqual(indexer.client.session.acceptStatus({ status: 200, body: fixture("sealed-v1/indexer-status.lag.json") }).sealing,
+    { primary_cursor: 2, index_cursor: 1, lag: 1 });
+  const pageArgs = { minBlock: 2 };
+  indexer.sealed = false;
+  const pages = [];
+  for await (const page of indexer.client.pages("searchTransactions", pageArgs)) pages.push(page);
+  assert.deepEqual(pages, [json("sealed-v1/search.full-negotiated.json")]);
+  for (const [sealed, name] of [[false, "mixed-full"], [true, "mixed"]]) {
+    indexer.sealed = sealed;
+    const result = await indexer.client.request("block", { block: { index: 2 }, includeRaw: true });
+    assert.deepEqual(result, json(`sealed-v1/block.${name}.json`));
+  }
+  const hit = mixed.transactions.find((row) => row.transaction.metadata.position === 1);
+  assert.deepEqual(await indexer.client.request("blockTransaction", {
+    block: hit.block_identifier, transaction: hit.transaction.transaction_identifier.hash, includeRaw: true,
+  }), json("sealed-v1/block-transaction.sealed-unknown-size.json"));
+  assert.ok(indexer.sent.slice(2).every((r) => r.version === 1));
+  await assert.rejects(plain.client.send(call), { code: "InvalidArgument" });
+  await assert.rejects(plain.client.send(indexer.client.session.prepare("networkOptions")), { code: "InvalidArgument" });
+  assert.equal(plain.sent.length, 2);
+});
+
+test("an indexer downgrade clears its version with no retry and leaves the relay alone", async () => {
+  const indexer = await historyServer(id, fixtureText, "indexer");
+  const relay = await historyServer(id, fixtureText, "relay");
+  await indexer.client.request("networkOptions");
+  await relay.client.request("networkOptions");
+  const saved = indexer.client.session.prepare("searchTransactions");
+  indexer.configured = false;
+  await assert.rejects(indexer.client.request("searchTransactions"), (error) =>
+    error instanceof id.NodeError && error.historyRefusal === "unknown_field" && error.details.field === "history_version");
+  assert.deepEqual(indexer.sent.map((r) => r.version), [undefined, 1]);
+  assert.equal(JSON.parse(indexer.client.session.prepare("searchTransactions").request.body).history_version, undefined);
+  assert.equal(JSON.parse(saved.request.body).history_version, 1);
+  // Sending a previously prepared read must consult the current session again.
+  await indexer.client.send(saved).catch((error) => {
+    // The unconfigured indexer recording includes a different genesis.
+    assert.ok(error instanceof id.WrongChain);
+  });
+  assert.equal(indexer.sent.at(-1).version, undefined);
+  assert.equal(JSON.parse(relay.client.session.prepare("block").request.body).history_version, 1);
+});
+
+test("a refresh and retry are reserved for the exact history refusal on a history route", async () => {
+  const refused = { status: 400, file: "sealed-v1/error-search-history-version-required.json" };
+  const options = { file: "sealed-v1/options.history.indexer.json" };
+  const busy = { status: 429, file: "error-rate-limited-no-wait.answer.json", headers: { "Retry-After": "0" } };
+  const wrongField = json(refused.file);
+  wrongField.details.field = "limit";
+  for (const [route, operation, answers, refresh, expected, code] of [
+    ["/search/transactions", "searchTransactions", [refused, refused], options, ["read", "options", "read"], "Node"],
+    ["/search/transactions", "searchTransactions", [refused], { file: "sealed-v1/options.unconfigured.indexer.json" }, ["read", "options"], "Node"],
+    ["/search/transactions", "searchTransactions", [refused, busy], options, ["read", "options", "read"], "RateLimited"],
+    ["/search/transactions", "searchTransactions", [busy, refused], options, ["read", "read"], "Node"],
+    ["/search/transactions", "searchTransactions", [{ status: 400, text: JSON.stringify(wrongField) }], options, ["read"], "Node"],
+    ["/search/blocks", "searchBlocks", [refused], options, ["read"], "Node"],
+  ]) {
+    const fake = indexerTransport({ ...BASIC, [route]: answers, "/network/options": refresh });
+    const indexer = await id.IdIndexer.connect(pinned(), BASE, { transport: fake.transport, rateLimit: false });
+    await assert.rejects(indexer.request(operation), (error) => {
+      if (code === "Node") {
+        assert.equal(error.details.refusal, "history_version_required");
+        assert.equal(error.historyRefusal, error.details.field === "limit" ? undefined : "history_version_required");
+      }
+      return error.code === code;
+    });
+    assert.deepEqual(fake.sent.slice(3).map((r) => r.path === route ? "read" : "options"), expected);
+  }
 });
