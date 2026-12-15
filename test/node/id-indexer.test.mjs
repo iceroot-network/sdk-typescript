@@ -749,11 +749,12 @@ test("the codes of the indexer map to their classes, and a code this wrapper doe
   for (const Class of classes) {
     assert.ok(new Class("x") instanceof sdk.IceRootError);
   }
-  // The ID entry has eighteen error classes of its own.
+  // The original eighteen classes and the two errors for signed history input.
   const own = Object.keys(id).filter((name) => typeof id[name] === "function" && id[name].prototype instanceof sdk.IceRootError);
-  assert.equal(own.length, 18, own.join(", "));
+  assert.deepEqual(own.filter((name) => name === "InvalidHistoryBytes" || name === "SealedTransaction").sort(),
+    ["InvalidHistoryBytes", "SealedTransaction"]);
+  assert.equal(own.length, 20, own.join(", "));
 });
-
 
 test("a search sends the original bytes until this indexer advertises history v1", async () => {
   const plain = await historyServer(id, fixtureText, "indexer", false);
