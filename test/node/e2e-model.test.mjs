@@ -3,6 +3,7 @@
 // registration, a share declaration, a vote, the declarations and the event stream. It finds mistakes in the harness (a wrong field, a wrong wait, a wrong sum)
 // before a run against a devnet. It is not a chain and says nothing about the chain's behaviour.
 
+import { replayHistory } from "../e2e/history.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -52,6 +53,7 @@ async function runAgainstModel(modelOptions = {}, env = {}, context = {}) {
     vote,
     seeds: SEEDS,
     recorded: async (name) => readFileSync(join(FIXTURES, name), "utf8"),
+    replayHistory,
     signer: makeSigner(webId),
     log: () => {},
     ...context,

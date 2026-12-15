@@ -7,6 +7,7 @@
 // Writes results-node.json and typescript-node.json to the artifacts directory. The exit status is 0
 // when the results were written, whatever they say: `node test/e2e/summary.mjs` judges them.
 
+import { replayHistory } from "./history.mjs";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -90,6 +91,7 @@ try {
     vote,
     seeds: readFileSync(join(root, "test", "vectors", "id", "devnet-fixtures", "devnet-seeds.json"), "utf8"),
     recorded: recordedFrom(readFileSync, join(root, "test", "fixtures", "v2")),
+    replayHistory,
     signer: makeSigner(webId),
     log: (line) => console.log(line),
   });

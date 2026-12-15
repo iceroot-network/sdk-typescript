@@ -22,6 +22,7 @@
 //   sdk, id    the package's root entry and its id entry
 //   vote       the vote entry (VoteSnapshot), which reads the snapshot case 7 builds from the indexer
 //   seeds      the text of the development seed fixture (devnet-seeds.json)
+//   replayHistory  shared history checks against recorded relay and indexer responses
 //   recorded   async (name) => text of a recorded answer of test/fixtures/v2 (the dry run's chain)
 //   signer     async (request) => the answer of a second WebAssembly instance (case 13)
 //   probe      optional async () => whether the second instance can reach the network (Chromium)
@@ -726,6 +727,10 @@
     });
 
     // (Case 12's stream step runs here, while the chain still forges; it is recorded under case 12.)
+    await step(12, "recorded history: negotiate a sealed block and a mixed page", {}, function () {
+      return ctx.replayHistory(id, ctx.recorded);
+    });
+
     await step(12, "recorded events: the stream resumes from its cursor with no gap and no repeat", {}, async function () {
       var recordedProfile = id.profiles.idDevnet({
         relays: ["http://127.0.0.1:4003/api"],
