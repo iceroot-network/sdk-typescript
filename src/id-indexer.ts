@@ -21,7 +21,7 @@
 
 import type { ConnectOptions } from "./client.js";
 import { IceRootError, InvalidArgument, NodeUnavailable } from "./errors.js";
-import { IdCall, bodyBytes, pairsJson, type IdRequest, type IdResponse } from "./id-call.js";
+import { IdCall, bodyBytes, pairsJson, prepareIdCall, responseOf, sendIdCall, type IdRequest, type IdResponse } from "./id-call.js";
 import { EventStreamError, SnapshotPages, WrongChain } from "./id-errors.js";
 import type { IdTransactionView } from "./id-finality.js";
 import type { BlockIdentifier, IdBlockQuery, IdConfiguration, IdOperations, IdPage, IdPin, IdRelay } from "./id.js";
@@ -360,6 +360,7 @@ export interface IndexerOperations {
   searchTransactions: {
     args: IdPageArgument &
       IdBlockBounds & {
+        readonly historyVersion?: 1;
         readonly operator?: "and" | "or";
         readonly transaction?: Hex;
         readonly account?: string;
@@ -562,7 +563,7 @@ export class IdIndexerSession {
     args?: IndexerOperations[K]["args"],
   ): IdCall<IndexerOperations[K]["answer"]> {
     const text = wire(args ?? {});
-    return new IdCall(idCall(() => this.#handle.prepare(operation, text)));
+    return prepareIdCall(this, operation, () => this.#handle.prepare(operation, text));
   }
 
   /**
@@ -845,12 +846,6 @@ export interface IdEventStreamOptions {
 
 const asRequest = (request: IdRequest): RequestJson => request as RequestJson;
 
-const responseOf = (answer: Answer): IdResponse => ({
-  status: answer.status,
-  headers: JSON.parse(answer.headers) as [string, string][],
-  body: answer.body,
-});
-
 /**
  * An indexer of the node API (version 2), reached through a transport (`fetch` unless another is
  * given). Every call of the indexer is a `POST` of a JSON body to its route under the base path,
@@ -929,9 +924,9 @@ export class IdIndexer {
     return this.#status;
   }
 
-  /** Sends a prepared call and returns its decoded answer. */
+  /** Sends a prepared call. A missing history version can refresh options and retry the read once. */
   send<T>(prepared: IdCall<T>): Promise<T> {
-    return this.#relays.sendTo(this.#url, asRequest(prepared.request), (answer: Answer) => prepared.decode(responseOf(answer)));
+    return sendIdCall(this.#relays, this.#url, this.#session, prepared);
   }
 
   /**

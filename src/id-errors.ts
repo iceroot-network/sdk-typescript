@@ -251,6 +251,16 @@ export class NodeError extends IceRootError {
   constructor(message: string, details: ErrorDetails = {}) {
     super("Node", message, details);
   }
+
+  /** The two history negotiation refusals, only for the version field of an invalid request. */
+  get historyRefusal(): "history_version_required" | "unknown_field" | undefined {
+    const { status, code, field, refusal } = this.details;
+    if (status === 400 && code === 1000 && field === "history_version" &&
+        (refusal === "history_version_required" || refusal === "unknown_field")) {
+      return refusal;
+    }
+    return undefined;
+  }
 }
 
 /**
