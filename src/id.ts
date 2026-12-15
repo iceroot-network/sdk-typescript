@@ -22,6 +22,7 @@
 import { installValidatorBuilders } from "#id-validator";
 
 import { BadResponse, InvalidArgument, KeyReleased } from "./errors.js";
+import { InvalidHistoryBytes, SealedTransaction } from "./id-errors.js";
 import type { ConnectOptions, Transport } from "./client.js";
 import { parse } from "./internal/bindings.js";
 import { idCall } from "./internal/id-bindings.js";
@@ -59,6 +60,7 @@ import {
   type IdFinalityValidator,
   type IdStatusAnswer,
   type IdTransactionAnswer,
+  type IdTransactionView,
   type IdWaitFinalOptions,
   type IdWaitFinalResult,
 } from "./id-finality.js";
@@ -941,8 +943,10 @@ export class IdTransaction {
   }
 
   /**
-   * Reads transaction bytes (or their hex text) with Heartwood's decoder; a refusal is
-   * `DecodeRefused` with the decoder's reason.
+   * Reads signed bytes, their hex text, or a node transaction with matching `metadata.raw`.
+   * Pass the whole view for history. A sealed row throws `SealedTransaction` before decoding.
+   * Missing or mismatched signed bytes throw `InvalidHistoryBytes`. Heartwood's decoder
+   * reports malformed bytes as `DecodeRefused` with its reason.
    *
    * Without `session` the bytes are read under the rules of the fresh genesis, which refuse every
    * operation of the asset group (a native asset, a time lock, a hash lock, a swap, an exit) as
@@ -950,7 +954,21 @@ export class IdTransaction {
    * milestone the relay states, as the node reads them; throws `RelayNotChecked` until the
    * session accepted the relay's configuration.
    */
-  static decode(bytes: Uint8Array | string, session?: IdSession): IdTransaction {
+  static decode(bytes: Uint8Array | string | IdTransactionView, session?: IdSession): IdTransaction {
+    if (typeof bytes === "object" && bytes !== null && !(bytes instanceof Uint8Array)) {
+      const metadata = bytes.metadata;
+      if (metadata?.witness_status === "sealed") {
+        throw new SealedTransaction();
+      }
+      if (metadata?.kind !== "transaction" || typeof metadata.raw !== "string") {
+        throw new InvalidHistoryBytes();
+      }
+      const signed = IdTransaction.decode(metadata.raw, session);
+      if (signed.id !== bytes.transaction_identifier?.hash) {
+        throw new InvalidHistoryBytes();
+      }
+      return signed;
+    }
     const raw = bytesOf(bytes, "a transaction");
     if (session === undefined) {
       return new IdTransaction(idCall((module) => module.IdSigned.decode(raw)));

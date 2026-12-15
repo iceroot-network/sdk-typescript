@@ -90,6 +90,8 @@ export type ErrorCode =
   | "FeeBelowFloor"
   | "BuildRefused"
   | "NameListUnavailable"
+  | "SealedTransaction"
+  | "InvalidHistoryBytes"
   | "DecodeRefused"
   | "InvalidPublicKey"
   | "InvalidSignature"

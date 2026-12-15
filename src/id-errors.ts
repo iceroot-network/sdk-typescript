@@ -207,6 +207,20 @@ export class NameListUnavailable extends IceRootError {
   }
 }
 
+/** A sealed row has no signed bytes to decode or verify. */
+export class SealedTransaction extends IceRootError {
+  constructor(message = "the transaction is sealed and its signatures cannot be verified", details: ErrorDetails = {}) {
+    super("SealedTransaction", message, details);
+  }
+}
+
+/** A history row does not carry signed bytes matching its transaction id. */
+export class InvalidHistoryBytes extends IceRootError {
+  constructor(message = "the history row lacks matching signed transaction bytes", details: ErrorDetails = {}) {
+    super("InvalidHistoryBytes", message, details);
+  }
+}
+
 /** Transaction bytes were refused by Heartwood's decoder. `details.reason` is the decoder's reason. */
 export class DecodeRefused extends IceRootError {
   constructor(message: string, details: ErrorDetails = {}) {

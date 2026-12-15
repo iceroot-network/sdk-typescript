@@ -21,8 +21,9 @@
 
 import type { ConnectOptions } from "./client.js";
 import { IceRootError, InvalidArgument, NodeUnavailable } from "./errors.js";
-import { IdCall, bodyBytes, pairsJson, type IdAnswer, type IdRequest, type IdResponse } from "./id-call.js";
+import { IdCall, bodyBytes, pairsJson, type IdRequest, type IdResponse } from "./id-call.js";
 import { EventStreamError, SnapshotPages, WrongChain } from "./id-errors.js";
+import type { IdTransactionView } from "./id-finality.js";
 import type { BlockIdentifier, IdBlockQuery, IdConfiguration, IdOperations, IdPage, IdPin, IdRelay } from "./id.js";
 import { parse } from "./internal/bindings.js";
 import { errorFromCode } from "./internal/error-codes.js";
@@ -86,6 +87,8 @@ export interface IdIndexerStatus {
   readonly relay?: { readonly tip_index: number; readonly synced: boolean };
   /** The range of the events it still holds. */
   readonly events?: { readonly oldest_id: number; readonly newest_id: number };
+  /** The two history cursors when sealing is configured. */
+  readonly sealing?: { readonly primary_cursor: number; readonly index_cursor: number; readonly lag: number };
   readonly software_version: string;
 }
 
@@ -94,7 +97,7 @@ export interface IdTransactionSearch extends IndexerStamp, IndexerPaging {
   readonly transactions: readonly {
     readonly block_identifier: BlockIdentifier;
     /** The transaction in the node's own form. */
-    readonly transaction: IdAnswer;
+    readonly transaction: IdTransactionView;
   }[];
 }
 
