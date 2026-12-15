@@ -83,6 +83,7 @@ interface HistorySession {
 
 const historyCalls = new WeakMap<IdCall<unknown>, { session: HistorySession; rebuild?: () => IdCall<unknown> }>();
 
+/** @internal */
 export function prepareIdCall<T>(session: HistorySession, operation: string, prepare: () => IdCallHandle): IdCall<T> {
   const build = () => new IdCall<T>(idCall(prepare));
   const call = build();
@@ -94,11 +95,14 @@ export function prepareIdCall<T>(session: HistorySession, operation: string, pre
   return call;
 }
 
+/** @internal */
 export function responseOf(answer: Answer): IdResponse {
   return { status: answer.status, headers: JSON.parse(answer.headers) as [string, string][], body: answer.body };
 }
 
-/** Send one read, sharing a single retry between rate limiting and history negotiation. */
+/** Send one read, sharing a single retry between rate limiting and history negotiation.
+ * @internal
+ */
 export async function sendIdCall<T>(relays: Relays, url: string, session: HistorySession, call: IdCall<T>): Promise<T> {
   const history = historyCalls.get(call);
   if (history !== undefined && history.session !== session) {
