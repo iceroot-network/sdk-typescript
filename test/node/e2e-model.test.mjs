@@ -98,6 +98,13 @@ test("the live steps of cases 1 to 4, 6, 7, 11, 12 and 13 pass against the model
   assert.equal(report.cases["16"].steps.some((step) => step.status === "PASS"), false, "no endpoint is set: nothing passed in case 16");
 });
 
+test("the browser checks the refusal of a validator vote without a share declaration", async () => {
+  const { model, report } = await runAgainstModel({}, {}, { runner: "chromium", label: "web", id: webId });
+  assert.equal(report.cases[6].steps.length, 0);
+  assert.equal(report.cases[11].status, "PASS", JSON.stringify(report.cases[11].steps));
+  assert.ok(model.refusals.includes("validator_cannot_vote"));
+});
+
 test("an indexer that takes a few status reads for each block is waited for, within the bound: cases 7 and 12 pass", async () => {
   const { report } = await runAgainstModel({ indexerReadsPerBlock: 2 });
   for (const [number, text] of [

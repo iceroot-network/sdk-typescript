@@ -1018,6 +1018,16 @@
     var validatorEntry = seeds.validators[env.validatorIndex];
     var validatorKey;
 
+    // The browser can vote but has no share declaration builder. Fund its validator on first use.
+    async function fundedValidator() {
+      if (!validatorKey) {
+        var key = phraseKey(devnetPhrase, Number(/\/(\d+)'$/.exec(validatorEntry.accountPath)[1]));
+        await fund(key.address(hrp), 100n * ROOT);
+        validatorKey = key;
+      }
+      return validatorKey;
+    }
+
     await step(6, "SHARE_DECLARE is built by a fixture validator's account key and read back", { validators: true }, function () {
       var key = phraseKey(devnetPhrase, Number(/\/(\d+)'$/.exec(validatorEntry.accountPath)[1]));
       var draft = id.IdBuilder.create(chain, fees, key.address(hrp), 1n).shareDeclare(1000, 7, key.address(hrp));
@@ -1028,9 +1038,7 @@
     });
 
     await step(6, "the validator declares its terms and the node shows them", { chain: true, validators: true, needs: ["alice"], provides: "terms" }, async function () {
-      validatorKey = phraseKey(devnetPhrase, Number(/\/(\d+)'$/.exec(validatorEntry.accountPath)[1]));
-      await fund(validatorKey.address(hrp), 100n * ROOT);
-      await sendAndWait(validatorKey, function (builder) {
+      await sendAndWait(await fundedValidator(), function (builder) {
         return builder.shareDeclare(1000, 7, validatorKey.address(hrp));
       });
       var shown = await relay.request("validator", { name: validatorEntry.name });
@@ -1276,8 +1284,8 @@
       expect(same(shown.map(function (entry) { return entry.validator; }).sort(), voted.map(function (entry) { return entry.validator; }).sort()), "the validators voted for");
     });
 
-    await step(11, "a validator account's vote is refused (validator_cannot_vote)", { chain: true, needs: ["vote", "terms"] }, async function () {
-      var sent = await send(validatorKey, function (builder) {
+    await step(11, "a validator account's vote is refused (validator_cannot_vote)", { chain: true, needs: ["vote"] }, async function () {
+      var sent = await send(await fundedValidator(), function (builder) {
         return builder.vote(voted);
       }, { allowRefusal: true });
       expectEqual(sent.accepted, false, "the node accepted a vote of a validator");
