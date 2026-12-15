@@ -2,25 +2,25 @@
 
 The WebAssembly modules of this package are compiled from the Rust SDK, [sdk-rust](https://github.com/iceroot-network/sdk-rust). It is not copied into this repository: `wasm/Cargo.toml` reads it by path from a checkout next to this one (`../sdk-rust`), and `Cargo.lock` records the versions of the crates it brings in. These notes name the exact checkout the current code was written and tested against.
 
-## The asset release (testnet launch, 11 December 2026)
+## Transaction history v1
 
 | | |
 |---|---|
 | Repository | `iceroot-network/sdk-rust` |
 | Branch | `dev` |
-| Commit | `773fa2f376d82ae8c8c7007d03f67802c72cde8c` (the merge of the pull request `all-tx-types-1210`) |
-| What it adds | the builders, the offer file and the readers for native assets, time locks, hash locks, swaps and the key operations; the named refusal codes of the builders; the confirmed maker nonce of an offer; the burn minimum; the cargo feature `validator-builders` that keeps the validator's builders out of the browser's module; the Tauri plugin's commands for them, and the validator's own commands for desktop builds only |
+| Commit | `48799ee54e200979dbb6897c74f9e620a2d2ab6e` |
+| What it adds | Per-session history negotiation, full and sealed transaction views, and finality checks for history reads |
 
 To reproduce a build of this package from that commit:
 
 <!-- sample: plain -->
 ```sh
 git clone https://github.com/iceroot-network/sdk-rust.git ../sdk-rust
-git -C ../sdk-rust checkout 773fa2f376d82ae8c8c7007d03f67802c72cde8c
+git -C ../sdk-rust checkout 48799ee54e200979dbb6897c74f9e620a2d2ab6e
 npm ci && npm run build
 ```
 
-CI checks sdk-rust out at the branch a pull request targets (`dev`). Release builds use the sdk-rust tag that matches the package version.
+CI checks out this revision for both Linux and macOS. Release builds use the sdk-rust tag that matches the package version.
 
 ## What this package adds over the Rust SDK
 
