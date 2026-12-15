@@ -398,3 +398,75 @@ test("the wait's state machine is exported for hosts with a transport of their o
   assert.deepEqual(wait.next(), { next: "final", block: genesis });
   assert.throws(() => wait.request({}), (error) => error.code === "InvalidArgument");
 });
+
+const sealed = (name) => ({ file: "sealed-v1/" + name + ".json" });
+const required = { ...sealed("error-history-version-required"), status: 400 };
+const finalView = json(sealed("block-transaction.sealed-unknown-size").file);
+const finalHash = finalView.transaction.transaction_identifier.hash;
+const finalBlock = json(sealed("block.mixed").file).block.block_identifier;
+
+test("a wait negotiates on the same step and checks the sealed row's own finality", async () => {
+  const pending = structuredClone(finalView);
+  pending.transaction.metadata.finalized = false;
+  const { relay, sent } = await connect({
+    "/network/options": sealed("options.history.relay"),
+    "/block/transaction": [required, { text: JSON.stringify(pending) }, sealed("block-transaction.sealed-unknown-size")],
+    "/network/status": { file: "network-status.enforced-two.answer.json" },
+  });
+  const result = await relay.waitFinal(finalHash, { block: finalBlock, intervalMs: 0, timeoutMs: 2000 });
+  assert.equal(result.final, true);
+  assert.deepEqual(result.block, finalBlock);
+  assert.deepEqual(sent.slice(2).map(({ path, body }) => [path, JSON.parse(body).history_version]), [
+    ["/block/transaction", undefined], ["/network/options", undefined], ["/block/transaction", 1],
+    ["/network/status", undefined], ["/block/transaction", 1],
+  ]);
+});
+
+test("a sealed row without finality cannot complete a wait as final", async () => {
+  const { relay } = await connect({
+    "/network/options": sealed("options.history.relay"),
+    "/block/transaction": sealed("block-transaction.sealed"),
+  });
+  await relay.request("networkOptions");
+  const block = json(sealed("block.sealed").file).block;
+  const result = await relay.waitFinal(block.transactions[0].transaction_identifier.hash, { block: block.block_identifier });
+  assert.deepEqual([result.final, result.reason], [false, "notEnforced"]);
+});
+
+test("history lookup negotiates independently and even a finalized search hit needs a valid block read", async () => {
+  const { indexer, sent } = await connectIndexer({
+    "/network/options": sealed("options.history.indexer"),
+    "/search/transactions": [{ ...sealed("error-search-history-version-required"), status: 400 }, sealed("search.sealed")],
+  });
+  const { relay, sent: relaySent } = await connect({
+    "/mempool/transaction": { file: "error-transaction-not-found.answer.json", status: 404 },
+    "/block/transaction": { ...sealed("error-unknown-field"), status: 400 },
+  });
+  const hash = json(sealed("search.sealed").file).transactions[0].transaction.transaction_identifier.hash;
+  await assert.rejects(relay.waitFinal(hash, { indexer, intervalMs: 0, timeoutMs: 2000 }),
+    (e) => e instanceof id.NodeError && e.historyRefusal === "unknown_field");
+  assert.deepEqual(sent.slice(3).map(({ path, body }) => [path, JSON.parse(body).history_version]), [
+    ["/search/transactions", undefined], ["/network/options", undefined], ["/search/transactions", 1],
+  ]);
+  assert.deepEqual(relaySent.slice(2).map(({ path, body }) => [path, JSON.parse(body).history_version]), [
+    ["/mempool/transaction", undefined], ["/block/transaction", undefined],
+  ]);
+});
+
+test("a malformed sealed row and terminal history refusals fail the wait", async () => {
+  const malformed = structuredClone(finalView);
+  delete malformed.transaction.metadata.witness_digest;
+  for (const [last, options, code, reads] of [
+    [{ text: JSON.stringify(malformed) }, "options.history.relay", "BadResponse", 2],
+    [required, "options.history.relay", "Node", 2],
+    [required, "options.unconfigured.relay", "Node", 1],
+  ]) {
+    const { relay, sent } = await connect({
+      "/network/options": sealed(options),
+      "/block/transaction": [required, last],
+    });
+    await assert.rejects(relay.waitFinal(finalHash, { block: finalBlock, intervalMs: 0, timeoutMs: 2000 }), { code });
+    assert.equal(requested(sent, "/network/options"), 1);
+    assert.equal(requested(sent, "/block/transaction"), reads);
+  }
+});
