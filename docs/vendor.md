@@ -32,4 +32,4 @@ CI checks out this revision for both Linux and macOS. Release builds use the sdk
 
 ## Size
 
-The ID module is budgeted at 580 KiB (593,920 bytes) gzipped for each of its two builds, down from the 600 KiB of the first version of this change. Measured with `scripts/check-size.mjs` (zlib, level 9): the browser's build is 588,522 bytes and the Node build, which adds the validator's builders, 591,321. Before the asset release the module took 533,779, so the release adds 54,743 bytes to the browser's build; the swap offer's signature verification, which would add 530,000, is left out. wasm-opt -O1 gives the smallest gzip payload of the levels measured (-O2 658,579, -Os 656,158, -Oz 657,512, -O3 660,935).
+The ID module has a gzip budget of 580 KiB (593,920 bytes) for each build. With history v1, `wasm-opt -O1 --dae --converge` removes unused function arguments on each pass. Measured with `scripts/check-size.mjs` at gzip level 9, the browser module takes 586,806 bytes and the Node module takes 589,386 bytes. The Node build includes the validator builders.

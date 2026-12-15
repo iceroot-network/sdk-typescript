@@ -320,13 +320,13 @@ function runWasmBindgen(tools, module, build, wasm) {
 }
 
 function optimize(tools, module, build) {
-  // The ID module compresses better with -O1. The size gate measures the gzip payload.
-  const level = module.key === "id" ? "-O1" : "-Oz";
-  step(`optimizing the ${module.key} module${build.tag} with wasm-opt ${level}`);
+  // Removing unused function arguments on each pass keeps both ID builds within the gzip budget.
+  const passes = module.key === "id" ? ["-O1", "--dae"] : ["-Oz"];
+  step(`optimizing the ${module.key} module${build.tag} with wasm-opt ${passes.join(" ")}`);
   const input = join(wasmDir, build.targets[0], `${module.outName}_bg.wasm`);
   const optimized = join(wasmDir, `${module.outName}_bg.opt${build.tag.replace(":", "-")}.wasm`);
   // --converge repeats the passes while the module still shrinks.
-  run(tools.wasmOpt, [level, "--converge", ...WASM_FEATURES, input, "-o", optimized]);
+  run(tools.wasmOpt, [...passes, "--converge", ...WASM_FEATURES, input, "-o", optimized]);
   return optimized;
 }
 
