@@ -226,7 +226,9 @@ Replace `https://api-devnet.iceroot.com` with your devnet's origin; the relay mu
         outputs: outputs.map((output) => ({ address: output.address, amount: String(output.amount) })),
         expectedId: draft.id, expectedPayload: toHex(draft.signingPayload),
       };
-      $("review").textContent = `Send ${$("amount").value} ROOT to ${outputs[0].address}\nfee ${Id.Root.format(draft.summary.fee)} ROOT\nid ${draft.id}`;
+      // Read back from the draft, not from the form: the fields can have changed while the relay answered.
+      const { detail, fee } = draft.preview(chain.hrp);
+      $("review").textContent = `Send ${Id.Root.format(detail.outputs[0].amount)} ROOT to ${detail.outputs[0].address}\nfee ${Id.Root.format(fee)} ROOT\nid ${draft.id}`;
       $("confirm").hidden = false;
     } catch (error) {
       $("status").textContent = `The transfer could not be prepared: ${error.message}`;

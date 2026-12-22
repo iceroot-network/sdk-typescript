@@ -238,13 +238,13 @@ export function Overview({ session, address }: { session: Session; address: stri
 }
 ```
 
-The draft is built first and nothing is signed: the review screen shows the fee, and the key signs only when the holder confirms.
+The draft is built first and nothing is signed. The confirmation is read back from the draft: the recipient, the amount, the memo and the fee that signing commits to. It never shows the form's fields, and an edit drops the draft, so what the holder confirms is what the key signs.
 
 <!-- sample: verified 0.1.0 -->
 ```tsx
 // src/Send.tsx
 import { useState } from "react";
-import { FeeSchedule, IdBuilder, Root, type IdDraft, type IdKey } from "@iceroot-network/sdk/id";
+import { FeeSchedule, IdBuilder, Root, type Hrp, type IdDraft, type IdKey } from "@iceroot-network/sdk/id";
 import type { Session } from "./chain";
 
 export function Send({ session, keyOf }: { session: Session; keyOf: IdKey }) {
@@ -256,6 +256,14 @@ export function Send({ session, keyOf }: { session: Session; keyOf: IdKey }) {
 
   const { relay, chain } = session;
   const address = keyOf.address(chain.hrp);
+
+  // Any edit after Review discards the held draft: what is on screen is then what was typed, and
+  // the confirmation below is always of a draft built from exactly these fields.
+  function edit(change: () => void) {
+    change();
+    setDraft(null);
+    setState("");
+  }
 
   // Build: the nonce and the fee floor come from the node, and nothing is signed yet.
   async function review() {
@@ -289,55 +297,115 @@ export function Send({ session, keyOf }: { session: Session; keyOf: IdKey }) {
       <h2>Send</h2>
       <label>
         To
-        <input type="text" value={to} onChange={(event) => setTo(event.target.value)} placeholder={`${chain.hrp}1...`} />
+        <input type="text" value={to} onChange={(event) => edit(() => setTo(event.target.value))} placeholder={`${chain.hrp}1...`} />
       </label>
       <label>
         Amount (ROOT)
-        <input type="text" value={amount} onChange={(event) => setAmount(event.target.value)} inputMode="decimal" />
+        <input type="text" value={amount} onChange={(event) => edit(() => setAmount(event.target.value))} inputMode="decimal" />
       </label>
       <label>
         Memo
-        <input type="text" value={memo} onChange={(event) => setMemo(event.target.value)} />
+        <input type="text" value={memo} onChange={(event) => edit(() => setMemo(event.target.value))} />
       </label>
       <button onClick={() => void review()} disabled={to.trim() === "" || amount === ""}>Review</button>
-      {draft !== null && (
-        <div className="notice">
-          <p>
-            Send {amount} ROOT to <span className="mono">{to.trim()}</span>, fee {Root.format(draft.summary.fee)} ROOT.
-          </p>
-          <button onClick={() => void confirm()}>Sign and send</button>
-        </div>
-      )}
+      {draft !== null && <Confirmation draft={draft} hrp={chain.hrp} onConfirm={() => void confirm()} />}
       {state !== "" && <p role="status">{state}</p>}
     </section>
+  );
+}
+
+/**
+ * The confirmation shows what the draft holds, read back from its unsigned bytes: the recipients,
+ * the amounts, the memo and the fee that signing commits to. It never shows the form's fields.
+ */
+function Confirmation({ draft, hrp, onConfirm }: { draft: IdDraft; hrp: Hrp; onConfirm: () => void }) {
+  const preview = draft.preview(hrp);
+  const outputs = preview.detail?.kind === "transfer" ? preview.detail.outputs : [];
+  return (
+    <div className="notice">
+      <p>
+        From <span className="mono">{preview.sender}</span>
+      </p>
+      <ul>
+        {outputs.map((output, position) => (
+          <li key={position}>
+            Send {Root.format(output.amount)} ROOT to <span className="mono">{output.address}</span>
+          </li>
+        ))}
+      </ul>
+      <p>
+        Memo: <span className="mono">{preview.memo === "" ? "(none)" : preview.memo}</span>. Fee {Root.format(preview.fee)} ROOT.
+      </p>
+      <button onClick={onConfirm}>Sign and send</button>
+    </div>
   );
 }
 ```
 
 ## 6. Sign in to a website
 
-A website asks for a sign-in message (version 2); the wallet signs it only for the website that asks. `IdSignIn.sign` checks the message against the origin the browser reports, this account and this chain, and the times, before the key signs:
+A website opens the wallet in a window and sends its sign-in message (version 2) with `postMessage`. The wallet signs it only for the website that asks, and only the browser says which one that is (`event.origin`): neither a field nor the message itself can. `IdSignIn.sign` checks the message against that origin, this account and this chain, and the times, before the key signs:
 
 <!-- sample: verified 0.1.0 -->
 ```tsx
 // src/SignIn.tsx
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { IdSignIn, type IdKey } from "@iceroot-network/sdk/id";
 import type { Session } from "./chain";
 
+/** A sign-in request that a website sent: the origin is the one the browser attached to the message. */
+interface Request {
+  readonly origin: string;
+  readonly message: string;
+  readonly site: Window;
+}
+
+/**
+ * Sign in to a website. The website opens this wallet in a window and talks to it with
+ * `postMessage`:
+ *
+ *   { type: "iceroot.signin.identity" }              -> { type: "iceroot.signin.identity", publicKey, address }
+ *   { type: "iceroot.signin.request", message }      -> { type: "iceroot.signin.signature", signature }
+ *
+ * The website needs the identity to build its challenge (`IdSignIn.build`); the wallet signs the
+ * challenge only for the origin the browser reports for the message (`event.origin`), never for
+ * a name that the holder or the message supplies. `IdSignIn.sign` checks the message against that
+ * origin, this account and this chain before it signs.
+ */
 export function SignIn({ session, keyOf }: { session: Session; keyOf: IdKey }) {
-  const [message, setMessage] = useState("");
-  const [origin, setOrigin] = useState("");
+  const [request, setRequest] = useState<Request | null>(null);
   const [answer, setAnswer] = useState("");
   const [problem, setProblem] = useState("");
 
+  useEffect(() => {
+    function onMessage(event: MessageEvent<unknown>) {
+      // Only the window that opened this wallet is heard, and an opaque origin has no name to sign for.
+      const site = window.opener as Window | null;
+      if (site === null || event.source !== site || event.origin === "null") return;
+      const data = event.data as { type?: unknown; message?: unknown } | null;
+      if (data?.type === "iceroot.signin.identity") {
+        site.postMessage(
+          { type: "iceroot.signin.identity", publicKey: keyOf.publicKey, address: keyOf.address(session.chain.hrp) },
+          { targetOrigin: event.origin },
+        );
+      } else if (data?.type === "iceroot.signin.request" && typeof data.message === "string") {
+        setRequest({ origin: event.origin, message: data.message, site });
+        setAnswer("");
+        setProblem("");
+      }
+    }
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [keyOf, session]);
+
   function sign() {
+    if (request === null) return;
     try {
-      // The origin is the website's own as the browser reports it; the SDK checks the message for it,
-      // for this account and for this chain before it signs.
-      const signed = IdSignIn.sign(keyOf, session.chain, message, { origin, now: new Date() });
+      const signed = IdSignIn.sign(keyOf, session.chain, request.message, { origin: request.origin, now: new Date() });
+      request.site.postMessage({ type: "iceroot.signin.signature", signature: signed.signature }, { targetOrigin: request.origin });
       setAnswer(signed.signature);
       setProblem("");
+      setRequest(null);
     } catch (error) {
       setAnswer("");
       setProblem(error instanceof Error ? error.message : "The message could not be signed.");
@@ -347,15 +415,17 @@ export function SignIn({ session, keyOf }: { session: Session; keyOf: IdKey }) {
   return (
     <section>
       <h2>Sign in to a website</h2>
-      <label>
-        Website origin
-        <input type="text" value={origin} onChange={(event) => setOrigin(event.target.value)} placeholder="https://validators.example" />
-      </label>
-      <label>
-        Sign-in message
-        <textarea value={message} onChange={(event) => setMessage(event.target.value)} spellCheck={false} />
-      </label>
-      <button onClick={sign} disabled={message === "" || origin === ""}>Sign</button>
+      {request === null ? (
+        <p>No website is asking. A website opens this wallet and sends its request; the wallet names the website as the browser reports it.</p>
+      ) : (
+        <div className="notice">
+          <p>
+            <span className="mono">{request.origin}</span> asks you to sign in.
+          </p>
+          <textarea value={request.message} readOnly spellCheck={false} />
+          <button onClick={sign}>Sign</button>
+        </div>
+      )}
       {answer !== "" && <p className="mono">{answer}</p>}
       {problem !== "" && <p role="alert">{problem}</p>}
     </section>
@@ -365,6 +435,8 @@ export function SignIn({ session, keyOf }: { session: Session; keyOf: IdKey }) {
 
 ## What to notice
 
+- What a holder confirms comes from the draft, and a website's name comes from the browser. A form field or a message only says what somebody typed or sent.
+- The two components in which the holder confirms something are the example's own files, word for word; `npm run check:docs` compares them.
 - Text from the chain (a memo, a name) is untrusted: show it escaped, never as markup.
 - The nonce comes from the node and the fee floor from the next block's fees, so a review shows what the chain will charge.
 - A transaction is in a block when the account's confirmed nonce has passed its nonce; poll `accountDetails`, as the [Node quickstart](node.md) does.
