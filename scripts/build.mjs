@@ -47,7 +47,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, relative, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import vm from "node:vm";
@@ -393,8 +393,9 @@ function targetPlugin(target) {
   return {
     name: `iceroot-${target}`,
     setup(build) {
-      const glueOf = (key) => `./${ALL_MODULES.find((module) => module.key === key).outName}.js`;
-      build.onResolve({ filter: /^#glue\/(web|node)$/ }, () => ({ path: glueOf("core"), external: true }));
+      const glueOf = (key, prefix = ".") => `${prefix}/${ALL_MODULES.find((module) => module.key === key).outName}.js`;
+      // index, vote and keystore share init.ts, so esbuild emits the core loader into chunks/.
+      build.onResolve({ filter: /^#glue\/(web|node)$/ }, () => ({ path: glueOf("core", ".."), external: true }));
       build.onResolve({ filter: /^#glue-id\/(web|node)$/ }, () => ({ path: glueOf("id"), external: true }));
       build.onResolve({ filter: /^#glue-legacy\/(web|node)$/ }, () => ({ path: glueOf("legacy"), external: true }));
       // The validator's builders of the ID entry: in the Node build only.
@@ -441,7 +442,33 @@ async function bundle(target, optimized) {
     cpSync(join(wasmDir, target, `${module.outName}.js`), join(dir, `${module.outName}.js`));
     cpSync(optimized.get(optimizedKey(module, target)), join(dir, `${module.outName}_bg.wasm`));
   }
+  checkGlueImports(target, dir, result.metafile);
   checkIsolation(target, result.metafile);
+}
+
+// Every external relative import emitted by esbuild (each module's WebAssembly glue) must resolve
+// from the emitting file's directory to an existing file in the target output directory, so a
+// chunk layout change cannot silently ship a broken glue path.
+function checkGlueImports(target, dir, metafile) {
+  const expected = new Set(MODULES.map((module) => resolve(dir, `${module.outName}.js`)));
+  const seen = new Set();
+  for (const [file, output] of Object.entries(metafile.outputs)) {
+    for (const edge of output.imports) {
+      if (!edge.external || !edge.path.startsWith(".")) {
+        continue;
+      }
+      const resolved = resolve(dirname(join(root, file)), edge.path);
+      if (!expected.has(resolved) || !existsSync(resolved)) {
+        fail(`the ${target} output ${file} imports missing glue ${edge.path} (resolved to ${resolved})`);
+      }
+      seen.add(resolved);
+    }
+  }
+  for (const glue of expected) {
+    if (!seen.has(glue)) {
+      fail(`no ${target} output imports ${relative(dir, glue)}`);
+    }
+  }
 }
 
 // The two modules of the main package share nothing, and an application that does not import the
@@ -492,7 +519,7 @@ function checkIsolation(target, metafile) {
     const others = MODULES.filter((_, index) => index !== own);
     const { files, imports } = reachable(file);
     for (const name of imports) {
-      if (others.some((other) => name === `./${other.outName}.js`)) {
+      if (others.some((other) => basename(name) === `${other.outName}.js`)) {
         fail(`the ${target} entry ${file} imports the other module's glue ${name}`);
       }
     }

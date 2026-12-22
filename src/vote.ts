@@ -26,6 +26,7 @@
  * @module
  */
 
+import "./init.js";
 import { call, parse } from "./internal/bindings.js";
 import {
   DEFAULT_PICKS,

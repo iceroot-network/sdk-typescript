@@ -316,6 +316,118 @@ test("a stream that fails costs only the early wake-up: the wait polls and goes 
   assert.equal(result.final, true);
 });
 
+test("waitFinal takes a dedicated IdEventStream, closes it when done, and refuses one already read before any request", async () => {
+  const EPOCH = "0123456789abcdef";
+  const encode = (text) => new TextEncoder().encode(text);
+  const hello = `event: hello\ndata: ${JSON.stringify({ epoch: EPOCH, oldest_id: 0, newest_id: 0 })}\n\n`;
+  const finalized =
+    `id: 1\nevent: block.finalized\ndata: ${JSON.stringify({
+      network_identifier: { blockchain: "iceroot", network: "iceroot-devnet" },
+      block_identifier: tip,
+    })}\n\n`;
+  let cancelled = false;
+  let pushEvent;
+  const openStream = () =>
+    new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(encode(hello));
+          pushEvent = () => controller.enqueue(encode(finalized));
+        },
+        cancel() {
+          cancelled = true;
+        },
+      }),
+      { status: 200, headers: { "content-type": "text/event-stream" } },
+    );
+
+  // A dedicated IdEventStream wakes the wait, is closed when the wait ends (even while still open),
+  // and cannot be read again afterwards.
+  const sentIndexer = [];
+  const baseIndexer = transportOf(INDEXER, {
+    "/network/list": { file: "network-list.answer.json" },
+    "/network/configuration": { file: "network-configuration.answer.json" },
+    "/indexer/status": { file: "indexer-status.answer.json" },
+  });
+  const indexer = await id.IdIndexer.connect(profile(), INDEXER, {
+    rateLimit: false,
+    transport: async (url, init) => {
+      const path = new URL(url).pathname.slice(new URL(INDEXER).pathname.length);
+      sentIndexer.push(path);
+      if (path === "/events") return openStream();
+      return baseIndexer.transport(url, init);
+    },
+  });
+  const { relay, sent } = await connect({
+    "/block/transaction": [{ file: "block-transaction.pending.answer.json" }, { file: "block-transaction.pending-final.answer.json" }],
+    "/network/status": { file: "network-status.enforced.answer.json" },
+  });
+  const dedicated = indexer.events();
+  let sleepsAsked = 0;
+  const sleep = () => {
+    sleepsAsked += 1;
+    pushEvent();
+    return new Promise(() => {});
+  };
+  const result = await relay.waitFinal(TX, { block: tip, sleep, events: dedicated });
+  assert.equal(result.final, true);
+  assert.ok(sleepsAsked >= 1);
+  assert.equal(requested(sent, "/block/transaction"), 2);
+  assert.equal(cancelled, true);
+  assert.throws(() => dedicated[Symbol.asyncIterator](), (error) => error.code === "InvalidArgument");
+
+  // Passing an already-read IdEventStream is refused immediately with InvalidArgument, before any request.
+  const beforeRelay = sent.length;
+  const beforeIndexer = sentIndexer.length;
+  await assert.rejects(
+    relay.waitFinal(TX, { block: tip, events: dedicated }),
+    (error) => error.code === "InvalidArgument",
+  );
+  assert.equal(sent.length, beforeRelay);
+  assert.equal(sentIndexer.length, beforeIndexer);
+
+  // Passing a stream the caller is already reading is refused without closing or disturbing it.
+  cancelled = false;
+  const shared = indexer.events();
+  const caller = shared[Symbol.asyncIterator]();
+  const first = await caller.next();
+  assert.equal(first.done, false);
+  assert.equal(first.value.name, "hello");
+  await assert.rejects(
+    relay.waitFinal(TX, { block: tip, events: shared }),
+    (error) => error.code === "InvalidArgument",
+  );
+  assert.equal(sent.length, beforeRelay);
+  assert.equal(cancelled, false);
+  pushEvent();
+  const second = await caller.next();
+  assert.equal(second.done, false);
+  assert.equal(second.value.name, "block.finalized");
+  shared.close();
+  await caller.return();
+
+  // An already-aborted signal opens no /events request, and an invalid transaction leaves a fresh stream unread.
+  const aborted = new AbortController();
+  aborted.abort();
+  const unread = indexer.events();
+  const beforeAbortIndexer = sentIndexer.length;
+  await assert.rejects(
+    relay.waitFinal(TX, { block: tip, signal: aborted.signal, events: unread }),
+    (error) => error.name === "AbortError",
+  );
+  assert.equal(sent.length, beforeRelay);
+  assert.equal(sentIndexer.length, beforeAbortIndexer);
+
+  const untouched = indexer.events();
+  await assert.rejects(
+    relay.waitFinal("abc", { events: untouched }),
+    (error) => error.code === "InvalidArgument",
+  );
+  const untouchedIterator = untouched[Symbol.asyncIterator]();
+  untouched.close();
+  await untouchedIterator.return();
+});
+
 test("the wait ends on a timeout and on an abort, and refuses bad options", async (t) => {
   const { relay } = await connect({
     "/block/transaction": { file: "block-transaction.pending.answer.json" },

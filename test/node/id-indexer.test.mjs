@@ -450,6 +450,16 @@ test("a connection that breaks is NodeUnavailable with the advice to resume, and
   }
   assert.ok(eventIds(got).length >= 3 && eventIds(got).length < 10);
   await assert.rejects(collect(aborted), (error) => error.code === "InvalidArgument");
+
+  // Taking a second iterator throws synchronously, even before the first has read anything.
+  const fresh = indexerTransport({ ...BASIC, "/events": { stream: cut(hello(EPOCH, 0, 0) + recorded(), 0) } });
+  const freshIndexer = await id.IdIndexer.connect(pinned(), BASE, { transport: fresh.transport });
+  fresh.sent.length = 0;
+  const once = freshIndexer.events();
+  const iterator = once[Symbol.asyncIterator]();
+  assert.throws(() => once[Symbol.asyncIterator](), (error) => error.code === "InvalidArgument");
+  assert.equal(fresh.sent.length, 0);
+  await iterator.return();
 });
 
 /** A transport that serves the connection routes and gives `/events` to `events(init)`. */
@@ -711,6 +721,23 @@ for (const [build, core, api, votes] of [["Node", sdk, id, vote], ["web", webSdk
     }
   });
 
+  test(`${build} accepts the next round's roster at a tip that ends its round`, async () => {
+    const profile = await initProfile();
+    const { indexer, relay, sent, tip } = await rosterClients(api, profile, ({ tip: status, roster }) => {
+      roster.round = status.metadata.round + 1;
+      roster.first_height = status.current_block_identifier.index + 1;
+      roster.validators[0].blocks_produced = 0;
+    });
+    const snapshot = votes.VoteSnapshot.deserialize(await indexer.voteSnapshot(relay));
+    const roundRequest = sent.find(({ path }) => path === "/round/validators");
+    assert.ok(roundRequest);
+    assert.equal("round" in JSON.parse(roundRequest.body), false);
+    assert.equal(snapshot.height, BigInt(tip.current_block_identifier.index));
+    const seated = snapshot.records.filter((record) => record.seated);
+    assert.equal(seated.length, 1);
+    assert.equal(seated[0].name, snapshot.records[1].name);
+  });
+
   test(`${build} refuses a roster from a different ceremony before reading seats`, async () => {
     const profile = await initProfile();
     const { indexer, sent } = await rosterClients(api, profile);
@@ -728,6 +755,10 @@ for (const [build, core, api, votes] of [["Node", sdk, id, vote], ["web", webSdk
       ({ roster }) => { roster.validators = []; },
       ({ roster }) => { roster.block_identifier.hash = "f".repeat(64); },
       ({ roster }) => { roster.round++; },
+      ({ tip, roster }) => { roster.round = tip.metadata.round + 1; roster.first_height = tip.current_block_identifier.index + 2; roster.validators[0].blocks_produced = 0; },
+      ({ tip, roster }) => { roster.round = tip.metadata.round + 1; roster.first_height = tip.current_block_identifier.index + 1; roster.validators[0].blocks_produced = 1; },
+      ({ tip, roster }) => { roster.round = tip.metadata.round; roster.first_height = tip.current_block_identifier.index + 1; roster.validators[0].blocks_produced = 0; },
+      ({ tip, roster }) => { roster.round = tip.metadata.round + 2; roster.first_height = tip.current_block_identifier.index + 1; roster.validators[0].blocks_produced = 0; },
       ({ roster }) => { roster.validators[0].name = "absent"; },
       ({ leader, incumbent }) => { incumbent.address = leader.address; },
       ({ first }) => { first.total_count = 1; delete first.next_offset; },

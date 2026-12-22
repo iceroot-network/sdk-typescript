@@ -23,7 +23,7 @@ import { InvalidArgument } from "./errors.js";
 import type { IdRequest, IdResponse } from "./id-call.js";
 import { bodyBytes, pairsJson } from "./id-call.js";
 import type { BlockIdentifier, IdIndexerSession, IdSession } from "./id.js";
-import type { IdStreamOutput } from "./id-indexer.js";
+import { IdEventStream, type IdStreamOutput } from "./id-indexer.js";
 import { parse } from "./internal/bindings.js";
 import { errorFromCode } from "./internal/error-codes.js";
 import { idCall, type IdFinalityWaitHandle } from "./internal/id-bindings.js";
@@ -383,10 +383,12 @@ export interface IdWaitFinalOptions {
   /** Asked where the transaction is once the pool has let go of it. Without it, and without `block`, the wait ends with the reason `blockUnknown` at that point: the relay has no route from a transaction's id to its block. */
   readonly indexer?: IdFinalityIndexer;
   /**
-   * The indexer's event stream ({@link IdIndexer.events}): its `block.finalized` events wake the
-   * wait and make it read the transaction again. The wait carries on by polling when the stream
-   * ends or fails, and stops reading it when the wait is over. The stream is the caller's: it is
-   * not closed here.
+   * A dedicated indexer event stream ({@link IdIndexer.events}) for this wait alone: its
+   * `block.finalized` events wake the wait and make it read the transaction again. An
+   * {@link IdEventStream} can be read once, so passing one that is already being read or was
+   * already read is refused with `InvalidArgument` before any request is sent. The wait closes
+   * the stream when the wait ends, and carries on by polling if the stream ends or fails before
+   * then.
    */
   readonly events?: AsyncIterable<IdStreamOutput>;
   /** The time between two requests, in milliseconds (0 to 2^31 - 1); 2,000 by default. A rate limit that names a longer wait is waited out, up to a minute. */
@@ -434,6 +436,12 @@ function defaultSleep(milliseconds: number, signal?: AbortSignal): Promise<void>
     };
     signal?.addEventListener("abort", onAbort, { once: true });
   });
+}
+
+function checkAborted(signal: AbortSignal | undefined): void {
+  if (signal?.aborted === true) {
+    throw abortReason(signal);
+  }
 }
 
 function abortReason(signal: AbortSignal | undefined): unknown {
@@ -521,34 +529,31 @@ export async function waitFinal(relay: IdFinalityRelay, transaction: Hex, option
     new Promise((resolve) => {
       wake = resolve;
     });
-  let reading: AsyncIterator<IdStreamOutput> | undefined;
-  if (options.events !== undefined) {
-    const iterator = options.events[Symbol.asyncIterator]();
-    reading = iterator;
-    void (async () => {
-      try {
-        for (;;) {
-          const item = await iterator.next();
-          if (item.done === true) {
-            return;
-          }
-          if (item.value.kind === "event" && item.value.name === "block.finalized") {
-            notices.push(item.value.data);
-            wake?.();
-          }
-        }
-      } catch {
-        // A stream that ends or fails only costs the wait its early wake-up: it polls anyway.
-      }
-    })();
-  }
+  const reading = options.events?.[Symbol.asyncIterator]();
 
   const end = (reason: IdWaitEnd): IdWaitFinalResult => ({ final: false, reason, progress: wait.progress });
   try {
+    checkAborted(signal);
+    if (reading !== undefined) {
+      void (async () => {
+        try {
+          for (;;) {
+            const item = await reading.next();
+            if (item.done === true) {
+              return;
+            }
+            if (item.value.kind === "event" && item.value.name === "block.finalized") {
+              notices.push(item.value.data);
+              wake?.();
+            }
+          }
+        } catch {
+          // A stream that ends or fails only costs the wait its early wake-up: it polls anyway.
+        }
+      })();
+    }
     for (;;) {
-      if (signal?.aborted === true) {
-        throw abortReason(signal);
-      }
+      checkAborted(signal);
       let step = wait.next();
       for (let notice = notices.shift(); notice !== undefined; notice = notices.shift()) {
         step = wait.finalizedBlock(notice);
@@ -595,7 +600,11 @@ export async function waitFinal(relay: IdFinalityRelay, transaction: Hex, option
       }
     }
   } finally {
-    // Stops reading the stream; a read that is waiting for its next event ends with the stream.
+    // Closes a dedicated IdEventStream right away (even while waiting for the next chunk) and
+    // stops reading any other async iterable.
+    if (options.events instanceof IdEventStream) {
+      options.events.close();
+    }
     void reading?.return?.()?.catch(() => undefined);
   }
 }
