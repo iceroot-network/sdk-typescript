@@ -450,6 +450,16 @@ test("a connection that breaks is NodeUnavailable with the advice to resume, and
   }
   assert.ok(eventIds(got).length >= 3 && eventIds(got).length < 10);
   await assert.rejects(collect(aborted), (error) => error.code === "InvalidArgument");
+
+  // Taking a second iterator throws synchronously, even before the first has read anything.
+  const fresh = indexerTransport({ ...BASIC, "/events": { stream: cut(hello(EPOCH, 0, 0) + recorded(), 0) } });
+  const freshIndexer = await id.IdIndexer.connect(pinned(), BASE, { transport: fresh.transport });
+  fresh.sent.length = 0;
+  const once = freshIndexer.events();
+  const iterator = once[Symbol.asyncIterator]();
+  assert.throws(() => once[Symbol.asyncIterator](), (error) => error.code === "InvalidArgument");
+  assert.equal(fresh.sent.length, 0);
+  await iterator.return();
 });
 
 /** A transport that serves the connection routes and gives `/events` to `events(init)`. */

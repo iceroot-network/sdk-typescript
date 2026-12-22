@@ -1090,7 +1090,7 @@ function isBehind(error: unknown): boolean {
 
 /**
  * One connection of the event stream, read as it arrives: an async iterable of {@link IdStreamOutput}
- * that can be read once.
+ * that can be read once. Taking a second iterator throws `InvalidArgument`.
  */
 export class IdEventStream implements AsyncIterable<IdStreamOutput> {
   readonly #relays: Relays;
@@ -1164,14 +1164,14 @@ export class IdEventStream implements AsyncIterable<IdStreamOutput> {
   }
 
   [Symbol.asyncIterator](): AsyncIterator<IdStreamOutput> {
-    return this.#read();
-  }
-
-  async *#read(): AsyncGenerator<IdStreamOutput, void, undefined> {
     if (this.#started) {
       throw new InvalidArgument("this event stream was already read: start another with IdIndexer.events");
     }
     this.#started = true;
+    return this.#read();
+  }
+
+  async *#read(): AsyncGenerator<IdStreamOutput, void, undefined> {
     const signal = this.#abort.signal;
     // The caller's signal may outlive this stream: it is listened to only while the stream is read.
     const caller = this.#signal;

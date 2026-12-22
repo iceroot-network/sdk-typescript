@@ -134,6 +134,9 @@ export async function idFormatsExample(phrase: string, network: string, transpor
         const minimum: string = refusal.minimum;
         return minimum;
       }
+      if (refusal.problem === "asset_not_accepted") {
+        return refusal.problem;
+      }
       return error.code;
     }
     if (error instanceof idFormats.NodeError) {

@@ -75,6 +75,7 @@ export type BuildRefusalProblem =
   | "authorization-expired"
   | "milestone-unset"
   | "not-in-force"
+  | "asset_not_accepted"
   | "exit-needs-memo"
   | "root-cannot-exit"
   | "burn-below-minimum"
@@ -117,6 +118,7 @@ export type BuildRefusal =
         | "offer-maker"
         | "swap-self-trade"
         | "swap-too-large"
+        | "asset_not_accepted"
         | "other";
     }
   | { readonly problem: "witness-members"; readonly planned: readonly number[]; readonly given: readonly number[] }
@@ -181,6 +183,7 @@ const PROBLEM_NAMES: ReadonlySet<string> = new Set<BuildRefusalProblem>([
   "authorization-expired",
   "milestone-unset",
   "not-in-force",
+  "asset_not_accepted",
   "exit-needs-memo",
   "root-cannot-exit",
   "burn-below-minimum",
