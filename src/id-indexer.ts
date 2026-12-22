@@ -946,9 +946,11 @@ export class IdIndexer {
 
   /**
    * Reads the current round from a checked relay and every snapshot page at that block. Returns
-   * the text for `VoteSnapshot.deserialize`. If the tip moves between reads, the roster is
-   * incomplete or a page is unavailable, withhold seat-based recommendations and retry the read.
-   * Window statistics still come from the indexer.
+   * the text for `VoteSnapshot.deserialize`. On a network whose rounds end by height, a tip that
+   * ends its round already reports the next round's roster (`first_height` at the tip plus one,
+   * zero blocks produced), which is accepted as the active roster at that tip. If the tip moves
+   * between reads, the roster is incomplete or a page is unavailable, withhold seat-based
+   * recommendations and retry the read. Window statistics still come from the indexer.
    */
   async voteSnapshot(relay: IdRelay): Promise<string> {
     for (const [key, problem] of [
@@ -964,11 +966,16 @@ export class IdIndexer {
 
     const tip = await relay.request("networkStatus");
     const block = tip.current_block_identifier;
-    const roster = await relay.request("roundValidators", { round: tip.metadata.round });
+    const roster = await relay.request("roundValidators");
+    const currentRound = roster.round === tip.metadata.round && roster.first_height <= block.index;
+    const nextRound =
+      roster.round === tip.metadata.round + 1 &&
+      roster.first_height === block.index + 1 &&
+      roster.validators.every((seat) => seat.blocks_produced === 0);
     if (
       roster.block_identifier.index !== block.index || roster.block_identifier.hash !== block.hash ||
       roster.timestamp !== tip.current_block_timestamp || roster.seats !== tip.metadata.seats ||
-      roster.first_height > block.index
+      (!currentRound && !nextRound)
     ) {
       throw new SnapshotPages("the roster and relay status are from different tips", { problem: "mixed-pages" });
     }

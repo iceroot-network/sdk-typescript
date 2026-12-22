@@ -18,7 +18,7 @@ When a mode has fewer eligible validators than the picks asked for, the rest com
 
 ## A snapshot of the validators
 
-For a live selection, call `await indexer.voteSnapshot(relay)` with a checked [indexer and relay](id.md) on the same chain. Pass the returned text to `VoteSnapshot.deserialize`. Each validator keeps its vote rank even when a higher-ranked entrant is waiting or an incumbent holds a seat without a rank. If the read fails, show seat status as unavailable and retry the entire read before recommending validators.
+For a live selection, call `await indexer.voteSnapshot(relay)` with a checked [indexer and relay](id.md) on the same chain. Pass the returned text to `VoteSnapshot.deserialize`. At a tip that ends its round on a by-height network, the relay already reports the next round's roster (`first_height` one above the tip and zero blocks produced), and `voteSnapshot` accepts it. Each validator keeps its vote rank even when a higher-ranked entrant is waiting or an incumbent holds a seat without a rank. If the read fails, show seat status as unavailable and retry the entire read before recommending validators.
 
 The lower-level `voteSnapshotFromIndexer(pages)` accepts a complete set of checked pages and uses their seat flags directly. Use it only with roster-based snapshots. Older indexers report the rank cutoff. The relay check corrects current membership only. Historical seat time and payouts still come from the indexer.
 
