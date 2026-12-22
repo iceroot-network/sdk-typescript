@@ -60,6 +60,28 @@ test("importing the root entries in Node reads and compiles the core module only
   assert.deepEqual(record.fetched, []);
 });
 
+test("importing the vote entry alone in Node loads the core module only and works on the first call", () => {
+  const { record, output } = run(`
+    const vote = await import(${JSON.stringify(href("node", "vote.js"))});
+    console.log(JSON.stringify(vote.split(["a"])));
+  `);
+  assert.equal(output, JSON.stringify([{ validator: "a", basisPoints: 10000 }]));
+  assert.deepEqual(packageModules(record), [CORE_BYTES]);
+  assert.deepEqual(record.read, ["iceroot_sdk_bg.wasm"]);
+  assert.deepEqual(record.fetched, []);
+});
+
+test("importing the keystore entry alone in Node loads the core module only and works on the first call", () => {
+  const { record, output } = run(`
+    const keystore = await import(${JSON.stringify(href("node", "keystore.js"))});
+    console.log(keystore.isWeakerThan({ memoryKib: 65536, iterations: 3, parallelism: 4 }, "web"));
+  `);
+  assert.equal(output, "true");
+  assert.deepEqual(packageModules(record), [CORE_BYTES]);
+  assert.deepEqual(record.read, ["iceroot_sdk_bg.wasm"]);
+  assert.deepEqual(record.fetched, []);
+});
+
 test("importing the id entry in Node reads and compiles the ID module only, and works alone", () => {
   const { record, output } = run(`
     const id = await import(${JSON.stringify(href("node", "id.js"))});
@@ -145,7 +167,7 @@ test("the web build of the root entry in a page that never imports the id entry 
     seen.add(file);
     const text = readFileSync(join(dist, "web", file), "utf8");
     assert.ok(!text.includes("iceroot_sdk_id"), `${file} names the ID module`);
-    for (const match of text.matchAll(/from\s*"\.\/([^"]+\.js)"/g)) {
+    for (const match of text.matchAll(/(?:from|import)\s*"(\.\.?\/[^"]+\.js)"/g)) {
       visit(posix.join(dirname(file), match[1]));
     }
   };
