@@ -693,7 +693,7 @@ function changesOf(operations: unknown): IdBalanceChange[] {
  * row of the indexer's `searchTransactions`. The balance changes, the sender, the fee, the memo
  * and the typed fields of the operation come out in plain values.
  *
- * The block-level transaction (rewards and donations, `metadata.kind` `block`) has no sender and
+ * The block-level transaction (rewards and protocol-level funding, `metadata.kind` `block`) has no sender and
  * no type: reading it is a `BadResponse`; skip it with {@link isBlockLevel}.
  */
 export function readActivity(view: unknown): IdActivity {
@@ -765,7 +765,7 @@ export function readActivity(view: unknown): IdActivity {
   return Object.freeze(activity);
 }
 
-/** Whether `view` is the block-level transaction of a block (its rewards and donations), which {@link readActivity} does not read. */
+/** Whether `view` is the block-level transaction of a block (its rewards and protocol-level funding), which {@link readActivity} does not read. */
 export function isBlockLevel(view: unknown): boolean {
   if (typeof view !== "object" || view === null) {
     return false;
