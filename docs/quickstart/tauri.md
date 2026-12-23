@@ -24,7 +24,7 @@ Register `tauri-plugin-iceroot` in `src-tauri/src/lib.rs` (granting `iceroot:def
 
 ## 2. Draft, sign and submit natively with `IdWallet`
 
-`IdWallet` keeps ML-DSA-65 keys, drafts and signed transactions in Rust behind opaque numbers, and needs neither WebAssembly nor `'wasm-unsafe-eval'`. Open a checked link (`IdWallet.linkOpen`), unlock or derive a key (`IdWallet.keyUnlock` / `IdWallet.keyFromPhrase`), draft a transaction (`IdWallet.draftTransfer`), show the draft's `preview` to the holder, then sign once and submit:
+`IdWallet` keeps ML-DSA-65 keys, drafts and signed transactions in Rust behind opaque numbers, and needs neither WebAssembly nor `'wasm-unsafe-eval'`. Open a checked link (`IdWallet.linkOpen`), unlock or derive a key (`IdWallet.keyUnlock` / `IdWallet.keyFromPhrase`), draft a transaction (`IdWallet.draftTransfer`), show the draft's `preview` to the holder, then sign once and submit. The sample below requires `tauri-plugin-iceroot` from `sdk-rust` commit `2bc6a610` or later, which sets `details.maybeSent: true` on every error where the relay may have received the transaction and omits it on clear refusals and pre-submit recheck failures:
 
 <!-- sample: verified 0.1.0 -->
 ```ts
@@ -41,16 +41,15 @@ export type SendOutcome =
 const UNKNOWN = "No clear answer: the node may have received the transfer. Press again to send the same one. It is applied only once.";
 const CHECK_ACTIVITY = "The transfer may have reached the node. Look at the account's activity before you send again.";
 
-/** Whether the plugin's error clearly says the relay did not take the transaction. */
+/**
+ * Whether the plugin's error clearly says the relay did not take the transaction.
+ *
+ * Requires `tauri-plugin-iceroot` from `sdk-rust` commit `2bc6a610` or later, which marks every
+ * outcome where a send may have reached the relay with `details.maybeSent === true` and leaves it
+ * out on clear refusals and pre-submit recheck failures on a first send.
+ */
 function notTaken(error: unknown): boolean {
-  if (!(error instanceof IceRootError) || error.details["maybeSent"] === true) return false;
-  if (error.code === "NotSent" || error.code === "RateLimited" || error.code === "WrongChain" || error.code === "WrongToken") {
-    return true;
-  }
-  if (error.code !== "Node") return false;
-  const status = error.details["status"];
-  const nodeCode = error.details["code"];
-  return (typeof status === "number" && status >= 400 && status < 500) || nodeCode === 4000 || nodeCode === 5003;
+  return error instanceof IceRootError && error.details["maybeSent"] !== true;
 }
 
 /**
@@ -103,9 +102,10 @@ export function createTransferSender() {
         }
         if (
           error instanceof IceRootError &&
-          error.code === "BadResponse" &&
-          error.details["maybeSent"] === true &&
-          typeof error.details["reason"] === "string"
+          ((error.code === "BadResponse" &&
+            error.details["maybeSent"] === true &&
+            typeof error.details["reason"] === "string") ||
+            (again && error.code === "NotSent"))
         ) {
           const id = held?.id ?? "";
           open = false;

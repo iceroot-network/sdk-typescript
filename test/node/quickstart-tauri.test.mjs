@@ -260,6 +260,146 @@ test("the Tauri quickstart sender keeps maybeSent outcomes for retry, stays open
       assert.equal(locked.kind, "check-activity");
       assert.equal(sender.isOpen(), false);
     }
+
+    // Lock between retries after an earlier maybeSent outcome still warns to check activity, even
+    // when KeyReleased carries no maybeSent detail.
+    {
+      let attempt = 0;
+      globalThis.__TAURI_INTERNALS__ = {
+        async invoke(command) {
+          const name = command.replace(/^plugin:iceroot\|/, "");
+          if (name === "id_draft_sign") return { signed: 72, id: "44".repeat(32), summary: "{}" };
+          if (name === "id_signed_submit") {
+            attempt += 1;
+            if (attempt === 1) throw { code: "NodeUnavailable", message: "no answer", details: { maybeSent: true } };
+            throw { code: "KeyReleased", message: "the key was released", details: {} };
+          }
+          if (name === "id_signed_release") return undefined;
+          throw new Error(`unexpected command: ${name}`);
+        },
+      };
+      const sender = createTransferSender();
+      assert.equal((await sender.confirm(42)).kind, "unknown");
+      assert.equal(sender.isOpen(), true);
+      const locked = await sender.confirm(42);
+      assert.equal(locked.kind, "check-activity");
+      assert.equal(sender.isOpen(), false);
+    }
+
+    // Even if a retry answers NotSent without maybeSent after an earlier maybeSent outcome, the
+    // sender still warns to check activity instead of reporting not-sent.
+    {
+      let attempt = 0;
+      const released = [];
+      globalThis.__TAURI_INTERNALS__ = {
+        async invoke(command, args) {
+          const name = command.replace(/^plugin:iceroot\|/, "");
+          if (name === "id_draft_sign") return { signed: 73, id: "45".repeat(32), summary: "{}" };
+          if (name === "id_signed_submit") {
+            attempt += 1;
+            if (attempt === 1) throw { code: "NodeUnavailable", message: "no answer", details: { maybeSent: true } };
+            throw { code: "NotSent", message: "refused", details: { reason: "bad_nonce", refusal: "bad_nonce" } };
+          }
+          if (name === "id_signed_release") {
+            released.push(args.signed);
+            return undefined;
+          }
+          throw new Error(`unexpected command: ${name}`);
+        },
+      };
+      const sender = createTransferSender();
+      assert.equal((await sender.confirm(43)).kind, "unknown");
+      assert.equal(sender.isOpen(), true);
+      const later = await sender.confirm(43);
+      assert.equal(later.kind, "check-activity");
+      assert.equal(sender.isOpen(), false);
+      assert.deepEqual(released, [73]);
+    }
+  } finally {
+    globalThis.__TAURI_INTERNALS__ = saved;
+  }
+});
+
+test("the Tauri quickstart sender does not stay stuck open after a pre-submit recheck failure without maybeSent", async () => {
+  const { createTransferSender } = await loadSender();
+  const recheckFailures = [
+    { label: "offline", error: { code: "NodeUnavailable", message: "the relay did not answer", details: {} } },
+    { label: "timeout", error: { code: "Timeout", message: "the relay did not answer", details: {} } },
+    { label: "proxy 502", error: { code: "BadResponse", message: "the relay's answer could not be read", details: { status: 502, detail: "the answer is not a node error" } } },
+    { label: "node 503", error: { code: "Node", message: "the node answered with error 6001", details: { status: 503, code: 6001, message: "unavailable", retriable: true } } },
+  ];
+  const saved = globalThis.__TAURI_INTERNALS__;
+  try {
+    for (const { label, error: recheckError } of recheckFailures) {
+      let nextSigned = 200;
+      let attempt = 0;
+      const released = [];
+      globalThis.__TAURI_INTERNALS__ = {
+        async invoke(command, args) {
+          const name = command.replace(/^plugin:iceroot\|/, "");
+          if (name === "id_draft_sign") {
+            const signed = nextSigned++;
+            return { signed, id: "55".repeat(32), summary: "{}" };
+          }
+          if (name === "id_signed_submit") {
+            attempt += 1;
+            if (attempt === 1) throw recheckError;
+            if (attempt === 2) {
+              throw {
+                code: "NotSent",
+                message: "the relay did not take the transaction: it was not sent",
+                details: { reason: "fee_below_floor", refusal: "fee_below_floor" },
+              };
+            }
+            return { id: "55".repeat(32), broadcast: true };
+          }
+          if (name === "id_signed_release") {
+            released.push(args.signed);
+            return undefined;
+          }
+          throw new Error(`unexpected command: ${name}`);
+        },
+      };
+      const sender = createTransferSender();
+      const first = await sender.confirm(50);
+      assert.equal(first.kind, "not-sent", `${label}: pre-submit recheck failure must not claim unknown`);
+      assert.equal(sender.isOpen(), false, `${label}: pre-submit recheck failure leaves the sender free`);
+
+      // A later clear refusal is shown as a refusal, never as "No clear answer".
+      const refusal = await sender.confirm(51);
+      assert.equal(refusal.kind, "not-sent", `${label} then NotSent: ${JSON.stringify(refusal)}`);
+      assert.doesNotMatch(refusal.message, /no clear answer/i);
+      assert.equal(sender.isOpen(), false, `${label} then NotSent leaves the sender free`);
+      assert.deepEqual(released, [200, 201], `${label}: unsent handles are released`);
+
+      // A subsequent transfer still succeeds cleanly.
+      const sent = await sender.confirm(52);
+      assert.equal(sent.kind, "sent", `${label} then accepted`);
+      assert.equal(sender.isOpen(), false);
+    }
+
+    // After a pre-submit recheck failure, a later KeyReleased without maybeSent is not-sent, not check-activity.
+    {
+      let attempt = 0;
+      globalThis.__TAURI_INTERNALS__ = {
+        async invoke(command) {
+          const name = command.replace(/^plugin:iceroot\|/, "");
+          if (name === "id_draft_sign") return { signed: 300, id: "66".repeat(32), summary: "{}" };
+          if (name === "id_signed_submit") {
+            attempt += 1;
+            if (attempt === 1) throw { code: "NodeUnavailable", message: "the relay did not answer", details: {} };
+            throw { code: "KeyReleased", message: "the key was released", details: {} };
+          }
+          if (name === "id_signed_release") return undefined;
+          throw new Error(`unexpected command: ${name}`);
+        },
+      };
+      const sender = createTransferSender();
+      assert.equal((await sender.confirm(60)).kind, "not-sent");
+      const locked = await sender.confirm(61);
+      assert.equal(locked.kind, "not-sent");
+      assert.equal(sender.isOpen(), false);
+    }
   } finally {
     globalThis.__TAURI_INTERNALS__ = saved;
   }
