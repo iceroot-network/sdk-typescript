@@ -1497,7 +1497,11 @@ export class IdSignedOffer {
     return new IdSignedOffer(idCall((module) => module.IdSignedOffer.fromFile(chain.handle, text)));
   }
 
-  /** Reads the offer part of a swap's body (the maker's terms and witness) strictly. */
+  /**
+   * Reads the offer part of a swap's body (the maker's terms and witness) strictly. An offer that
+   * carries a public key whose address is not the maker is refused with `BuildRefused` (problem
+   * `offer-maker`).
+   */
   static fromBytes(chain: IdChain, bytes: Uint8Array | string): IdSignedOffer {
     const raw = bytesOf(bytes, "an offer");
     return new IdSignedOffer(idCall((module) => module.IdSignedOffer.fromBytes(chain.handle, raw)));

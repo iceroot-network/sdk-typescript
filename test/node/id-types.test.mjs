@@ -186,6 +186,33 @@ test("a swap offer is signed by its maker, travels as a file and is taken by a S
   assert.throws(() => id.IdSignedOffer.fromFile(chain, file.replace(A, B)), (error) => error.code === "BuildRefused" || error.code === "InvalidArgument");
 });
 
+test("offer bytes that carry a key other than the maker's are refused when read", () => {
+  const terms = (maker) => ({
+    maker,
+    give: { asset: ASSET, amount: 2_000_000n },
+    want: { asset: ROOT, amount: 10n ** 18n },
+    expiryHeight: 600,
+    makerNonce: 1n,
+  });
+  const aliceBytes = id.IdOffer.create(chain, terms(A)).sign(alice, { carryKey: true }).toBytes();
+  const bobBytes = id.IdOffer.create(chain, terms(B)).sign(bob, { carryKey: true }).toBytes();
+  // The first 141 bytes are the offer (naming A as maker); the rest is Bob's witness carrying Bob's key.
+  const mismatched = new Uint8Array(aliceBytes.length);
+  mismatched.set(aliceBytes.subarray(0, 141), 0);
+  mismatched.set(bobBytes.subarray(141), 141);
+  assert.throws(
+    () => id.IdSignedOffer.fromBytes(chain, mismatched),
+    (error) => error.code === "BuildRefused" && error.problem === "offer-maker" && error.refusal.problem === "offer-maker",
+  );
+  // Controls: the maker's own carried key, and an offer carrying no key, are both read.
+  const own = id.IdSignedOffer.fromBytes(chain, aliceBytes).summary();
+  assert.equal(own.maker, A);
+  assert.equal(own.carriedKey, true);
+  const keyless = id.IdSignedOffer.fromBytes(chain, id.IdOffer.create(chain, terms(A)).sign(alice).toBytes()).summary();
+  assert.equal(keyless.maker, A);
+  assert.equal(keyless.carriedKey, false);
+});
+
 test("key operations: a second key, a rotation and a multisig record", () => {
   const second = keyAt(70);
   const b = builder(B, 5n);

@@ -293,6 +293,12 @@ function compileBindings(tools, module, build) {
     targetDir,
   ];
   args.push("--no-default-features", "--features", build.features);
+  if (module.key === "id") {
+    // Keep the function name table through wasm-bindgen so wasm-opt can group generic
+    // monomorphizations by name before stripping all debug sections; this lets gzip match
+    // repeated serde/API helpers inside its 32 KiB window.
+    args.push("--config", 'profile.release.strip="debuginfo"');
+  }
   const env = { ...process.env, ...tools.compilerEnv, CARGO_ENCODED_RUSTFLAGS: rustFlags().join("\x1f") };
   delete env.RUSTFLAGS;
   run("cargo", args, { cwd: crateDir, env });
@@ -308,8 +314,18 @@ const GLUE_TARGETS = [
 function runWasmBindgen(tools, module, build, wasm) {
   step(`generating the JavaScript glue of the ${module.key} module for ${build.targets.join(", ")}`);
   const glue = GLUE_TARGETS.filter(({ name }) => build.targets.includes(name));
+  const extra = module.key === "id" ? ["--keep-debug"] : [];
   for (const { name, target } of glue) {
-    run(tools.bindgen, ["--target", target, "--out-dir", join(wasmDir, name), "--out-name", module.outName, wasm]);
+    run(tools.bindgen, [
+      "--target",
+      target,
+      ...extra,
+      "--out-dir",
+      join(wasmDir, name),
+      "--out-name",
+      module.outName,
+      wasm,
+    ]);
   }
   const first = readFileSync(join(wasmDir, glue[0].name, `${module.outName}_bg.wasm`));
   for (const { name } of glue) {
@@ -320,13 +336,16 @@ function runWasmBindgen(tools, module, build, wasm) {
 }
 
 function optimize(tools, module, build) {
-  // Removing unused function arguments on each pass keeps both ID builds within the gzip budget.
-  const passes = module.key === "id" ? ["-O1", "--dae"] : ["-Oz"];
+  // For the ID module, reordering functions by symbol name before stripping debug info places
+  // related serde/API monomorphizations next to each other for gzip without inlining bloat.
+  const passes =
+    module.key === "id"
+      ? ["--reorder-functions-by-name", "-O1", "--dae", "--converge", "--strip-debug"]
+      : ["-Oz", "--converge"];
   step(`optimizing the ${module.key} module${build.tag} with wasm-opt ${passes.join(" ")}`);
   const input = join(wasmDir, build.targets[0], `${module.outName}_bg.wasm`);
   const optimized = join(wasmDir, `${module.outName}_bg.opt${build.tag.replace(":", "-")}.wasm`);
-  // --converge repeats the passes while the module still shrinks.
-  run(tools.wasmOpt, [...passes, "--converge", ...WASM_FEATURES, input, "-o", optimized]);
+  run(tools.wasmOpt, [...passes, ...WASM_FEATURES, input, "-o", optimized]);
   return optimized;
 }
 

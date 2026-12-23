@@ -2,21 +2,21 @@
 
 The WebAssembly modules of this package are compiled from the Rust SDK, [sdk-rust](https://github.com/iceroot-network/sdk-rust). It is not copied into this repository: `wasm/Cargo.toml` reads it by path from a checkout next to this one (`../sdk-rust`), and `Cargo.lock` records the versions of the crates it brings in. These notes name the exact checkout the current code was written and tested against.
 
-## Transaction history v1
+## Current core pin
 
 | | |
 |---|---|
 | Repository | `iceroot-network/sdk-rust` |
 | Branch | `dev` |
-| Commit | `48799ee54e200979dbb6897c74f9e620a2d2ab6e` |
-| What it adds | Per-session history negotiation, full and sealed transaction views, and finality checks for history reads |
+| Commit | `67ab1fa4ed248c7358f752e334bf873299c8cb31` |
+| What it adds | Carried-key maker checks on swap offers, operation-aware fee floors, expanded invisible-character escaping, stricter submit/error/page/filter checks, extended node API fields, optional paging defaults, and vote snapshot offline/rank/case checks |
 
 To reproduce a build of this package from that commit:
 
 <!-- sample: plain -->
 ```sh
 git clone https://github.com/iceroot-network/sdk-rust.git ../sdk-rust
-git -C ../sdk-rust checkout 48799ee54e200979dbb6897c74f9e620a2d2ab6e
+git -C ../sdk-rust checkout 67ab1fa4ed248c7358f752e334bf873299c8cb31
 npm ci && npm run build
 ```
 
@@ -32,4 +32,4 @@ CI checks out this revision for both Linux and macOS. Release builds use the sdk
 
 ## Size
 
-The ID module has a gzip budget of 580 KiB (593,920 bytes) for each build. With history v1, `wasm-opt -O1 --dae --converge` removes unused function arguments on each pass. Measured with `scripts/check-size.mjs` at gzip level 9, the browser module takes 586,806 bytes and the Node module takes 589,386 bytes. The Node build includes the validator builders.
+The ID module has a gzip budget of 580 KiB (593,920 bytes) for each build. `scripts/build.mjs` keeps the function name table through `wasm-bindgen` so `wasm-opt --reorder-functions-by-name -O1 --dae --converge --strip-debug` groups related monomorphizations for gzip before stripping all debug sections. Measured with `scripts/check-size.mjs` at gzip level 9, the browser module takes 584,821 bytes and the Node module takes 586,451 bytes. The Node build includes the validator builders.

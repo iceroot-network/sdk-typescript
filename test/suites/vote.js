@@ -253,7 +253,10 @@ export default function suite(test, env) {
   test("a snapshot of more than 10,000 validators is refused", async () => {
     const snapshot = await synthetic();
     const records = (count) =>
-      Array.from({ length: count }, (_, i) => ({ ...snapshot.records[i % snapshot.records.length], name: `v${i}`, address: `validator ${i}` }));
+      Array.from({ length: count }, (_, i) => {
+        const base = snapshot.records[i % snapshot.records.length];
+        return { ...base, name: `v${i}`, address: `validator ${i}`, rank: base.rank === null ? null : i + 1 };
+      });
     await vote.VoteSnapshot.validate({ ...snapshot, records: records(10_000) });
     const error = await refusal(() => vote.VoteSnapshot.validate({ ...snapshot, records: records(10_001) }));
     assert.ok(error instanceof vote.InvalidSnapshot, String(error));
