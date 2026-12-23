@@ -208,9 +208,33 @@ Replace `https://api-devnet.iceroot.com` with your devnet's origin; the relay mu
   const network = { name: live.network, chainId: Number(live.chain_id), hrp: live.hrp, genesisHash: live.genesis_hash, epoch: live.epoch, token: live.token, slip44: 1 };
   const chain = Id.IdChain.load(profile, network);
   let prepared = null;
+  let signed = null;   // a real extension stores the signed transaction durably before sending
+  let open = false;    // from the first press until a clear answer: only the same transfer can be sent
+  let sending = false;
+  let latest = 0;
+  const UNKNOWN = "No clear answer: the node may have received the transfer. Press again to send the same one. It is applied only once.";
+  const REFUSED_LATER = "The node refuses the transfer now, but it may have received it before. Look at the account's activity before you send again.";
+  const notTaken = (error) =>
+    typeof error === "object" && error !== null &&
+    (error.code === "RateLimited" || (error.code === "Node" && typeof error.details?.status === "number" && error.details.status >= 400 && error.details.status < 500));
+  const submitOutcome = (answer, id) => {
+    if (answer.accepted.some((entry) => entry.hash === id)) return "sent";
+    if (answer.excess.some((entry) => entry.transaction_identifier.hash === id)) return "refused";
+    const invalid = answer.invalid.find((entry) => entry.index === 0);
+    if (!invalid) return "unknown";
+    const refusal = invalid.error.details?.refusal;
+    const hash = invalid.transaction_identifier?.hash;
+    if (refusal === "already_in_pool" || refusal === "already_confirmed") return hash === id ? "sent" : "unknown";
+    return hash === undefined || hash === id ? "refused" : "unknown";
+  };
 
   $("send").addEventListener("submit", async (event) => {
     event.preventDefault();
+    if (open || sending) return;
+    const mine = ++latest;
+    prepared = null;
+    signed = null;
+    $("confirm").hidden = true;
     try {
       const phrase = $("phrase").value;
       const key = Id.IdKey.fromPhrase(phrase, chain.profile);   // only to find the sender's address; released at once
@@ -219,6 +243,7 @@ Replace `https://api-devnet.iceroot.com` with your devnet's origin; the relay mu
       const outputs = [{ address: $("to").value.trim(), amount: Id.Root.parse($("amount").value) }];
       const details = await relay.request("accountDetails", { address: sender });
       const feeValues = Id.FeeSchedule.fromNextBlockFees(await relay.request("networkFees", {}));
+      if (open || sending || mine !== latest) return;
       const nonce = BigInt(details.mempool_nonce) + 1n;
       const draft = Id.IdBuilder.create(chain, feeValues, sender, nonce, { memo: "" }).transfer(outputs);
       prepared = {
@@ -231,20 +256,41 @@ Replace `https://api-devnet.iceroot.com` with your devnet's origin; the relay mu
       $("review").textContent = `Send ${Id.Root.format(detail.outputs[0].amount)} ROOT to ${detail.outputs[0].address}\nfee ${Id.Root.format(fee)} ROOT\nid ${draft.id}`;
       $("confirm").hidden = false;
     } catch (error) {
-      $("status").textContent = `The transfer could not be prepared: ${error.message}`;
+      if (mine === latest) $("status").textContent = `The transfer could not be prepared: ${error.message}`;
     }
   });
 
   $("confirm").addEventListener("click", async () => {
+    if ((!prepared && !signed) || sending) return;
+    sending = true;
+    $("confirm").disabled = true;
+    latest += 1;
+    const again = open;
+    let asked = false;
+    open = true;
     try {
-      const signed = await sandbox("sign", prepared);
+      signed ??= await sandbox("sign", prepared);
+      asked = true;
       const answer = await relay.request("submit", { transactions: [signed.hex] });
-      $("status").textContent = answer.accepted.some((entry) => entry.hash === signed.id) ? `Sent: ${signed.id}` : "The node refused the transfer.";
+      const outcome = submitOutcome(answer, signed.id);
+      if (outcome === "unknown") {
+        $("status").textContent = UNKNOWN;
+        return;
+      }
+      $("status").textContent = outcome === "sent" ? `Sent: ${signed.id}` : again ? REFUSED_LATER : "The node refused the transfer.";
+      open = false;
     } catch (error) {
-      $("status").textContent = `The transfer could not be sent: ${error.message}`;
+      const unknown = again || (asked && !notTaken(error));
+      open = unknown;
+      $("status").textContent = unknown ? UNKNOWN : `The transfer could not be sent: ${error.message}`;
     } finally {
-      prepared = null;
-      $("confirm").hidden = true;
+      if (!open) {
+        prepared = null;
+        signed = null;
+      }
+      $("confirm").hidden = !open;
+      $("confirm").disabled = false;
+      sending = false;
     }
   });
 })();
@@ -253,5 +299,6 @@ Replace `https://api-devnet.iceroot.com` with your devnet's origin; the relay mu
 ## What to notice
 
 - The recovery phrase goes to the sandbox with the description and is used there only; the page's own use (the sender's address) releases its key at once. A real extension keeps the phrase in the keystore and unlocks it in the sandbox.
-- The sandbox builds the draft again and compares the id and the signing payload, so a compromised wallet page cannot get it to sign a transaction the holder did not review.
+- The sandbox builds the draft again and signs only if the id and the signing payload are the ones it was given, so a mistake between the two pages is found. It does not protect against a wallet page that was taken over, because that page chooses what is described. For that protection the sandbox has to show the transfer from its own draft, take the holder's confirmation itself, and unlock the key without the wallet page.
 - The sandbox has no network: even a bug there cannot send a key out.
+- After an answer that leaves the outcome open (a lost answer, a server error or an answer that does not name this transaction), the wallet page keeps the signed bytes and offers only the same transfer again, counting `already_in_pool` and `already_confirmed` (naming this transaction) as sent. A real extension stores the signed transaction before sending it so closing the popup before an answer arrives does not lose it.

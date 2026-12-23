@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { IdWallet, InvalidArgument, capabilitiesOf, profiles } from "../../dist/tauri/index.js";
+import { IceRootError, IdWallet, InvalidArgument, KeyReleased, NodeUnavailable, capabilitiesOf, profiles } from "../../dist/tauri/index.js";
 
 test("the wallet routes every draft and signature through the native plugin", async () => {
   const calls = [];
@@ -134,6 +134,118 @@ test("profile calls accept a saved profile id as well as a profile object", asyn
     assert.deepEqual([...secret], [0, 0, 0, 0]);
     await assert.rejects(() => capabilitiesOf(null), InvalidArgument);
     await assert.rejects(() => IdWallet.linkOpen([]), InvalidArgument);
+  } finally {
+    globalThis.__TAURI_INTERNALS__ = original;
+  }
+});
+
+test("IdWallet.submit coalesces concurrent calls for the same handle and retries cleanly after a failure", async () => {
+  const calls = [];
+  let release;
+  let attempt = 0;
+  const original = globalThis.__TAURI_INTERNALS__;
+  globalThis.__TAURI_INTERNALS__ = {
+    async invoke(command, args) {
+      const name = command.replace(/^plugin:iceroot\|/, "");
+      calls.push([name, args]);
+      if (name !== "id_signed_submit") throw new Error(`unexpected command: ${name}`);
+      attempt += 1;
+      if (attempt === 1) {
+        await new Promise((resolve) => {
+          release = resolve;
+        });
+        return { id: "aa".repeat(32), broadcast: false };
+      }
+      if (attempt === 2) {
+        throw { code: "NodeUnavailable", message: "the relay gave no answer", details: {} };
+      }
+      return { id: "bb".repeat(32), broadcast: true };
+    },
+  };
+  try {
+    const first = IdWallet.submit(7);
+    const second = IdWallet.submit(7);
+    assert.equal(calls.length, 1, "a second press while the relay answers sends nothing more");
+    release();
+    const [a, b] = await Promise.all([first, second]);
+    assert.deepEqual(a, { id: "aa".repeat(32), broadcast: false });
+    assert.deepEqual(b, { id: "aa".repeat(32), broadcast: false });
+    assert.equal(calls.length, 1);
+
+    // After a failure, retrying the same signed handle starts a new IPC call.
+    await assert.rejects(() => IdWallet.submit(8), NodeUnavailable);
+    assert.deepEqual(await IdWallet.submit(8), { id: "bb".repeat(32), broadcast: true });
+    assert.deepEqual(calls, [
+      ["id_signed_submit", { signed: 7 }],
+      ["id_signed_submit", { signed: 8 }],
+      ["id_signed_submit", { signed: 8 }],
+    ]);
+  } finally {
+    globalThis.__TAURI_INTERNALS__ = original;
+  }
+});
+
+test("IdWallet.submit preserves KeyReleased maybeSent details and NotSent refusal details", async () => {
+  const original = globalThis.__TAURI_INTERNALS__;
+  try {
+    globalThis.__TAURI_INTERNALS__ = {
+      async invoke() {
+        throw {
+          code: "KeyReleased",
+          message: "the wallet was locked while the transaction was being sent: it may have reached the node, so check the activity before sending again",
+          details: { maybeSent: true },
+        };
+      },
+    };
+    await assert.rejects(
+      () => IdWallet.submit(9),
+      (error) => {
+        assert.ok(error instanceof KeyReleased, String(error));
+        assert.equal(error.details.maybeSent, true);
+        return true;
+      },
+    );
+
+    globalThis.__TAURI_INTERNALS__ = {
+      async invoke() {
+        throw {
+          code: "NotSent",
+          message: "the relay did not take the transaction: it was not sent",
+          details: { reason: "fee_below_floor", refusal: "fee_below_floor" },
+        };
+      },
+    };
+    await assert.rejects(
+      () => IdWallet.submit(10),
+      (error) => {
+        assert.ok(error instanceof IceRootError, String(error));
+        assert.equal(error.code, "NotSent");
+        assert.equal(error.details.reason, "fee_below_floor");
+        assert.equal(error.details.refusal, "fee_below_floor");
+        return true;
+      },
+    );
+
+    globalThis.__TAURI_INTERNALS__ = {
+      async invoke() {
+        throw {
+          code: "BadResponse",
+          message: "the relay refuses the transaction now, but an earlier send of it got no answer: it may have been received, so look at the activity before sending again",
+          details: { maybeSent: true, reason: "bad_nonce", refusal: "bad_nonce" },
+        };
+      },
+    };
+    await assert.rejects(
+      () => IdWallet.submit(11),
+      (error) => {
+        assert.ok(error instanceof IceRootError, String(error));
+        assert.equal(error.code, "BadResponse");
+        assert.equal(error.details.maybeSent, true);
+        assert.equal(error.details.reason, "bad_nonce");
+        assert.equal(error.details.refusal, "bad_nonce");
+        return true;
+      },
+    );
   } finally {
     globalThis.__TAURI_INTERNALS__ = original;
   }

@@ -61,9 +61,30 @@ async function send(from, to, amount, memo) {
   const draft = IdBuilder.create(chain, fees, address, nonce, { memo }).transfer([{ address: to, amount }]);
   console.log(`Review: ${Root.format(amount)} ROOT to ${to}, fee ${Root.format(draft.summary.fee)} ROOT`);
   const transaction = draft.sign(from);
-  const answer = await relay.request("submit", { transactions: [transaction.hex] });
-  if (!answer.accepted.some((entry) => entry.hash === draft.id)) {
-    throw new Error(`Refused: ${JSON.stringify(answer.invalid[0]?.error)}`);
+  // A real wallet stores `transaction.hex` before sending. When `submit` throws anything other than a rate limit
+  // or a node error below HTTP 500, the node may have the transaction: resend `transaction.hex`, never a new one.
+  let answer;
+  try {
+    answer = await relay.request("submit", { transactions: [transaction.hex] });
+  } catch (error) {
+    const clear =
+      error instanceof IceRootError &&
+      (error.code === "RateLimited" ||
+        (error.code === "Node" && typeof error.details.status === "number" && error.details.status >= 400 && error.details.status < 500));
+    if (!clear) console.error(`Outcome unknown for ${draft.id}: the node may have received it. Resend the same signed transaction.`);
+    throw error;
+  }
+  const accepted = answer.accepted.some((entry) => entry.hash === draft.id);
+  const excess = answer.excess.find((entry) => entry.transaction_identifier.hash === draft.id);
+  const invalid = answer.invalid.find((entry) => entry.index === 0);
+  const refusal = invalid?.error.details?.refusal;
+  const known = (refusal === "already_in_pool" || refusal === "already_confirmed") && invalid.transaction_identifier?.hash === draft.id;
+  if (!accepted && !known) {
+    if (excess) throw new Error(`Refused: ${JSON.stringify(excess)}`);
+    if (invalid && refusal !== "already_in_pool" && refusal !== "already_confirmed" && (!invalid.transaction_identifier || invalid.transaction_identifier.hash === draft.id)) {
+      throw new Error(`Refused: ${JSON.stringify(invalid.error)}`);
+    }
+    throw new Error(`Outcome unknown for ${draft.id}: the node may have received it; resend the same signed transaction or check the account`);
   }
   for (;;) {                                              // in a block when the confirmed nonce has passed
     const now = await relay.request("accountDetails", { address });
@@ -103,6 +124,7 @@ The output ends with two transaction ids, each in a block, and the new account's
 - Amounts are `bigint` base units from `Root.parse`. The draft's `summary` is what a review screen shows; a script prints it, an app renders it.
 - The first transaction of an account carries its public key (nonce 1); the SDK does that by itself.
 - Keys stay in WebAssembly memory: `release()` wipes them.
+- `already_in_pool` and `already_confirmed` naming this transaction count as sent, while a lost answer, a server error or an answer without a verdict for this transaction leaves the outcome unknown. A real wallet stores `transaction.hex` before sending it so it can resend the same signed transaction instead of building a new one at the next nonce.
 
 ## Next steps
 

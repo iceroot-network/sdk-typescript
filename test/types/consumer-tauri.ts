@@ -5,6 +5,7 @@
 import {
   IdWallet,
   IceRootError,
+  KeyReleased,
   Mnemonic,
   bindingsVersion,
   capabilitiesOf,
@@ -15,6 +16,7 @@ import {
   type ErrorCode,
   type IdWalletKey,
   type IdWalletLink,
+  type IdWalletSigned,
   type NetworkProfile,
   type PhraseCheck,
   type TauriProfileSource,
@@ -90,4 +92,26 @@ export async function keys(phrase: string, password: Uint8Array, stored: Uint8Ar
     }
   }
   return `${opened.words} ${upgrade} ${text.length} ${changed.length}`;
+}
+
+export async function submitTransfer(signed: IdWalletSigned): Promise<string> {
+  try {
+    const result: { readonly id: string; readonly broadcast: boolean } = await IdWallet.submit(signed.signed);
+    return `${result.id}:${result.broadcast}`;
+  } catch (error) {
+    if (error instanceof KeyReleased && error.details["maybeSent"] === true) {
+      return "unknown-locked";
+    }
+    if (
+      error instanceof IceRootError &&
+      (error.code === "NotSent" ||
+        error.code === "WrongToken" ||
+        error.code === "WrongChain" ||
+        error.code === "RateLimited" ||
+        error.code === "Node")
+    ) {
+      return error.code;
+    }
+    return "unknown";
+  }
 }

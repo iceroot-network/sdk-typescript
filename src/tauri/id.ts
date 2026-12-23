@@ -79,6 +79,9 @@ function timeLockEntries(entries: readonly IdTimeLockEntry[]): string {
   return wire(entries.map((entry) => ({ ...entry, unlockSlot: uint(entry.unlockSlot, U32, "an unlock slot") })));
 }
 
+/** Submissions currently waiting on the plugin, by signed handle, so a second press sends nothing more. */
+const submitting = new Map<number, Promise<{ readonly id: string; readonly broadcast: boolean }>>();
+
 /** Builds, previews and signs through the plugin's held handles. */
 export const IdWallet = {
   /** Derives a held key from a recovery phrase for `profile` (a profile object, or a saved profile id). */
@@ -393,8 +396,54 @@ export const IdWallet = {
     return invoke("id_draft_release", { draft });
   },
 
+  /**
+   * Sends the held signed transaction to its link's relay.
+   *
+   * Resolves with `{ id, broadcast }` when the node admitted it or already has it (`already_in_pool`
+   * or `already_confirmed` naming this transaction, where `broadcast` is `false`), and spends the
+   * signed handle: never read `broadcast: false` as "not sent". A second call for the same handle
+   * while the relay is still answering returns the in-flight send instead of sending again.
+   *
+   * On any rejection the plugin keeps the signed handle unless a lock or release dropped it, and
+   * marks every outcome where the relay may have received the transaction with
+   * `details.maybeSent === true`:
+   * - Without `details.maybeSent === true`: `NotSent` (`details.reason` and optional
+   *   `details.refusal`), `RateLimited`, `WrongChain`, `WrongToken`, `Node` (HTTP status below
+   *   500, `node_syncing` `4000`, or `not_supported` `5003`), or a pre-submit recheck failure on
+   *   a first send mean the relay did not take the transaction.
+   * - With `details.maybeSent === true`: `Timeout` or `NodeUnavailable` (transport failure on
+   *   submit, a node error with HTTP 500 or above other than `node_syncing` or `not_supported`,
+   *   or a retry error after an earlier send without a verdict), `BadResponse` (an unreadable
+   *   answer, an answer without a verdict for this transaction, or a refusal with
+   *   `details.reason` and optional `details.refusal` after an earlier send without a verdict,
+   *   never `NotSent`), or `WrongChain` / `WrongToken` (recheck failure after an earlier send
+   *   without a verdict) leave the outcome unknown: call `submit(signed)` again with the same
+   *   handle, never draft a new one (and after a later refusal, check the account's activity
+   *   before sending again).
+   * - `KeyReleased` with `details.maybeSent === true` means a lock or release dropped the handle
+   *   while the relay answered: the transaction may have reached the node, so check the account's
+   *   activity before sending again.
+   */
   submit(signed: number): Promise<{ readonly id: string; readonly broadcast: boolean }> {
-    return invoke("id_signed_submit", { signed });
+    const key = typeof signed === "number" && Number.isSafeInteger(signed) ? signed : undefined;
+    const active = key === undefined ? undefined : submitting.get(key);
+    if (active !== undefined) {
+      return active;
+    }
+    let pending: Promise<{ readonly id: string; readonly broadcast: boolean }> | undefined;
+    pending = (async () => {
+      try {
+        return await invoke<{ readonly id: string; readonly broadcast: boolean }>("id_signed_submit", { signed });
+      } finally {
+        if (key !== undefined && submitting.get(key) === pending) {
+          submitting.delete(key);
+        }
+      }
+    })();
+    if (key !== undefined) {
+      submitting.set(key, pending);
+    }
+    return pending;
   },
 
   signedRelease(signed: number): Promise<void> {

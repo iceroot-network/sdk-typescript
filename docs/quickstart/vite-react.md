@@ -240,12 +240,39 @@ export function Overview({ session, address }: { session: Session; address: stri
 
 The draft is built first and nothing is signed. The confirmation is read back from the draft: the recipient, the amount, the memo and the fee that signing commits to. It never shows the form's fields, and an edit drops the draft, so what the holder confirms is what the key signs.
 
+An answer that got lost is no refusal, and neither is a server error or an answer that does not name this transaction: the node may have the transfer. The page keeps the signed bytes, offers only the same transfer again until a clear answer arrives, ignores a second press while the node answers, and counts `already_in_pool` and `already_confirmed` (naming this transaction) as sent. A new transfer would take the next nonce and be paid too. A real wallet stores the signed transaction durably before sending so closing or reloading the page cannot lose it.
+
 <!-- sample: verified 0.1.0 -->
 ```tsx
 // src/Send.tsx
-import { useState } from "react";
-import { FeeSchedule, IdBuilder, Root, type Hrp, type IdDraft, type IdKey } from "@iceroot-network/sdk/id";
+import { useRef, useState } from "react";
+import { FeeSchedule, IdBuilder, Root, type Hrp, type IdDraft, type IdKey, type IdSubmitAnswer } from "@iceroot-network/sdk/id";
 import type { Session } from "./chain";
+
+const UNKNOWN = "No clear answer: the node may have received the transfer. Press again to send the same one. It is applied only once.";
+const REFUSED_LATER = "The node refuses the transfer now, but it may have received it before. Look at the account's activity before you send again.";
+
+/** Whether the node clearly said it did not take the submission: a rate limit, or an error below HTTP 500. */
+function notTaken(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const { code, details } = error as { code?: unknown; details?: { status?: unknown } };
+  const status = details?.status;
+  return code === "RateLimited" || (code === "Node" && typeof status === "number" && status >= 400 && status < 500);
+}
+
+/** Classifies a single-transaction submit answer for `id`; anything that does not name it stays unknown. */
+function submitOutcome(answer: IdSubmitAnswer, id: string): "sent" | "refused" | "unknown" {
+  if (answer.accepted.some((entry) => entry.hash === id)) return "sent";
+  if (answer.excess.some((entry) => entry.transaction_identifier.hash === id)) return "refused";
+  const invalid = answer.invalid.find((entry) => entry.index === 0);
+  if (invalid === undefined) return "unknown";
+  const refusal = invalid.error.details?.["refusal"];
+  const hash = invalid.transaction_identifier?.hash;
+  if (refusal === "already_in_pool" || refusal === "already_confirmed") {
+    return hash === id ? "sent" : "unknown";
+  }
+  return hash === undefined || hash === id ? "refused" : "unknown";
+}
 
 export function Send({ session, keyOf }: { session: Session; keyOf: IdKey }) {
   const [to, setTo] = useState("");
@@ -253,6 +280,13 @@ export function Send({ session, keyOf }: { session: Session; keyOf: IdKey }) {
   const [memo, setMemo] = useState("");
   const [draft, setDraft] = useState<IdDraft | null>(null);
   const [state, setState] = useState("");
+  // From the first press until a clear answer: the node may have the transfer, so only the same one can be sent.
+  const [open, setOpen] = useState(false);
+  const [sending, setSending] = useState(false);
+  const sendingRef = useRef(false);
+  // A real wallet stores the signed transaction durably before sending so closing or reloading cannot lose it.
+  const signedRef = useRef<{ readonly id: string; readonly hex: string } | null>(null);
+  const latest = useRef(0);
 
   const { relay, chain } = session;
   const address = keyOf.address(chain.hrp);
@@ -260,35 +294,63 @@ export function Send({ session, keyOf }: { session: Session; keyOf: IdKey }) {
   // Any edit after Review discards the held draft: what is on screen is then what was typed, and
   // the confirmation below is always of a draft built from exactly these fields.
   function edit(change: () => void) {
+    if (sendingRef.current || open) return;
+    latest.current += 1;
     change();
     setDraft(null);
+    signedRef.current = null;
     setState("");
   }
 
   // Build: the nonce and the fee floor come from the node, and nothing is signed yet.
   async function review() {
+    if (sendingRef.current || open) return;
+    const mine = ++latest.current;
+    setDraft(null);
+    signedRef.current = null;
     try {
       const details = await relay.request("accountDetails", { address });
       const fees = FeeSchedule.fromNextBlockFees(await relay.request("networkFees", {}));
+      if (mine !== latest.current || sendingRef.current || open) return;
       const nonce = BigInt(details.mempool_nonce) + 1n;
       const builder = IdBuilder.create(chain, fees, address, nonce, { memo });
       setDraft(builder.transfer([{ address: to.trim(), amount: Root.parse(amount) }]));
       setState("");
     } catch (error) {
-      setDraft(null);
-      setState(error instanceof Error ? error.message : "The transfer could not be prepared.");
+      if (mine === latest.current) setState(error instanceof Error ? error.message : "The transfer could not be prepared.");
     }
   }
 
-  // Sign what was reviewed, then submit it.
+  // Sign once and submit. A second press while the node answers does nothing, and an unclear outcome keeps the signed bytes for retry.
   async function confirm() {
-    if (draft === null) return;
+    if (draft === null || sendingRef.current) return;
+    sendingRef.current = true;
+    setSending(true);
+    latest.current += 1;
+    const again = open;
+    let asked = false;
     try {
-      const answer = await relay.request("submit", { transactions: [draft.sign(keyOf).hex] });
-      setState(answer.accepted.some((entry) => entry.hash === draft.id) ? `Sent: ${draft.id}` : "The node refused the transfer.");
+      const tx = signedRef.current ?? { id: draft.id, hex: draft.sign(keyOf).hex };
+      signedRef.current = tx;
+      asked = true;
+      setOpen(true);
+      const answer = await relay.request("submit", { transactions: [tx.hex] });
+      const outcome = submitOutcome(answer, tx.id);
+      if (outcome === "unknown") {
+        setState(UNKNOWN);
+        return;
+      }
+      setState(outcome === "sent" ? `Sent: ${tx.id}` : again ? REFUSED_LATER : "The node refused the transfer.");
+      setOpen(false);
       setDraft(null);
+      signedRef.current = null;
     } catch (error) {
-      setState(error instanceof Error ? error.message : "The transfer could not be sent.");
+      const unknown = again || (asked && !notTaken(error));
+      setOpen(unknown);
+      setState(unknown ? UNKNOWN : error instanceof Error ? error.message : "The transfer could not be sent.");
+    } finally {
+      sendingRef.current = false;
+      setSending(false);
     }
   }
 
@@ -297,18 +359,18 @@ export function Send({ session, keyOf }: { session: Session; keyOf: IdKey }) {
       <h2>Send</h2>
       <label>
         To
-        <input type="text" value={to} onChange={(event) => edit(() => setTo(event.target.value))} placeholder={`${chain.hrp}1...`} />
+        <input type="text" value={to} disabled={open} onChange={(event) => edit(() => setTo(event.target.value))} placeholder={`${chain.hrp}1...`} />
       </label>
       <label>
         Amount (ROOT)
-        <input type="text" value={amount} onChange={(event) => edit(() => setAmount(event.target.value))} inputMode="decimal" />
+        <input type="text" value={amount} disabled={open} onChange={(event) => edit(() => setAmount(event.target.value))} inputMode="decimal" />
       </label>
       <label>
         Memo
-        <input type="text" value={memo} onChange={(event) => edit(() => setMemo(event.target.value))} />
+        <input type="text" value={memo} disabled={open} onChange={(event) => edit(() => setMemo(event.target.value))} />
       </label>
-      <button onClick={() => void review()} disabled={to.trim() === "" || amount === ""}>Review</button>
-      {draft !== null && <Confirmation draft={draft} hrp={chain.hrp} onConfirm={() => void confirm()} />}
+      <button onClick={() => void review()} disabled={open || to.trim() === "" || amount === ""}>Review</button>
+      {draft !== null && <Confirmation draft={draft} hrp={chain.hrp} disabled={sending} onConfirm={() => void confirm()} />}
       {state !== "" && <p role="status">{state}</p>}
     </section>
   );
@@ -318,7 +380,7 @@ export function Send({ session, keyOf }: { session: Session; keyOf: IdKey }) {
  * The confirmation shows what the draft holds, read back from its unsigned bytes: the recipients,
  * the amounts, the memo and the fee that signing commits to. It never shows the form's fields.
  */
-function Confirmation({ draft, hrp, onConfirm }: { draft: IdDraft; hrp: Hrp; onConfirm: () => void }) {
+function Confirmation({ draft, hrp, disabled, onConfirm }: { draft: IdDraft; hrp: Hrp; disabled: boolean; onConfirm: () => void }) {
   const preview = draft.preview(hrp);
   const outputs = preview.detail?.kind === "transfer" ? preview.detail.outputs : [];
   return (
@@ -336,7 +398,7 @@ function Confirmation({ draft, hrp, onConfirm }: { draft: IdDraft; hrp: Hrp; onC
       <p>
         Memo: <span className="mono">{preview.memo === "" ? "(none)" : preview.memo}</span>. Fee {Root.format(preview.fee)} ROOT.
       </p>
-      <button onClick={onConfirm}>Sign and send</button>
+      <button onClick={onConfirm} disabled={disabled}>Sign and send</button>
     </div>
   );
 }

@@ -2059,14 +2059,20 @@ export interface IdAccountDetails extends IdAnswerStamp {
   readonly ever_validator: boolean;
 }
 
-/** The answer of `/transaction/submit`. */
+/**
+ * The answer of `/transaction/submit`.
+ *
+ * `already_in_pool` and `already_confirmed` in `invalid` (when `transaction_identifier.hash` matches
+ * the submitted transaction's id) mean this transaction was sent before, not that it was refused.
+ */
 export interface IdSubmitAnswer {
   readonly accepted: readonly { readonly hash: Hex }[];
   readonly broadcast: readonly { readonly hash: Hex }[];
   readonly excess: readonly { readonly transaction_identifier: { readonly hash: Hex }; readonly reason: string }[];
   readonly invalid: readonly {
     readonly index: number;
-    readonly transaction_identifier: { readonly hash: Hex };
+    /** Present when the node could decode the transaction; absent for unreadable bytes. */
+    readonly transaction_identifier?: { readonly hash: Hex };
     readonly error: {
       readonly code: number;
       readonly message: string;
@@ -2350,7 +2356,9 @@ export class IdRelay {
    * requests. It resolves with the block the transaction is final in, or with the reason the wait
    * ended without that: the network does not enforce finality (`notEnforced`, never read as
    * "not final yet"), the block is unknown (`blockUnknown`) or the time ran out (`timeout`). An
-   * error that repeating the request does not mend is thrown with its code; a transport failure is
+   * error that repeating the request does not mend (including a node error that contradicts its
+   * HTTP status) is thrown with its code; a non-node-error HTTP 502, 503 or 504 page from a web
+   * server in front of the relay is asked again like the node's own 503; a transport failure is
    * thrown as it is. See {@link IdWaitFinalOptions} and {@link IdFinalityWait}.
    */
   waitFinal(transaction: Hex, options?: IdWaitFinalOptions): Promise<IdWaitFinalResult> {
