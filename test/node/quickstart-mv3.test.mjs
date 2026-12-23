@@ -1,6 +1,6 @@
-// The sandbox page of the Manifest V3 quickstart (docs/quickstart/mv3-extension.md) is run as the page
-// runs it: the two classic scripts and the page's own script in one scope with no fetch, a message in, a
-// message out. The script is taken from the page's text, so the page and the test cannot differ.
+// The sandbox page and the wallet page of the Manifest V3 quickstart (docs/quickstart/mv3-extension.md)
+// are run from the page's own text: the sandbox in an isolated scope with no fetch, and the wallet
+// page against a model DOM, the real sandbox and a model relay, so the page and the test cannot differ.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -9,6 +9,7 @@ import { test } from "node:test";
 import vm from "node:vm";
 
 import * as id from "../../dist/node/id.js";
+import { modelChain } from "../e2e/model-chain.mjs";
 import { dist, root } from "./helpers.mjs";
 
 const PHRASE = readFileSync(join(root, "test", "vectors", "id", "devnet-fixtures", "devnet-phrase.txt"), "utf8").trim();
@@ -115,4 +116,173 @@ test("the sandbox refuses a draft that is not the one reviewed, a phrase of anot
   post({ id: 4, op: "sign", args: request }, { not: "the parent" });
   assert.equal(replies.length, before, "a message from a window that is not the parent gets no answer");
   assert.ok(parent);
+});
+
+const SEEDS = readFileSync(join(root, "test", "vectors", "id", "devnet-fixtures", "devnet-seeds.json"), "utf8");
+
+/** Runs `extension/wallet.js` from the quickstart with a model DOM, the real sandbox and a model relay. */
+async function walletPage(onSubmit) {
+  const elements = new Map();
+  const element = (name) => {
+    if (!elements.has(name)) {
+      elements.set(name, {
+        value: "",
+        textContent: "",
+        hidden: name === "confirm",
+        disabled: false,
+        listeners: {},
+        addEventListener(type, listener) {
+          this.listeners[type] = listener;
+        },
+      });
+    }
+    return elements.get(name);
+  };
+  const signer = sandbox();
+  let signCalls = 0;
+  let onMessage;
+  const frame = element("signer");
+  frame.contentWindow = {
+    postMessage(data) {
+      signCalls += 1;
+      signer.post(data);
+      const reply = signer.replies.at(-1);
+      queueMicrotask(() => onMessage({ source: frame.contentWindow, data: reply }));
+    },
+  };
+  const submitted = [];
+  const model = modelChain({ id, phrase: PHRASE, fixtures: join(root, "test", "fixtures", "v2"), seeds: SEEDS, genesisHash: NETWORK.genesisHash });
+  const gate = { fees: undefined };
+  const json = (value, status = 200) => new Response(typeof value === "string" ? value : JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
+  const fetchModel = async (input, init) => {
+    const url = String(input?.url ?? input);
+    if (url.endsWith(".wasm")) return new Response(readFileSync(join(dist, "iife", "iceroot-sdk-id_bg.wasm")), { headers: { "content-type": "application/wasm" } });
+    const path = new URL(url).pathname.replace(/^\/api/, "");
+    if (path === "/network/fees") await gate.fees;
+    if (path !== "/transaction/submit") return model.transport(url, init);
+    const hex = JSON.parse(init.body).transactions[0].signed_transaction;
+    const hash = id.IdTransaction.decode(hex).id;
+    submitted.push({ hash, hex });
+    const outcome = await onSubmit(submitted.length, hash);
+    if (outcome === "lost") throw new TypeError("Failed to fetch");
+    if (outcome === "accepted") return json({ accepted: [{ hash }], broadcast: [{ hash }], excess: [], invalid: [] });
+    if (outcome === "proxy502") return new Response("<html>Bad Gateway</html>", { status: 502, headers: { "content-type": "text/html" } });
+    if (outcome === "pool_full") return json({ accepted: [], broadcast: [], excess: [{ transaction_identifier: { hash }, reason: "pool_full" }], invalid: [] }, 422);
+    if (outcome === "already_in_pool_no_id") {
+      return json({ accepted: [], broadcast: [], excess: [], invalid: [{ index: 0, error: { code: 3000, message: "transaction_refused", retriable: false, details: { refusal: "already_in_pool" } } }] }, 422);
+    }
+    if (outcome === "other_hash_accepted") return json({ accepted: [{ hash: "00".repeat(32) }], broadcast: [{ hash: "00".repeat(32) }], excess: [], invalid: [] }, 200);
+    if (outcome === 429) return json({ code: 5000, message: "rate_limited", retriable: true, details: { retry_after_seconds: 120 } }, 429);
+    if (typeof outcome === "number") return json({ code: outcome === 503 ? 6001 : 1000, message: outcome === 503 ? "unavailable" : "invalid_request", retriable: outcome === 503 }, outcome);
+    return json({ accepted: [], broadcast: [], excess: [], invalid: [{ index: 0, transaction_identifier: { hash }, error: { code: 3000, message: "transaction_refused", retriable: false, details: { refusal: outcome } } }] }, 422);
+  };
+  const context = vm.createContext({
+    TextEncoder, TextDecoder, URL, WebAssembly, FinalizationRegistry, Response, Request, Headers, AbortController, AbortSignal,
+    crypto: globalThis.crypto, atob, btoa, console, BigInt, setTimeout, clearTimeout, queueMicrotask, fetch: fetchModel,
+    location: { href: "https://extension.example/wallet.html" },
+    document: { getElementById: element, currentScript: { src: "https://extension.example/vendor/iceroot-sdk/iceroot-sdk-id.js" } },
+  });
+  context.globalThis = context;
+  context.self = context;
+  context.window = context;
+  context.addEventListener = (_type, listener) => (onMessage = listener);
+  vm.runInContext(readFileSync(join(dist, "iife", "iceroot-sdk-id.js"), "utf8"), context, { filename: "iceroot-sdk-id.js" });
+  await vm.runInContext(block("// extension/wallet.js"), context, { filename: "wallet.js" });
+  element("phrase").value = PHRASE;
+  element("to").value = id.IdAddress.text("tice", new Uint8Array(32).fill(7));
+  element("amount").value = "1.5";
+  return {
+    submitted,
+    gate,
+    element,
+    signCalls: () => signCalls,
+    review: () => element("send").listeners.submit({ preventDefault() {} }),
+    press: async () => (element("confirm").hidden || element("confirm").disabled ? undefined : element("confirm").listeners.click()),
+    forceClick: () => element("confirm").listeners.click(),
+    status: () => element("status").textContent,
+  };
+}
+
+test("the extension wallet sends once on double press and treats refusals, excess, 400 and 429 as clear answers", async () => {
+  const accepted = await walletPage(() => "accepted");
+  await accepted.review();
+  assert.match(accepted.element("review").textContent, /Send 1\.5 ROOT/, accepted.status());
+  await Promise.all([accepted.press(), accepted.forceClick()]);
+  assert.equal(accepted.submitted.length, 1);
+  assert.match(accepted.status(), /^Sent: /);
+  assert.equal(accepted.element("confirm").hidden, true);
+
+  for (const kind of ["insufficient_balance", "pool_full"]) {
+    const refused = await walletPage(() => kind);
+    await refused.review();
+    await refused.press();
+    assert.equal(refused.status(), "The node refused the transfer.");
+    assert.equal(refused.element("confirm").hidden, true);
+  }
+
+  for (const status of [400, 429]) {
+    const clear = await walletPage(() => status);
+    await clear.review();
+    await clear.press();
+    assert.match(clear.status(), /could not be sent/);
+    assert.equal(clear.element("confirm").hidden, true);
+  }
+});
+
+for (const first of ["lost", 503, "proxy502"]) {
+  for (const [second, says] of [
+    ["already_in_pool", /^Sent: /],
+    ["already_confirmed", /^Sent: /],
+    ["accepted", /^Sent: /],
+    ["bad_nonce", /may have received it before/],
+  ]) {
+    test(`the extension wallet resends the same signed bytes after ${first}, then ${second}`, async () => {
+      const page = await walletPage((count) => (count === 1 ? first : second));
+      await page.review();
+      await page.press();
+      assert.match(page.status(), /may have received the transfer/);
+      assert.equal(page.element("confirm").hidden, false);
+      // A Review while the outcome is open must not discard or replace the transfer.
+      await page.review();
+      await page.press();
+      assert.match(page.status(), says);
+      assert.equal(page.submitted.length, 2);
+      assert.equal(page.submitted[1].hash, page.submitted[0].hash);
+      assert.equal(page.submitted[1].hex, page.submitted[0].hex);
+      assert.equal(page.signCalls(), 1, "retrying resends the stored signed bytes without signing again");
+      assert.equal(page.element("confirm").hidden, true);
+    });
+  }
+}
+
+test("the extension wallet treats ambiguous verdicts and a 429 after an unclear answer as unknown", async () => {
+  const outcomes = ["already_in_pool_no_id", "other_hash_accepted", 429, "already_in_pool"];
+  const page = await walletPage((count) => outcomes[count - 1]);
+  await page.review();
+  for (let i = 0; i < 3; i += 1) {
+    await page.press();
+    assert.match(page.status(), /may have received the transfer/, `step ${i + 1}: ${page.status()}`);
+    assert.equal(page.element("confirm").hidden, false);
+  }
+  await page.press();
+  assert.match(page.status(), /^Sent: /);
+  assert.equal(page.submitted.length, 4);
+  assert.equal(page.signCalls(), 1);
+  assert.equal(page.element("confirm").hidden, true);
+});
+
+test("a late Review in the extension wallet does not replace an open transfer", async () => {
+  const page = await walletPage((count) => (count === 1 ? "lost" : "already_in_pool"));
+  await page.review();
+  let release;
+  page.gate.fees = new Promise((resolve) => (release = resolve));
+  const late = page.review();
+  await page.press();
+  assert.equal(page.submitted.length, 0, "starting a new Review clears the previous confirmation");
+  release();
+  await late;
+  await page.press();
+  await page.press();
+  assert.equal(page.submitted.length, 2);
+  assert.equal(page.submitted[1].hex, page.submitted[0].hex);
 });

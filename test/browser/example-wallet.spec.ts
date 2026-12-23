@@ -1,9 +1,10 @@
 // The example wallet (examples/vite-react-wallet) as built, run in Chromium against a model of the
 // chain's node API (test/e2e/model-chain.mjs) that is served next to it, under the page policy the
 // build sets. The wallet's own components and the SDK's own build run; only the chain is a model.
-// The four behaviours here were wrong once: a confirmation that could show other fields than the
+// The behaviours here were wrong once: a confirmation that could show other fields than the
 // draft it signs, a late balance answer replacing a newer one, blocked site storage reported as a
-// network outage, and a sign-in whose website origin came from a text box.
+// network outage, a sign-in whose website origin came from a text box, and a send whose outcome
+// was unknown or already admitted, which could be made a second time as a new transfer.
 
 import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
@@ -148,6 +149,168 @@ test("the confirmation shows the draft that will be signed, and an edit after Re
   expect(shown).toContain(second);
   expect(shown).toContain("second memo");
   expect(shown).toContain("Send 11 ROOT");
+});
+
+/** Fills the form and asks for a review confirmation. */
+async function prepareReview(page: Page, amount: string): Promise<void> {
+  await page.getByLabel("To", { exact: true }).fill(addressOf(1));
+  await page.getByLabel("Amount (ROOT)").fill(amount);
+  await page.getByRole("button", { name: "Review" }).click();
+  await expect(page.locator(".notice", { hasText: "Sign and send" })).toContainText(`Send ${amount} ROOT`);
+}
+
+/** The raw signed hex strings and decoded ids submitted so far. */
+const submittedHex = (): string[] => held.submissions.map((body) => body.transactions[0]!.signed_transaction);
+const submittedIds = (): string[] => submittedHex().map((hex) => id.IdTransaction.decode(hex).id);
+
+test("a second press while the node answers sends nothing more", async ({ page }) => {
+  let release = (): void => {};
+  held.hook = async (path, _body, answer) => {
+    if (path === "/transaction/submit") await new Promise<void>((resolve) => (release = resolve));
+    return answer();
+  };
+  await open(page);
+  await prepareReview(page, "1");
+  const press = page.getByRole("button", { name: "Sign and send" });
+  await press.dblclick();
+  await expect.poll(() => held.submissions.length).toBe(1);
+  await expect(press).toBeDisabled();
+  await expect(page.getByLabel("Amount (ROOT)")).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Review" })).toBeDisabled();
+  await page.waitForTimeout(300);
+  release();
+  await expect(page.getByRole("status")).toContainText("Sent:");
+  expect(held.submissions).toHaveLength(1);
+  await expect(page.getByLabel("Amount (ROOT)")).toBeEnabled();
+});
+
+for (const { name, first } of [
+  { name: "a server error", first: { status: 503, text: JSON.stringify({ code: 6001, message: "unavailable", retriable: true }) } },
+  { name: "a proxy error page", first: { status: 502, text: "<html>Bad Gateway</html>" } },
+]) {
+  for (const { then, refusal, says } of [
+    { then: "already in pool", refusal: "already_in_pool", says: "Sent:" },
+    { then: "already confirmed", refusal: "already_confirmed", says: "Sent:" },
+    { then: "refused on retry", refusal: "bad_nonce", says: "may have received it before" },
+  ]) {
+    test(`${name} keeps the same signed transfer open, then ${then}`, async ({ page }) => {
+      held.hook = async (path, body, answer) => {
+        if (path !== "/transaction/submit") return answer();
+        if (held.submissions.length === 1) return first;
+        const hash = id.IdTransaction.decode(body.transactions[0].signed_transaction).id;
+        const reply = model.refusal(0, hash, refusal);
+        return { status: reply.status, text: JSON.stringify(reply.body) };
+      };
+      await open(page);
+      await prepareReview(page, "1");
+      const press = page.getByRole("button", { name: "Sign and send" });
+      await press.click();
+      await expect(page.getByRole("status")).toContainText("may have received the transfer");
+      await expect(page.getByRole("button", { name: "Review" })).toBeDisabled();
+      await expect(page.getByLabel("To", { exact: true })).toBeDisabled();
+      await expect(press).toBeEnabled();
+      await press.click();
+      await expect(page.getByRole("status")).toContainText(says);
+      await expect(press).toHaveCount(0);
+      expect(submittedIds()).toHaveLength(2);
+      expect(submittedIds()[1]).toBe(submittedIds()[0]);
+      expect(submittedHex()[1]).toBe(submittedHex()[0]);
+    });
+  }
+}
+
+test("an ambiguous submit verdict or a rate limit after an unclear answer stays open", async ({ page }) => {
+  held.hook = async (path, body, answer) => {
+    if (path !== "/transaction/submit") return answer();
+    const hash = id.IdTransaction.decode(body.transactions[0].signed_transaction).id;
+    if (held.submissions.length === 1) {
+      // already_in_pool without transaction_identifier leaves the outcome unknown.
+      return {
+        status: 422,
+        text: JSON.stringify({
+          accepted: [],
+          broadcast: [],
+          excess: [],
+          invalid: [{ index: 0, error: { code: 3000, message: "transaction_refused", retriable: false, details: { refusal: "already_in_pool" } } }],
+        }),
+      };
+    }
+    if (held.submissions.length === 2) {
+      // RateLimited on retry must not clear the open state or claim "could not be sent".
+      return { status: 429, text: JSON.stringify({ code: 5000, message: "rate_limited", retriable: true, details: { retry_after_seconds: 120 } }) };
+    }
+    const confirmed = model.refusal(0, hash, "already_confirmed");
+    return { status: confirmed.status, text: JSON.stringify(confirmed.body) };
+  };
+  await open(page);
+  await prepareReview(page, "1");
+  const press = page.getByRole("button", { name: "Sign and send" });
+  await press.click();
+  await expect(page.getByRole("status")).toContainText("may have received the transfer");
+  await expect(page.getByLabel("Amount (ROOT)")).toBeDisabled();
+  await press.click();
+  await expect(page.getByRole("status")).toContainText("may have received the transfer");
+  await expect(page.getByLabel("Amount (ROOT)")).toBeDisabled();
+  await press.click();
+  await expect(page.getByRole("status")).toContainText("Sent:");
+  expect(submittedHex()).toHaveLength(3);
+  expect(submittedHex()[1]).toBe(submittedHex()[0]);
+  expect(submittedHex()[2]).toBe(submittedHex()[0]);
+});
+
+test("clear errors below HTTP 500, rate limits, excess and refusals leave the form free", async ({ page }) => {
+  held.hook = async (path, body, answer) => {
+    if (path !== "/transaction/submit") return answer();
+    const hash = id.IdTransaction.decode(body.transactions[0].signed_transaction).id;
+    if (held.submissions.length === 1) {
+      return { status: 400, text: JSON.stringify({ code: 1000, message: "invalid_request", retriable: false }) };
+    }
+    if (held.submissions.length === 2) {
+      return { status: 429, text: JSON.stringify({ code: 5000, message: "rate_limited", retriable: true, details: { retry_after_seconds: 120 } }) };
+    }
+    if (held.submissions.length === 3) {
+      return { status: 422, text: JSON.stringify({ accepted: [], broadcast: [], excess: [{ transaction_identifier: { hash }, reason: "pool_full" }], invalid: [] }) };
+    }
+    const refused = model.refusal(0, hash, "fee_too_low");
+    return { status: refused.status, text: JSON.stringify(refused.body) };
+  };
+  await open(page);
+  await prepareReview(page, "1");
+  const press = page.getByRole("button", { name: "Sign and send" });
+  await press.click();
+  await expect(page.getByRole("status")).not.toContainText("may have received");
+  await expect(page.getByLabel("Amount (ROOT)")).toBeEnabled();
+  await press.click();
+  await expect(page.getByRole("status")).not.toContainText("may have received");
+  await expect(page.getByLabel("Amount (ROOT)")).toBeEnabled();
+  await press.click();
+  await expect(page.getByRole("status")).toHaveText("The node refused the transfer.");
+  await expect(page.getByLabel("Amount (ROOT)")).toBeEnabled();
+
+  await prepareReview(page, "2");
+  await press.click();
+  await expect(page.getByRole("status")).toHaveText("The node refused the transfer.");
+  await expect(page.getByLabel("Amount (ROOT)")).toBeEnabled();
+});
+
+test("an edit while Review waits on the node discards that confirmation", async ({ page }) => {
+  let release = (): void => {};
+  held.hook = async (path, _body, answer) => {
+    const real = await answer();
+    if (path === "/network/fees") await new Promise<void>((resolve) => (release = resolve));
+    return real;
+  };
+  await open(page);
+  await page.getByLabel("To", { exact: true }).fill(addressOf(1));
+  await page.getByLabel("Amount (ROOT)").fill("5");
+  const asked = page.waitForRequest((request) => request.url().endsWith("/network/fees"));
+  await page.getByRole("button", { name: "Review" }).click();
+  await asked;
+  await page.getByLabel("Amount (ROOT)").fill("11");
+  await page.waitForTimeout(200);
+  release();
+  await page.waitForTimeout(500);
+  await expect(page.getByRole("button", { name: "Sign and send" })).toHaveCount(0);
 });
 
 test("a balance answer that arrives late does not replace a newer one", async ({ page }) => {
