@@ -663,12 +663,32 @@ test("the snapshot of the indexer's pages is the text the vote library deseriali
   assert.equal(vote.evaluate(snapshot, "reliability").length, 2);
 });
 
+// Build a valid /validator/list entry matching a snapshot validator record.
+function relayValidatorEntry(validator, baseValidator, round, voteOffline) {
+  const entry = structuredClone(baseValidator);
+  entry.name = validator.name;
+  entry.address = validator.address;
+  entry.status = validator.status;
+  entry.registration_height = validator.registration_height;
+  entry.ranking = {
+    round,
+    ...(validator.rank === undefined ? {} : { rank: validator.rank }),
+    seated: validator.seated,
+    vote_weight: validator.vote_weight,
+    voters: validator.voters,
+  };
+  delete entry.vote_offline;
+  if (voteOffline !== undefined) entry.vote_offline = voteOffline;
+  return entry;
+}
+
 // A one-seat round with a waiting leader. The older snapshot reports the vote cutoff.
-// Read the relay's roster and both pages through the public, checked clients.
+// Read the relay's roster, validator list and both snapshot pages through the public, checked clients.
 async function rosterClients(api, profile, edit = () => {}) {
   const tip = json("network-status.answer.json");
   const roster = json("round-validators.answer.json");
   const both = json("indexer-validator-snapshot.two.answer.json");
+  const baseValidator = json("validator.answer.json").validator;
   const [leader, incumbent] = both.validators;
   Object.assign(incumbent, { status: "active", rank: 2 });
   Object.assign(roster.validators[0], { address: incumbent.address, name: incumbent.name });
@@ -679,12 +699,25 @@ async function rosterClients(api, profile, edit = () => {}) {
   tip.sync_status.current_index = tip.sync_status.target_index = both.block_identifier.index;
   const first = { ...both, validators: [leader], next_offset: 1 };
   const second = { ...both, validators: [incumbent] };
-  edit({ tip, roster, first, second, leader, incumbent });
+  const listPages = [
+    {
+      block_identifier: { ...both.block_identifier },
+      timestamp: both.timestamp,
+      validators: [
+        relayValidatorEntry(leader, baseValidator, tip.metadata.round, undefined),
+        relayValidatorEntry(incumbent, baseValidator, tip.metadata.round, undefined),
+      ],
+      total_count: 2,
+    },
+  ];
+  edit({ tip, roster, first, second, leader, incumbent, listPages });
+  // Keep default relay validator entries aligned with edits to leader/incumbent unless replaced.
   const reply = (answer) => ({ text: JSON.stringify(answer) });
   const { transport, sent } = indexerTransport({
     ...BASIC,
     "/network/status": reply(tip),
     "/round/validators": reply(roster),
+    "/validator/list": listPages.length === 1 ? reply(listPages[0]) : listPages.map(reply),
     "/validator/snapshot": [reply(first), reply(second)],
   });
   const indexer = await api.IdIndexer.connect(profile, BASE, { transport });
@@ -704,7 +737,13 @@ for (const [build, core, api, votes] of [["Node", sdk, id, vote], ["web", webSdk
   test(`${build} Maximum Rewards follows the checked roster while vote rank remains independent`, async () => {
     const profile = await initProfile();
     for (const rank of [2, undefined]) {
-      const { indexer, relay, sent, tip } = await rosterClients(api, profile, ({ incumbent }) => { incumbent.rank = rank; });
+      const { indexer, relay, sent, tip } = await rosterClients(api, profile, ({ incumbent, listPages }) => {
+        incumbent.rank = rank;
+        if (rank === undefined) {
+          delete listPages[0].validators[1].ranking.rank;
+          listPages[0].validators[1].ranking.seated = false;
+        }
+      });
       const snapshot = votes.VoteSnapshot.deserialize(await indexer.voteSnapshot(relay));
       const candidates = votes.evaluate(snapshot, "maximum-rewards");
       assert.equal(candidates.length, 2);
@@ -715,9 +754,74 @@ for (const [build, core, api, votes] of [["Node", sdk, id, vote], ["web", webSdk
         assert.equal(status.seated, seated);
         assert.equal(candidate.shortfalls.some((item) => item.kind === "not-seated"), !seated);
       }
+      // Older relay that does not send vote_offline leaves voteOffline out of every record.
+      for (const record of snapshot.records) assert.equal("voteOffline" in record, false);
       const reads = sent.filter(({ path }) => path === "/validator/snapshot");
       assert.equal(reads.length, 2);
       for (const read of reads) assert.deepEqual(JSON.parse(read.body).block_identifier, tip.current_block_identifier);
+    }
+  });
+
+  test(`${build} voteSnapshot fills voteOffline from paged /validator/list at the same block and flags offline validators`, async () => {
+    const profile = await initProfile();
+    const { indexer, relay, sent } = await rosterClients(api, profile, ({ listPages }) => {
+      const [firstVal, secondVal] = listPages[0].validators;
+      firstVal.vote_offline = false;
+      secondVal.vote_offline = true;
+      listPages.splice(
+        0,
+        1,
+        { ...listPages[0], validators: [firstVal], total_count: 2, next_offset: 1 },
+        { ...listPages[0], validators: [secondVal], total_count: 2 },
+      );
+    });
+    const text = await indexer.voteSnapshot(relay);
+    const snapshot = votes.VoteSnapshot.deserialize(text);
+    const listReads = sent.filter(({ path }) => path === "/validator/list");
+    assert.equal(listReads.length, 2);
+    assert.deepEqual(listReads.map((r) => JSON.parse(r.body).offset), [0, 1]);
+    assert.equal(snapshot.records[0].voteOffline, false);
+    assert.equal(snapshot.records[1].voteOffline, true);
+
+    const evaluated = votes.evaluate(snapshot, "maximum-rewards");
+    assert.equal(evaluated[1].eligible, false);
+    assert.ok(evaluated[1].shortfalls.some((s) => s.kind === "offline"));
+    assert.ok(!evaluated[0].shortfalls.some((s) => s.kind === "offline"));
+
+    const findings = votes.check(
+      { mode: "diversity", entries: [{ validator: snapshot.records[1].name, source: "holder", step: 1 }] },
+      snapshot,
+    );
+    assert.equal(findings[0].stillMeets, false);
+    assert.deepEqual(findings[0].shortfalls.map((s) => s.kind), ["offline"]);
+  });
+
+  test(`${build} voteSnapshot leaves voteOffline out when relay omits it and rejects a moved tip on /validator/list`, async () => {
+    const profile = await initProfile();
+    const { indexer, relay } = await rosterClients(api, profile);
+    const parsed = JSON.parse(await indexer.voteSnapshot(relay));
+    assert.ok(parsed.records.every((record) => !("voteOffline" in record)));
+
+    for (const edit of [
+      ({ listPages }) => { listPages[0].block_identifier.hash = "f".repeat(64); },
+      ({ listPages }) => { listPages[0].block_identifier.index += 1; },
+      ({ listPages }) => { listPages[0].timestamp += 1000; },
+      ({ listPages }) => {
+        const [a, b] = listPages[0].validators;
+        listPages.splice(
+          0,
+          1,
+          { ...listPages[0], validators: [a], total_count: 2, next_offset: 1 },
+          { ...listPages[0], block_identifier: { ...listPages[0].block_identifier, hash: "f".repeat(64) }, validators: [b], total_count: 2 },
+        );
+      },
+      ({ listPages }) => {
+        listPages[0].validators = [listPages[0].validators[0]];
+        listPages[0].total_count = 1;
+      },
+    ]) {
+      const { indexer: idx, relay: rel } = await rosterClients(api, profile, edit);
+      await assert.rejects(idx.voteSnapshot(rel), (error) => error instanceof api.SnapshotPages, String(edit));
     }
   });
 
@@ -874,4 +978,86 @@ test("a refresh and retry are reserved for the exact history refusal on a histor
     });
     assert.deepEqual(fake.sent.slice(3).map((r) => r.path === route ? "read" : "options"), expected);
   }
+});
+
+test("indexer answers keep new and future received kinds, extended status/rounds/snapshot fields, and optional page defaults", async () => {
+  const ALICE = "tice1wehryftvx7hd6wgmx846x6u562f4gq6lzeupy0uxvnasz0rnkujqg27fry";
+  const BOB = "tice17x0z0jclrp5znws7xhsf032pxxqg00r8dgqamx6jnex38kgd4p3q4tq3v5";
+  const { transport } = indexerTransport(BASIC);
+  const indexer = await id.IdIndexer.connect(pinned(), BASE, { transport });
+  const session = indexer.session;
+
+  // All five new received kinds are accepted in requests, and future kinds pass through on decode.
+  const allNewKinds = ["asset_create", "time_lock_claim", "htlc_claim", "htlc_refund", "swap"];
+  const receivedCall = session.prepare("accountReceived", { address: ALICE, kinds: allNewKinds, page: { limit: 5 } });
+  const receivedReq = JSON.parse(receivedCall.request.body);
+  assert.deepEqual(receivedReq.kinds, allNewKinds);
+  assert.equal(receivedReq.offset, 0);
+  assert.equal(receivedReq.limit, 5);
+  const baseReceived = json("indexer-account-received.answer.json");
+  const templateRow = {
+    ...baseReceived.rows[0],
+    block_identifier: baseReceived.block_identifier,
+    timestamp: baseReceived.timestamp,
+  };
+  const knownAnswer = {
+    ...baseReceived,
+    rows: [
+      { ...templateRow, index: 1, kind: "swap", sender: BOB },
+      { ...templateRow, index: 0, kind: "asset_create", sender: BOB },
+    ],
+    total_count: 2,
+  };
+  assert.deepEqual(receivedCall.decode({ status: 200, body: JSON.stringify(knownAnswer) }).rows.map((r) => r.kind), ["swap", "asset_create"]);
+
+  const unfilteredCall = session.prepare("accountReceived", { address: ALICE });
+  const futureAnswer = {
+    ...baseReceived,
+    rows: [{ ...templateRow, kind: "future_credit" }],
+    total_count: 1,
+  };
+  assert.equal(unfilteredCall.decode({ status: 200, body: JSON.stringify(futureAnswer) }).rows[0].kind, "future_credit");
+
+  // Indexer status release stamp.
+  const statusWithRelease = { ...json("indexer-status.answer.json"), release: "v0.1.0-rc1" };
+  const acceptedStatus = session.acceptStatus({ status: 200, body: JSON.stringify(statusWithRelease) });
+  assert.equal(acceptedStatus.release, "v0.1.0-rc1");
+
+  // validatorRounds extended fields: within_cutoff, ranking_rank, consensus_key_id.
+  const roundsAnswer = json("indexer-validator-rounds.answer.json");
+  roundsAnswer.rounds[0].within_cutoff = true;
+  roundsAnswer.rounds[0].ranking_rank = 1;
+  roundsAnswer.rounds[0].consensus_key_id = "54ac0ee49966bc85a11d9ee2db27af5188b641448317a3ed0b851bae8b8e01d2";
+  const decodedRounds = session.prepare("validatorRounds", { validator: { name: "exampleval" } }).decode({ status: 200, body: JSON.stringify(roundsAnswer) });
+  assert.equal(decodedRounds.rounds[0].within_cutoff, true);
+  assert.equal(decodedRounds.rounds[0].ranking_rank, 1);
+  assert.equal(decodedRounds.rounds[0].consensus_key_id, roundsAnswer.rounds[0].consensus_key_id);
+
+  // validatorSnapshot resignation details.
+  const snapAnswer = json("indexer-validator-snapshot.answer.json");
+  snapAnswer.validators[0].status = "resigned_temporary";
+  snapAnswer.validators[0].seated = false;
+  delete snapAnswer.validators[0].rank;
+  snapAnswer.validators[0].resignation = {
+    reason: "inactivity",
+    height: 10,
+    last_inactive_round: 2,
+    earliest_revoke_height: null,
+  };
+  const decodedSnap = session.prepare("validatorSnapshot", {}).decode({ status: 200, body: JSON.stringify(snapAnswer) });
+  assert.deepEqual(decodedSnap.validators[0].resignation, snapAnswer.validators[0].resignation);
+
+  // Optional page defaults in indexer prepare and nextPage.
+  const p1 = JSON.parse(session.prepare("searchBlocks", { page: { offset: 10 } }).request.body);
+  assert.deepEqual([p1.offset, p1.limit], [10, 100]);
+  const p2 = JSON.parse(session.prepare("searchBlocks", { page: { limit: 7 } }).request.body);
+  assert.deepEqual([p2.offset, p2.limit], [0, 7]);
+  const p3 = JSON.parse(session.prepare("searchBlocks", { page: {} }).request.body);
+  assert.deepEqual([p3.offset, p3.limit], [0, 100]);
+  assert.throws(() => session.prepare("searchBlocks", { page: { limit: 0 } }), (error) => error.code === "InvalidRequest");
+
+  assert.deepEqual(id.nextPage({ total_count: 50, next_offset: 20 }, { offset: 10 }), { offset: 20, limit: 100 });
+  assert.deepEqual(id.nextPage({ total_count: 50, next_offset: 7 }, { limit: 7 }), { offset: 7, limit: 7 });
+  assert.deepEqual(id.nextPage({ total_count: 50, next_offset: 100 }, {}), { offset: 100, limit: 100 });
+  assert.throws(() => id.nextPage({ total_count: 50, next_offset: 10 }, { limit: 0 }), (error) => error.code === "InvalidRequest");
 });

@@ -14,13 +14,13 @@ Every function is a pure function of its arguments: no I/O, no clock, no floatin
 | Support Newcomers | `support-newcomers` | The last 10 seats and the 20 ranks below the cutoff, registered for 7 days, complete declarations, no penalty ever; at most two picks per declared operator | Higher nearer the cutoff |
 | Manual | | The holder's own choice | `split` and `validateVote` only |
 
-When a mode has fewer eligible validators than the picks asked for, the rest comes from Diversity's pool, and the selection says so. Draws are seeded per account, so holders who choose the same mode do not all vote for the same validators.
+When a mode has fewer eligible validators than the picks asked for, the rest comes from Diversity's pool, and the selection says so. Every mode also excludes validators that have resigned or whose node the relay reports offline (`voteOffline: true`). Draws are seeded per account, so holders who choose the same mode do not all vote for the same validators.
 
 ## A snapshot of the validators
 
-For a live selection, call `await indexer.voteSnapshot(relay)` with a checked [indexer and relay](id.md) on the same chain. Pass the returned text to `VoteSnapshot.deserialize`. At a tip that ends its round on a by-height network, the relay already reports the next round's roster (`first_height` one above the tip and zero blocks produced), and `voteSnapshot` accepts it. Each validator keeps its vote rank even when a higher-ranked entrant is waiting or an incumbent holds a seat without a rank. If the read fails, show seat status as unavailable and retry the entire read before recommending validators.
+For a live selection, call `await indexer.voteSnapshot(relay)` with a checked [indexer and relay](id.md) on the same chain. Pass the returned text to `VoteSnapshot.deserialize`. `voteSnapshot` reads the relay's current round roster (`/round/validators`) and full validator list (`/validator/list`) at the same block as the indexer's `/validator/snapshot` pages, checking that the tip did not move between reads. When the relay reports `vote_offline` on `/validator/list`, `voteSnapshot` copies it onto each record as `voteOffline`; a relay that does not send `vote_offline` leaves `voteOffline` out. At a tip that ends its round on a by-height network, the relay already reports the next round's roster (`first_height` one above the tip and zero blocks produced), and `voteSnapshot` accepts it. Each validator keeps its vote rank even when a higher-ranked entrant is waiting or an incumbent holds a seat without a rank. If the read fails, show seat status as unavailable and retry the entire read before recommending validators.
 
-The lower-level `voteSnapshotFromIndexer(pages)` accepts a complete set of checked pages and uses their seat flags directly. Use it only with roster-based snapshots. Older indexers report the rank cutoff. The relay check corrects current membership only. Historical seat time and payouts still come from the indexer.
+The lower-level `voteSnapshotFromIndexer(pages)` accepts a complete set of checked pages and uses their seat flags directly, without calling the relay (so records have no `voteOffline`). Use it only with roster-based snapshots when you do not need relay liveness checks. Older indexers report the rank cutoff. The relay check corrects current membership and live offline status only. Historical seat time and payouts still come from the indexer.
 
 <!-- sample: verified 0.1.0 -->
 ```ts
@@ -73,7 +73,7 @@ for (const pick of selection.entries) {
 Heights, days since registration, vote weights, payouts and draw weights are `bigint`; every other value is a `number`. Offer "Draw again" by selecting again with `draw` one higher. 
 ### Signing the vote
 
-The selection's vote is an ordinary vote: pass `selection.vote` to the vote builder of `IdBuilder` ([the ID page](id.md)), show the draft's summary, and sign what the holder reviewed. A node refuses a vote that names a validator which has not resigned and whose node it has not seen running in the last rounds: a validator registered without a node, or whose node stopped, is left out of the indexer's snapshot, so no selection names it.
+The selection's vote is an ordinary vote: pass `selection.vote` to the vote builder of `IdBuilder` ([the ID page](id.md)), show the draft's summary, and sign what the holder reviewed. A node refuses a vote that names a validator which has not resigned and whose node it has not seen running in the last rounds. Every registered validator stays in the indexer's snapshot (so `voterOf` still recognizes its account as a validator that may not vote), while the relay reports offline validators with `vote_offline: true` on `/validator` and `/validator/list`. `indexer.voteSnapshot(relay)` carries that flag into `record.voteOffline` (leaving it out when an older relay does not send it), and every selection mode excludes validators with `voteOffline: true`, reporting them with the `offline` shortfall (resignation takes precedence when a validator is also resigned).
 
 ## Checking a vote later
 
@@ -91,7 +91,7 @@ for (const finding of findings.filter((each) => !each.stillMeets)) {
 }
 ```
 
-A pick from the mode is judged by the mode, a top-up by Diversity. A validator the holder put in by hand (`source: "holder"`) is judged only by whether it is still in the snapshot and has not resigned. A pick missing from the newer snapshot is reported as "No longer among the validators a vote can name": it is no longer registered, or a node would refuse a vote naming it now.
+A pick from the mode is judged by the mode, a top-up by Diversity. A validator the holder put in by hand (`source: "holder"`) is judged by whether it is still in the snapshot, has not resigned, and is not marked `voteOffline: true` (`offline` shortfall). A pick missing from the newer snapshot is reported as "No longer among the validators a vote can name": it is no longer registered, or a node would refuse a vote naming it now.
 
 ## Manual voting
 

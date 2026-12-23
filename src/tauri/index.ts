@@ -30,6 +30,7 @@ export {
   type NetworkProfile,
   type PresetEndpoint,
   type ProfileSource,
+  type TauriProfileSource,
 } from "./profiles.js";
 
 export { Mnemonic, type AccountOptions, type PhraseCheck, type PhraseProblem } from "./keys.js";

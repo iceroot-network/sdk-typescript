@@ -24,7 +24,16 @@ import { IceRootError, InvalidArgument, NodeUnavailable } from "./errors.js";
 import { IdCall, bodyBytes, pairsJson, prepareIdCall, responseOf, sendIdCall, type IdRequest, type IdResponse } from "./id-call.js";
 import { EventStreamError, SnapshotPages, WrongChain } from "./id-errors.js";
 import type { IdTransactionView } from "./id-finality.js";
-import type { BlockIdentifier, IdBlockQuery, IdConfiguration, IdOperations, IdPage, IdPin, IdRelay } from "./id.js";
+import type {
+  BlockIdentifier,
+  IdBlockQuery,
+  IdConfiguration,
+  IdOperations,
+  IdPage,
+  IdPin,
+  IdRelay,
+  IdValidatorResignation,
+} from "./id.js";
 import { parse } from "./internal/bindings.js";
 import { errorFromCode } from "./internal/error-codes.js";
 import { idCall, type IdIndexerSessionHandle, type IdIndexerStreamHandle } from "./internal/id-bindings.js";
@@ -42,8 +51,17 @@ export type IdHeight = number | bigint | string;
 /** A validator named by its name or by its address. */
 export type IdValidatorSelector = { readonly name: string } | { readonly address: string };
 
-/** The kinds of row of the table of what an account received. */
-export type IdReceivedKind = "issue" | "transfer" | "donation" | "reward";
+/** The known kinds of row of the table of what an account received. Answers may also carry kinds a later release adds. */
+export type IdReceivedKind =
+  | "issue"
+  | "transfer"
+  | "donation"
+  | "reward"
+  | "asset_create"
+  | "time_lock_claim"
+  | "htlc_claim"
+  | "htlc_refund"
+  | "swap";
 
 /** The fields every list answer of the indexer begins with: the block it was read at. */
 export interface IndexerStamp {
@@ -90,6 +108,8 @@ export interface IdIndexerStatus {
   /** The two history cursors when sealing is configured. */
   readonly sealing?: { readonly primary_cursor: number; readonly index_cursor: number; readonly lag: number };
   readonly software_version: string;
+  /** The indexer's exact build stamp, when stamped. */
+  readonly release?: string;
 }
 
 /** The answer of `searchTransactions`. */
@@ -165,7 +185,8 @@ export interface IdReceivedTable extends IndexerStamp, IndexerPaging {
     readonly timestamp: number;
     readonly transaction_identifier?: { readonly hash: Hex };
     readonly index: number;
-    readonly kind: IdReceivedKind | string;
+    /** The row kind (`IdReceivedKind`, or a kind a later release adds). */
+    readonly kind: IdReceivedKind | (string & {});
     readonly address: string;
     readonly sender?: string;
     readonly amount: IndexerAmount;
@@ -200,9 +221,16 @@ export interface IdValidatorRounds extends IndexerStamp, IndexerPaging {
     readonly snapshot_time_ms: number;
     readonly snapshot_time_seconds: number;
     readonly rank: number;
+    /** Whether the active rank was within the seat cutoff; absent on older indexers, where `seated` carries the same meaning. */
+    readonly within_cutoff?: boolean;
+    /** Deprecated alias for `within_cutoff`: whether the active rank was within the seat cutoff. */
     readonly seated: boolean;
     readonly vote_weight: string;
     readonly voters: number;
+    /** On a chain that counts rounds by slot: a copy of `rank`; absent on a chain that counts by height. */
+    readonly ranking_rank?: number;
+    /** On a chain that counts rounds by slot, and only when the validator held a seat: the id of the consensus key of its seat for the round. */
+    readonly consensus_key_id?: Hex;
   }[];
 }
 
@@ -312,6 +340,8 @@ export interface IndexerSnapshotValidator {
   readonly name: string;
   readonly address: string;
   readonly status: "active" | "resigned_temporary" | "resigned_permanent" | string;
+  /** Details of an automatic temporary resignation while it stands. */
+  readonly resignation?: IdValidatorResignation;
   readonly registration_height: number;
   readonly rank?: number;
   readonly seated: boolean;
@@ -805,9 +835,10 @@ export function nameFacts(answer: object | string, blockTimeSeconds?: number): I
 
 /**
  * The page after a paged `answer`, given the `page` that asked for it (none for a call without
- * one): `null` when the list ends. `InvalidRequest` when the node's paging does not reach the
- * rest, `InvalidArgument` for an answer without `total_count` or a `next_offset` that does not
- * move forward.
+ * one; omitted `offset` defaults to `0` and omitted `limit` defaults to `100`): `null` when the
+ * list ends. `InvalidRequest` when the node's paging does not reach the rest or when an explicit
+ * `limit` of `0` is passed, `InvalidArgument` for an answer without `total_count` or a
+ * `next_offset` that does not move forward.
  */
 export function nextPage(answer: object | string, asked?: IdPage): { readonly offset: number; readonly limit: number } | null {
   const text = typeof answer === "string" ? answer : wire(answer);
@@ -945,12 +976,15 @@ export class IdIndexer {
   }
 
   /**
-   * Reads the current round from a checked relay and every snapshot page at that block. Returns
-   * the text for `VoteSnapshot.deserialize`. On a network whose rounds end by height, a tip that
-   * ends its round already reports the next round's roster (`first_height` at the tip plus one,
-   * zero blocks produced), which is accepted as the active roster at that tip. If the tip moves
-   * between reads, the roster is incomplete or a page is unavailable, withhold seat-based
-   * recommendations and retry the read. Window statistics still come from the indexer.
+   * Reads the current round roster and the full validator list from a checked relay and every
+   * snapshot page from this indexer at that same block. Returns the text for
+   * `VoteSnapshot.deserialize`. On a network whose rounds end by height, a tip that ends its round
+   * already reports the next round's roster (`first_height` at the tip plus one, zero blocks
+   * produced), which is accepted as the active roster at that tip. `voteOffline` is filled from
+   * the relay's `/validator/list` when the relay reports `vote_offline`, and omitted when it does
+   * not. If the tip moves between reads, the roster or validator list is incomplete or disagrees,
+   * or a page is unavailable, withhold seat-based recommendations and retry the read. Window
+   * statistics still come from the indexer.
    */
   async voteSnapshot(relay: IdRelay): Promise<string> {
     for (const [key, problem] of [
@@ -984,8 +1018,51 @@ export class IdIndexer {
       throw new SnapshotPages("the current roster is incomplete or repeats an address", { problem: "roster" });
     }
 
+    // Read every page of the relay's validator list at the same block as the roster so each
+    // validator's live `vote_offline` flag comes from the same tip.
+    const relayValidators = new Map<string, { readonly name: string; readonly voteOffline?: boolean }>();
+    let relayTotal: number | undefined;
+    let asked: IdPage | undefined;
+    for (;;) {
+      const listPage = await relay.request("validatorList", asked === undefined ? {} : { page: asked });
+      if (
+        listPage.block_identifier.index !== block.index ||
+        listPage.block_identifier.hash !== block.hash ||
+        listPage.timestamp !== tip.current_block_timestamp
+      ) {
+        throw new SnapshotPages("the validator list and relay status are from different tips", { problem: "mixed-pages" });
+      }
+      if (relayTotal === undefined) {
+        relayTotal = listPage.total_count;
+      } else if (listPage.total_count !== relayTotal) {
+        throw new SnapshotPages("the validator list pages disagree on total_count", { problem: "mixed-pages" });
+      }
+      for (const validator of listPage.validators) {
+        if (relayValidators.has(validator.address)) {
+          throw new SnapshotPages("the validator list repeats a validator", { problem: "roster" });
+        }
+        relayValidators.set(validator.address, {
+          name: validator.name,
+          ...(validator.vote_offline === undefined ? {} : { voteOffline: validator.vote_offline }),
+        });
+      }
+      const next = nextPage(listPage, asked);
+      if (next === null) {
+        break;
+      }
+      asked = next;
+    }
+    if (relayTotal !== undefined && relayValidators.size !== relayTotal) {
+      throw new SnapshotPages("the validator list is incomplete", {
+        problem: "incomplete",
+        held: relayValidators.size,
+        total: relayTotal,
+      });
+    }
+
     // The checked calls validate the block, paging, names and individual records. Match each
-    // seat exactly once by account, keeping the independent vote rank and window measurements.
+    // seat and validator exactly once by account, keeping the independent vote rank and window
+    // measurements.
     const pages: IdValidatorSnapshot[] = [];
     const seen = new Set<string>();
     for await (const page of this.pages("validatorSnapshot", { block })) {
@@ -994,7 +1071,13 @@ export class IdIndexer {
       }
       const validators = page.validators.map((validator) => {
         const { address, name } = validator;
-        if (seen.has(address) || (remaining.has(address) && remaining.get(address) !== name)) {
+        const live = relayValidators.get(address);
+        if (
+          seen.has(address) ||
+          (remaining.has(address) && remaining.get(address) !== name) ||
+          live === undefined ||
+          live.name !== name
+        ) {
           throw new SnapshotPages("the snapshot repeats or misidentifies a validator", { problem: "roster" });
         }
         seen.add(address);
@@ -1005,7 +1088,27 @@ export class IdIndexer {
     if (remaining.size !== 0) {
       throw new SnapshotPages("the snapshot is missing a seated validator", { problem: "roster" });
     }
-    return voteSnapshotFromIndexer(pages);
+    if (relayValidators.size !== seen.size) {
+      throw new SnapshotPages("the validator list and snapshot disagree on the validators", { problem: "roster" });
+    }
+    const text = voteSnapshotFromIndexer(pages);
+    let hasVoteOffline = false;
+    for (const live of relayValidators.values()) {
+      if (live.voteOffline !== undefined) {
+        hasVoteOffline = true;
+        break;
+      }
+    }
+    if (!hasVoteOffline) {
+      return text;
+    }
+    const snapshot = parse<{ records: Record<string, unknown>[] } & Record<string, unknown>>(text);
+    const records = snapshot.records.map((record) => {
+      const address = record["address"];
+      const live = typeof address === "string" ? relayValidators.get(address) : undefined;
+      return live?.voteOffline === undefined ? record : { ...record, voteOffline: live.voteOffline };
+    });
+    return JSON.stringify({ ...snapshot, records });
   }
 
   /**

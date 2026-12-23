@@ -22,7 +22,7 @@
 import { InvalidArgument } from "./errors.js";
 import type { IdRequest, IdResponse } from "./id-call.js";
 import { bodyBytes, pairsJson } from "./id-call.js";
-import type { BlockIdentifier, IdIndexerSession, IdSession } from "./id.js";
+import type { BlockIdentifier, IdCurrency, IdIndexerSession, IdSession } from "./id.js";
 import { IdEventStream, type IdStreamOutput } from "./id-indexer.js";
 import { parse } from "./internal/bindings.js";
 import { errorFromCode } from "./internal/error-codes.js";
@@ -164,11 +164,48 @@ export interface IdFinalityConfiguration extends IdFinalityStamp {
 // transaction in the pool, it is absent, and it is never read as `false`.
 
 
+/** The sync stage a node reports in `networkStatus`. A later release may add other stage names. */
+export type IdSyncStage = "idle" | "syncing" | "upgrade_required" | (string & {});
+
+/** The sync state of a node in `networkStatus`. */
+export interface IdSyncStatus {
+  /** The height of the last applied block. */
+  readonly current_index: number;
+  /** The highest height among connected peers; absent without a peer. */
+  readonly target_index?: number;
+  /** The stage (`idle`, `syncing`, `upgrade_required`, or a stage a later release adds). */
+  readonly stage: IdSyncStage;
+  /** True when the node's tip is current and it is not holding for an upgrade. */
+  readonly synced: boolean;
+}
+
+/** Per-asset totals of a transaction when the asset layer is in force, ordered by asset id. */
+export interface IdAssetTotal {
+  readonly currency: IdCurrency;
+  /** Units issued by an `ASSET_CREATE` (the new asset's total supply), a decimal string. */
+  readonly issued: string;
+  /** Units burned by a `BURN`, a decimal string. */
+  readonly burned: string;
+  /** Units exited by an `ASSET_EXIT`, a decimal string. */
+  readonly exited: string;
+  /** Units that left an account's balance for escrow or a swap, a decimal string. */
+  readonly outflow: string;
+  /** Units credited to an account by creation, claim, refund or swap, a decimal string. */
+  readonly inflow: string;
+}
+
 /** The answer of `networkStatus`; `metadata.finalized_height` is there on a network that enforces finality. */
 export interface IdStatusAnswer {
   readonly current_block_identifier: BlockIdentifier;
   readonly current_block_timestamp: number;
   readonly genesis_block_identifier: BlockIdentifier;
+  /** The node's sync state (`idle`, `syncing`, `upgrade_required`, or a stage a later release adds). */
+  readonly sync_status: IdSyncStatus;
+  /** The peers, when peer disclosure is switched on. */
+  readonly peers?: readonly {
+    readonly peer_id: Hex;
+    readonly metadata: Readonly<Record<string, unknown>>;
+  }[];
   readonly metadata: {
     readonly chain_id: number;
     readonly protocol_version: number;
@@ -200,6 +237,8 @@ export interface IdTransactionView {
     readonly carried_key?: Hex;
     /** Whether the block is at or below the finalized height; absent in the pool and on a network that does not enforce finality. */
     readonly finalized?: boolean;
+    /** Per-asset totals of this transaction, ordered by asset id, when the asset layer is in force; absent before activation. */
+    readonly asset_totals?: readonly IdAssetTotal[];
     readonly [member: string]: unknown;
   };
   readonly [member: string]: unknown;
