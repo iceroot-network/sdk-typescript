@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { IdWallet } from "../../dist/tauri/index.js";
+import { IdWallet, InvalidArgument, capabilitiesOf, profiles } from "../../dist/tauri/index.js";
 
 test("the wallet routes every draft and signature through the native plugin", async () => {
   const calls = [];
@@ -65,6 +65,75 @@ test("a burn of ROOT by asset name goes through the ROOT burn command, a native 
       ["id_draft_burn", { link: 1, key: 2, amount: "7", memo: "memo" }],
       ["id_draft_burn_asset", { link: 1, key: 2, asset, amount: "8", memo: undefined }],
     ]);
+  } finally {
+    globalThis.__TAURI_INTERNALS__ = original;
+  }
+});
+
+test("profile calls accept a saved profile id as well as a profile object", async () => {
+  const calls = [];
+  const original = globalThis.__TAURI_INTERNALS__;
+  const key = { key: 1, address: "tice1example", publicKey: "ab".repeat(32) };
+  const link = {
+    link: 2,
+    network: "devnet",
+    chainId: "27668",
+    genesisHash: "cd".repeat(32),
+    hrp: "tice",
+    token: { symbol: "ROOT", decimals: 18 },
+    pinned: true,
+  };
+  globalThis.__TAURI_INTERNALS__ = {
+    async invoke(command, args) {
+      const name = command.replace(/^plugin:iceroot\|/, "");
+      calls.push([name, args]);
+      if (name === "profile_capabilities") return ["transfer", "vote"];
+      if (name === "id_link_open") return link;
+      if (name === "id_key_from_phrase" || name === "id_key_unlock") return key;
+      throw new Error(`unexpected command: ${name}`);
+    },
+  };
+  try {
+    const devnet = profiles.idDevnet({ relays: ["http://127.0.0.1:4003/api"] });
+    const devnetJson = JSON.stringify(devnet);
+    const keystore = new Uint8Array([0x01, 0x02]);
+
+    const fromId = await capabilitiesOf("saved-devnet");
+    assert.equal(fromId.has("transfer"), true);
+    const fromProfile = await capabilitiesOf(devnet);
+    assert.equal(fromProfile.has("vote"), true);
+    await capabilitiesOf({ profile: devnet });
+
+    assert.deepEqual(await IdWallet.linkOpen("saved-devnet"), link);
+    assert.deepEqual(await IdWallet.linkOpen(devnet), link);
+    assert.deepEqual(await IdWallet.linkOpen({ profile: devnet }), link);
+
+    assert.deepEqual(await IdWallet.keyFromPhrase("saved-devnet", "phrase"), key);
+    assert.deepEqual(await IdWallet.keyFromPhrase(devnet, "phrase"), key);
+    assert.deepEqual(await IdWallet.keyUnlock("saved-devnet", keystore, "password"), key);
+    assert.deepEqual(await IdWallet.keyUnlock({ profile: devnet }, keystore, "password"), key);
+
+    assert.deepEqual(
+      calls.map(([name, args]) => [name, args.profile]),
+      [
+        ["profile_capabilities", "saved-devnet"],
+        ["profile_capabilities", devnetJson],
+        ["profile_capabilities", devnetJson],
+        ["id_link_open", "saved-devnet"],
+        ["id_link_open", devnetJson],
+        ["id_link_open", devnetJson],
+        ["id_key_from_phrase", "saved-devnet"],
+        ["id_key_from_phrase", devnetJson],
+        ["id_key_unlock", "saved-devnet"],
+        ["id_key_unlock", devnetJson],
+      ],
+    );
+
+    const secret = new Uint8Array([1, 2, 3, 4]);
+    await assert.rejects(() => IdWallet.keyFromPhrase(null, secret), InvalidArgument);
+    assert.deepEqual([...secret], [0, 0, 0, 0]);
+    await assert.rejects(() => capabilitiesOf(null), InvalidArgument);
+    await assert.rejects(() => IdWallet.linkOpen([]), InvalidArgument);
   } finally {
     globalThis.__TAURI_INTERNALS__ = original;
   }

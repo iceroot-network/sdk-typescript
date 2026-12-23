@@ -14,10 +14,10 @@ import type {
 } from "../id.js";
 import { decimal, ROOT_ASSET, U32, U8, uint, wire } from "../internal/id-wire.js";
 import { pathNumber } from "../internal/key-args.js";
-import { profileOf, type ProfileSource } from "../profiles.js";
 import type { KeystoreData } from "../keystore.js";
 import { invoke, withSecrets } from "./invoke.js";
 import { keystoreHex } from "./keys.js";
+import { profileJson, type TauriProfileSource } from "./profiles.js";
 
 /** A key held by the plugin and its public identity. */
 export interface IdWalletKey {
@@ -81,23 +81,23 @@ function timeLockEntries(entries: readonly IdTimeLockEntry[]): string {
 
 /** Builds, previews and signs through the plugin's held handles. */
 export const IdWallet = {
-  /** Derives a held key from a recovery phrase. */
-  keyFromPhrase(profile: ProfileSource, phrase: string | Uint8Array, path: KeyPath = {}): Promise<IdWalletKey> {
+  /** Derives a held key from a recovery phrase for `profile` (a profile object, or a saved profile id). */
+  keyFromPhrase(profile: TauriProfileSource, phrase: string | Uint8Array, path: KeyPath = {}): Promise<IdWalletKey> {
     return withSecrets([phrase], "a recovery phrase", ([bytes]) =>
-      invoke("id_key_from_phrase", { profile: wire(profileOf(profile)), phrase: bytes, ...keyPath(path) }),
+      invoke("id_key_from_phrase", { profile: profileJson(profile), phrase: bytes, ...keyPath(path) }),
     );
   },
 
-  /** Opens a keystore and derives a held key. */
+  /** Opens a keystore and derives a held key for `profile` (a profile object, or a saved profile id). */
   async keyUnlock(
-    profile: ProfileSource,
+    profile: TauriProfileSource,
     keystore: KeystoreData,
     password: string | Uint8Array,
     path: KeyPath & { readonly maxMemoryKib?: number } = {},
   ): Promise<IdWalletKey> {
     return withSecrets([password], "a keystore password", async ([bytes]) =>
       invoke("id_key_unlock", {
-        profile: wire(profileOf(profile)),
+        profile: profileJson(profile),
         keystore: await keystoreHex(keystore),
         password: bytes,
         maxMemoryKib: path.maxMemoryKib,
@@ -114,8 +114,9 @@ export const IdWallet = {
     return invoke("wallet_lock");
   },
 
-  linkOpen(profile: ProfileSource): Promise<IdWalletLink> {
-    return invoke("id_link_open", { profile: wire(profileOf(profile)) });
+  /** Opens a checked relay link for `profile` (a profile object, or a saved profile id). */
+  async linkOpen(profile: TauriProfileSource): Promise<IdWalletLink> {
+    return invoke("id_link_open", { profile: profileJson(profile) });
   },
 
   linkClose(link: number): Promise<void> {
