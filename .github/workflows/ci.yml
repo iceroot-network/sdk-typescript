@@ -15,7 +15,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  SDK_RUST_REV: 67ab1fa4ed248c7358f752e334bf873299c8cb31
+  SDK_RUST_REV: 2bc6a610d31d9cf60a8ac18d3cd93293c0d4f2f2
 
 jobs:
   production-merge:
