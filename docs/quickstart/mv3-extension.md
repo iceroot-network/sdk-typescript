@@ -253,5 +253,5 @@ Replace `https://api-devnet.iceroot.com` with your devnet's origin; the relay mu
 ## What to notice
 
 - The recovery phrase goes to the sandbox with the description and is used there only; the page's own use (the sender's address) releases its key at once. A real extension keeps the phrase in the keystore and unlocks it in the sandbox.
-- The sandbox builds the draft again and compares the id and the signing payload, so a compromised wallet page cannot get it to sign a transaction the holder did not review.
+- The sandbox builds the draft again and signs only if the id and the signing payload are the ones it was given, so a mistake between the two pages is found. It does not protect against a wallet page that was taken over, because that page chooses what is described. For that protection the sandbox has to show the transfer from its own draft, take the holder's confirmation itself, and unlock the key without the wallet page.
 - The sandbox has no network: even a bug there cannot send a key out.
