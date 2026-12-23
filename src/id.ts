@@ -1214,9 +1214,10 @@ export class IdBuilder {
    * `BURN` of `amount` base units of `asset` (its id, 64 lowercase hex digits; `"ROOT"` is the ROOT
    * burn, the same as {@link IdBuilder.burn}): the units leave the supply for good. To take them to
    * another chain use {@link IdBuilder.assetExit}. The fee of a burn of a native asset is the
-   * ordinary one, in ROOT; it needs the asset release ({@link IdBuilder.withRelayMilestone}). A burn
-   * of ROOT under the network's minimum is refused (`BuildRefused`, problem `burn-below-minimum`)
-   * once the builder knows the milestone.
+   * ordinary one, in ROOT; it needs the asset release (the option `assets`, or
+   * {@link IdBuilder.withRelayMilestone}), and before it the refusal is `BuildRefused` with the
+   * problem `asset_not_accepted`. A burn of ROOT under the network's minimum is refused
+   * (`BuildRefused`, problem `burn-below-minimum`) once the builder knows the milestone.
    */
   burnAsset(asset: string, amount: bigint): IdDraft {
     if (asset === ROOT_ASSET) {

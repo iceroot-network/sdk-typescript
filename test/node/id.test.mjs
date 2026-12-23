@@ -112,6 +112,22 @@ test("an asset transfer requires the asset release", () => {
   );
 });
 
+test("an asset burn requires the asset release", () => {
+  const { asset, chain, sender, fees } = assetTransferVector();
+  const builder = id.IdBuilder.create(chain, fees, sender, 2n);
+  assert.throws(
+    () => builder.burnAsset(asset, 5n),
+    (error) =>
+      error instanceof id.BuildRefused &&
+      error.code === "BuildRefused" &&
+      error.details.problem === "asset_not_accepted" &&
+      error.problem === "asset_not_accepted" &&
+      error.refusal.problem === "asset_not_accepted",
+  );
+  assert.equal(builder.burnAsset("ROOT", 5n).id, builder.burn(5n).id);
+  assert.equal(builder.burnAsset("0".repeat(64), 5n).id, builder.burn(5n).id);
+});
+
 test("an asset transfer encodes the frozen core's two-recipient body", () => {
   const { vector, asset, chain, sender, outputs, fees } = assetTransferVector();
   const draft = id.IdBuilder.create(chain, fees, sender, 2n, { assets: true }).transferAsset(asset, outputs);

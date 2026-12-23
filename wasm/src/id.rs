@@ -26,6 +26,28 @@ fn hrp(text: &str) -> Result<Hrp> {
     shared::parse_hrp(text)
 }
 
+/// Rewrites a pre-release `asset_not_accepted` builder refusal so `details.problem` names it.
+fn asset_not_accepted(error: BindingError) -> BindingError {
+    if error.code() == "BuildRefused"
+        && error
+            .details()
+            .get("reason")
+            .and_then(serde_json::Value::as_str)
+            == Some("asset_not_accepted")
+    {
+        BindingError::with_details(
+            error.code(),
+            error.message(),
+            serde_json::json!({
+                "problem": "asset_not_accepted",
+                "reason": "asset_not_accepted",
+            }),
+        )
+    } else {
+        error
+    }
+}
+
 /// An ML-DSA-65 key whose secret is held in WebAssembly memory: the account at a path of a
 /// recovery phrase, or the key of a 32-byte seed (a validator's consensus or node key, a second
 /// key, a multisig member). JavaScript receives public keys, addresses and signatures only.
@@ -339,26 +361,7 @@ impl IdBuilder {
         self.builder
             .transfer_asset(asset, outputs)
             .map(IdDraft::of)
-            .map_err(|error| {
-                if error.code() == "BuildRefused"
-                    && error
-                        .details()
-                        .get("reason")
-                        .and_then(serde_json::Value::as_str)
-                        == Some("asset_not_accepted")
-                {
-                    BindingError::with_details(
-                        error.code(),
-                        error.message(),
-                        serde_json::json!({
-                            "problem": "asset_not_accepted",
-                            "reason": "asset_not_accepted",
-                        }),
-                    )
-                } else {
-                    error
-                }
-            })
+            .map_err(asset_not_accepted)
     }
 
     /// The same builder with what the milestone of the relay's checked configuration says: the
@@ -474,9 +477,15 @@ impl IdBuilder {
 
     /// `BURN` of `amount` (a decimal string of base units) of `asset` (its id, 64 hexadecimal
     /// digits; the ROOT burn is [`IdBuilder::burn`], which the TypeScript wrapper uses for `ROOT`).
+    /// Another asset than ROOT is built only under the asset release (the option `assets`, or
+    /// [`IdBuilder::with_relay_milestone`]); before it the refusal is `BuildRefused` with the
+    /// problem `asset_not_accepted`.
     #[wasm_bindgen(js_name = burnAsset)]
     pub fn burn_asset(&self, asset: &str, amount: &str) -> Result<IdDraft> {
-        self.builder.burn_asset(asset, amount).map(IdDraft::of)
+        self.builder
+            .burn_asset(asset, amount)
+            .map(IdDraft::of)
+            .map_err(asset_not_accepted)
     }
 
     /// `ASSET_CREATE`: `spec` is JSON `{ name, symbol, decimals, supply, metadata?, distribution? }`.
