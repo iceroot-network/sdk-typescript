@@ -250,7 +250,7 @@ export function errorFromCode(code: string, rawMessage: string, rawDetails: Erro
     case "RandomnessUnavailable":
       return new RandomnessUnavailable(message);
     case "KeyReleased":
-      return new KeyReleased(message);
+      return new KeyReleased(message, details);
     default: {
       const Class = PLAIN[code];
       // A code this wrapper does not know yet keeps its name on the base class.

@@ -2059,14 +2059,20 @@ export interface IdAccountDetails extends IdAnswerStamp {
   readonly ever_validator: boolean;
 }
 
-/** The answer of `/transaction/submit`. */
+/**
+ * The answer of `/transaction/submit`.
+ *
+ * `already_in_pool` and `already_confirmed` in `invalid` (when `transaction_identifier.hash` matches
+ * the submitted transaction's id) mean this transaction was sent before, not that it was refused.
+ */
 export interface IdSubmitAnswer {
   readonly accepted: readonly { readonly hash: Hex }[];
   readonly broadcast: readonly { readonly hash: Hex }[];
   readonly excess: readonly { readonly transaction_identifier: { readonly hash: Hex }; readonly reason: string }[];
   readonly invalid: readonly {
     readonly index: number;
-    readonly transaction_identifier: { readonly hash: Hex };
+    /** Present when the node could decode the transaction; absent for unreadable bytes. */
+    readonly transaction_identifier?: { readonly hash: Hex };
     readonly error: {
       readonly code: number;
       readonly message: string;

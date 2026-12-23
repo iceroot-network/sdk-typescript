@@ -17,10 +17,38 @@
 // devnet: it creates an asset with the symbol TSTX. It prints one line per step and exits 1 if a
 // step fails. Nothing secret is printed.
 
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
+/** Classifies a single-transaction `/transaction/submit` answer for `txId`. */
+export function submitVerdict(answer, txId) {
+  if (answer.accepted.some((entry) => entry.hash === txId)) return { kind: "sent" };
+  const excess = answer.excess.find((entry) => entry.transaction_identifier.hash === txId);
+  if (excess) return { kind: "refused", detail: JSON.stringify(excess) };
+  const invalid = answer.invalid.find((entry) => entry.index === 0);
+  if (!invalid) return { kind: "unknown", detail: `no verdict for ${txId}` };
+  const refusal = invalid.error.details?.refusal;
+  const hash = invalid.transaction_identifier?.hash;
+  if (refusal === "already_in_pool" || refusal === "already_confirmed") {
+    return hash === txId ? { kind: "sent" } : { kind: "unknown", detail: `${refusal} without matching transaction id` };
+  }
+  if (hash === undefined || hash === txId) {
+    return { kind: "refused", detail: JSON.stringify(invalid.error.details ?? invalid.error) };
+  }
+  return { kind: "unknown", detail: `verdict named another transaction (${hash})` };
+}
+
+function isMain() {
+  if (process.argv[1] === undefined) return false;
+  try {
+    return pathToFileURL(realpathSync(resolve(process.argv[1]))).href === import.meta.url;
+  } catch {
+    return pathToFileURL(resolve(process.argv[1])).href === import.meta.url;
+  }
+}
+
+async function main() {
 const BUILD = process.env["ICEROOT_LIVE_BUILD"] ?? "node";
 if (BUILD !== "node" && BUILD !== "web") {
   console.error("asset-release: ICEROOT_LIVE_BUILD is node or web");
@@ -76,9 +104,19 @@ async function send(label, draft, signers, address) {
   const before = BigInt((await relay.request("accountDetails", { address })).nonce);
   const preview = draft.preview(HRP, Array.isArray(signers) ? signers[0][1] : signers);
   const transaction = draft.sign(signers);
-  const answer = await relay.request("submit", { transactions: [transaction.hex] });
-  if (answer.invalid.length > 0) {
-    note(false, label, JSON.stringify(answer.invalid[0].error.details));
+  let answer;
+  try {
+    answer = await relay.request("submit", { transactions: [transaction.hex] });
+  } catch (error) {
+    const clear =
+      error?.code === "RateLimited" ||
+      (error?.code === "Node" && typeof error.details?.status === "number" && error.details.status >= 400 && error.details.status < 500);
+    note(false, label, clear ? `${error.code}: ${error.message}` : `outcome unknown (the node may have received ${transaction.id.slice(0, 12)}): ${error?.message ?? error}`);
+    return undefined;
+  }
+  const verdict = submitVerdict(answer, transaction.id);
+  if (verdict.kind !== "sent") {
+    note(false, label, verdict.kind === "unknown" ? `outcome unknown: ${verdict.detail}` : verdict.detail);
     return undefined;
   }
   for (let i = 0; i < 120; i++) {
@@ -236,3 +274,6 @@ note(wanted.every((kind) => kinds.has(kind)), "the history reader names every ty
 for (const key of [alice, bob, carol, second, rotated, ...members]) key.release();
 console.log(failures.length === 0 ? "asset-release: every step passed" : `asset-release: ${failures.length} steps failed`);
 process.exit(failures.length === 0 ? 0 : 1);
+}
+
+if (isMain()) await main();
