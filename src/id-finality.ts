@@ -385,7 +385,9 @@ export class IdFinalityWait {
   /**
    * Gives the wait the answer to the request that is outstanding, undecoded, as the transport got
    * it. An answer that is an error of the node is not thrown: the wait says what it ends, and a
-   * rate limit that named a wait is `retryAfterSeconds` of the next step.
+   * rate limit that named a wait is `retryAfterSeconds` of the next step. A non-node-error HTTP
+   * 502, 503 or 504 page from a web server in front of the relay keeps the wait asking like the
+   * node's own 503, while a node error that contradicts its HTTP status stops it.
    */
   feed(response: IdResponse): IdWaitStep {
     const status = uint(response.status, U16, "the status");

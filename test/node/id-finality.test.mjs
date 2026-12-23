@@ -278,6 +278,62 @@ test("an error that repeating does not mend is thrown with its code, and one tha
   assert.deepEqual(asked, [2000, 2000]);
 });
 
+test("a web server page with 502, 503 or 504 keeps waitFinal asking, and a contradictory node error stops it", async () => {
+  const { relay, sent } = await connect({
+    "/mempool/transaction": [
+      { status: 502, text: "<html><body>502 Bad Gateway</body></html>", headers: { "content-type": "text/html" } },
+      { status: 503, text: "<html><body>503 Service Unavailable</body></html>", headers: { "content-type": "text/html" } },
+      { status: 504, text: "<html><body>504 Gateway Time-out</body></html>", headers: { "content-type": "text/html" } },
+      { file: "error-transaction-not-found.answer.json", status: 404 },
+    ],
+    "/block/transaction": [
+      { status: 502, text: "" },
+      { file: "block-transaction.pending.answer.json" },
+      { file: "block-transaction.pending-final.answer.json" },
+    ],
+    "/network/status": [
+      { status: 504, text: JSON.stringify({ error: "gateway timeout" }), headers: { "content-type": "application/json" } },
+      { file: "network-status.enforced-two.answer.json" },
+    ],
+  });
+  const viewed = json("block-transaction.pending.answer.json");
+  const found = { block_identifier: tip, timestamp: 1767225608000, transactions: [{ block_identifier: tip, transaction: viewed.transaction }], total_count: 1 };
+  const { indexer, sent: indexerSent } = await connectIndexer({
+    "/search/transactions": [
+      { status: 503, text: "<html><body>503 Service Unavailable</body></html>", headers: { "content-type": "text/html" } },
+      { text: JSON.stringify(found) },
+    ],
+  });
+  const { asked, sleep } = sleeps();
+  const result = await relay.waitFinal(TX, { indexer, sleep, intervalMs: 500 });
+  assert.equal(result.final, true);
+  assert.deepEqual(result.block, tip);
+  assert.equal(requested(sent, "/mempool/transaction"), 4);
+  assert.equal(requested(indexerSent, "/search/transactions"), 2);
+  assert.equal(requested(sent, "/block/transaction"), 3);
+  assert.equal(requested(sent, "/network/status"), 2);
+  assert.equal(asked.length, 10);
+
+  // A node error whose code contradicts its HTTP status stops the wait immediately with BadResponse,
+  // even on HTTP 502, 503 or 504; a web server error page on another status (such as 500) stops it too.
+  for (const [status, route, expectedDetail] of [
+    [502, { status: 502, file: "error-unavailable.answer.json" }, "the error code does not belong to the HTTP status"],
+    [503, { status: 503, file: "error-invalid-request.answer.json" }, "the error code does not belong to the HTTP status"],
+    [504, { status: 504, file: "error-node-syncing.answer.json" }, "the error code does not belong to the HTTP status"],
+    [500, { status: 500, text: "<html><body>500 Internal Server Error</body></html>", headers: { "content-type": "text/html" } }, "the answer is not a node error"],
+  ]) {
+    const contradictory = await connect({ "/block/transaction": route });
+    const waitSleeps = sleeps();
+    await assert.rejects(
+      contradictory.relay.waitFinal(TX, { block: tip, sleep: waitSleeps.sleep, intervalMs: 500 }),
+      (error) => error.code === "BadResponse" && error.details.status === status && error.details.detail === expectedDetail,
+      `HTTP ${status}`,
+    );
+    assert.deepEqual(waitSleeps.asked, [], `HTTP ${status} stops without retrying`);
+    assert.equal(requested(contradictory.sent, "/block/transaction"), 1, `HTTP ${status} asks once`);
+  }
+});
+
 test("the events of the indexer's stream wake the sleep and make the wait read again", async () => {
   const { relay, sent } = await connect({
     "/block/transaction": [{ file: "block-transaction.pending.answer.json" }, { file: "block-transaction.pending-final.answer.json" }],
