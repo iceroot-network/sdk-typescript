@@ -41,14 +41,16 @@ export type SendOutcome =
 const UNKNOWN = "No clear answer: the node may have received the transfer. Press again to send the same one. It is applied only once.";
 const CHECK_ACTIVITY = "The transfer may have reached the node. Look at the account's activity before you send again.";
 
-/** Whether the plugin's error clearly says the relay did not take this submission attempt. */
+/** Whether the plugin's error clearly says the relay did not take the transaction. */
 function notTaken(error: unknown): boolean {
-  if (!(error instanceof IceRootError)) return false;
+  if (!(error instanceof IceRootError) || error.details["maybeSent"] === true) return false;
   if (error.code === "NotSent" || error.code === "RateLimited" || error.code === "WrongChain" || error.code === "WrongToken") {
     return true;
   }
+  if (error.code !== "Node") return false;
   const status = error.details["status"];
-  return error.code === "Node" && typeof status === "number" && status >= 400 && status < 500;
+  const nodeCode = error.details["code"];
+  return (typeof status === "number" && status >= 400 && status < 500) || nodeCode === 4000 || nodeCode === 5003;
 }
 
 /**
@@ -90,13 +92,21 @@ export function createTransferSender() {
         open = false;
         return { kind: "sent", id: result.id, broadcast: result.broadcast };
       } catch (error) {
-        if (error instanceof KeyReleased && error.details["maybeSent"] === true) {
+        if (error instanceof KeyReleased) {
           const id = held?.id ?? "";
           held = null;
           open = false;
-          return { kind: "check-activity", id, message: CHECK_ACTIVITY };
+          if (error.details["maybeSent"] === true || again) {
+            return { kind: "check-activity", id, message: CHECK_ACTIVITY };
+          }
+          return { kind: "not-sent", message: error.message };
         }
-        if (again && error instanceof IceRootError && error.code === "NotSent") {
+        if (
+          error instanceof IceRootError &&
+          error.code === "BadResponse" &&
+          error.details["maybeSent"] === true &&
+          typeof error.details["reason"] === "string"
+        ) {
           const id = held?.id ?? "";
           open = false;
           await releaseHeld();

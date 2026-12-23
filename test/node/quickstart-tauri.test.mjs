@@ -76,7 +76,7 @@ test("the Tauri quickstart sender counts broadcast: false as sent and guards dou
   }
 });
 
-test("the Tauri quickstart sender treats NotSent, RateLimited, WrongChain, WrongToken and 4xx Node as clear answers", async () => {
+test("the Tauri quickstart sender treats NotSent, RateLimited, WrongChain, WrongToken, 4xx Node, node_syncing and not_supported without maybeSent as clear answers", async () => {
   const { createTransferSender } = await loadSender();
   const cases = [
     { code: "NotSent", message: "the relay did not take the transaction: it was not sent", details: { reason: "fee_below_floor", refusal: "fee_below_floor" } },
@@ -84,6 +84,8 @@ test("the Tauri quickstart sender treats NotSent, RateLimited, WrongChain, Wrong
     { code: "WrongChain", message: "the relay is not on the chain the profile pins: nothing was sent", details: {} },
     { code: "WrongToken", message: "the relay's token is not ROOT with 18 decimals", details: {} },
     { code: "Node", message: "the node answered with error 1000", details: { status: 400, code: 1000, retriable: false } },
+    { code: "Node", message: "the node answered with error 4000", details: { status: 503, code: 4000, message: "node_syncing", retriable: true } },
+    { code: "Node", message: "the node answered with error 5003", details: { status: 501, code: 5003, message: "not_supported", retriable: false } },
   ];
   const saved = globalThis.__TAURI_INTERNALS__;
   try {
@@ -112,15 +114,17 @@ test("the Tauri quickstart sender treats NotSent, RateLimited, WrongChain, Wrong
   }
 });
 
-test("the Tauri quickstart sender keeps open outcomes for retry, stays open on retry 429, and handles lock or later NotSent safely", async () => {
+test("the Tauri quickstart sender keeps maybeSent outcomes for retry, stays open on retry errors, and handles lock or later BadResponse refusals safely", async () => {
   const { createTransferSender } = await loadSender();
   const saved = globalThis.__TAURI_INTERNALS__;
   try {
     for (const firstError of [
-      { code: "NodeUnavailable", message: "the relay gave no answer", details: {} },
-      { code: "Timeout", message: "timed out", details: {} },
-      { code: "BadResponse", message: "no verdict", details: {} },
-      { code: "Node", message: "the node answered with error 6001", details: { status: 503, code: 6001, retriable: true } },
+      { code: "NodeUnavailable", message: "the relay gave no answer: the transaction may not have been received; send the same signed transaction again, it cannot be applied twice", details: { maybeSent: true } },
+      { code: "Timeout", message: "the relay gave no answer: the transaction may not have been received; send the same signed transaction again, it cannot be applied twice", details: { maybeSent: true } },
+      { code: "NodeUnavailable", message: "the relay did not finish: it may have received the transaction; send the same signed transaction again, it cannot be applied twice", details: { maybeSent: true, status: 503, code: 6001, message: "unavailable", retriable: true } },
+      { code: "NodeUnavailable", message: "the relay did not finish: it may have received the transaction; send the same signed transaction again, it cannot be applied twice", details: { maybeSent: true, status: 500, code: 6000, message: "internal_error", retriable: false } },
+      { code: "BadResponse", message: "the relay's answer could not be read: it may have received the transaction; send the same signed transaction again, it cannot be applied twice", details: { maybeSent: true, status: 502, detail: "the answer is not a node error" } },
+      { code: "BadResponse", message: "the relay's answer did not say what became of the transaction: it may have been received, so look at the activity before sending again", details: { maybeSent: true } },
     ]) {
       const calls = [];
       let attempt = 0;
@@ -132,7 +136,20 @@ test("the Tauri quickstart sender keeps open outcomes for retry, stays open on r
           if (name === "id_signed_submit") {
             attempt += 1;
             if (attempt === 1) throw firstError;
-            if (attempt === 2) throw { code: "RateLimited", message: "rate limited", details: {} };
+            if (attempt === 2) {
+              throw {
+                code: "NodeUnavailable",
+                message: "the relay did not take the retry, but an earlier send of the transaction got no answer: it may have been received, so look at the activity before sending again",
+                details: { maybeSent: true, retryAfterSeconds: 90 },
+              };
+            }
+            if (attempt === 3) {
+              throw {
+                code: "WrongChain",
+                message: "the relay is not on the chain the profile pins: this retry was not sent, but an earlier send of the transaction got no answer, so look at the activity before sending again",
+                details: { maybeSent: true },
+              };
+            }
             return { id: "ef".repeat(32), broadcast: false };
           }
           if (name === "id_signed_release") return undefined;
@@ -143,23 +160,53 @@ test("the Tauri quickstart sender keeps open outcomes for retry, stays open on r
       const r1 = await sender.confirm(30);
       assert.equal(r1.kind, "unknown", firstError.code);
       assert.equal(sender.isOpen(), true);
-      // A retry that hits RateLimited must stay open and unknown (the first send may have arrived).
+      // A retry error (wrapped as NodeUnavailable with maybeSent: true) or recheck mismatch
+      // (WrongChain with maybeSent: true) keeps the send open and unknown.
       const r2 = await sender.confirm(31);
-      assert.equal(r2.kind, "unknown", `${firstError.code} then 429`);
+      assert.equal(r2.kind, "unknown", `${firstError.code} then retry 429`);
+      assert.equal(sender.isOpen(), true);
+      const r3 = await sender.confirm(31);
+      assert.equal(r3.kind, "unknown", `${firstError.code} then retry WrongChain`);
       assert.equal(sender.isOpen(), true);
       // Next retry succeeds with broadcast: false (already_in_pool / already_confirmed).
-      const r3 = await sender.confirm(31);
-      assert.equal(r3.kind, "sent");
+      const r4 = await sender.confirm(31);
+      assert.equal(r4.kind, "sent");
       assert.equal(sender.isOpen(), false);
       assert.equal(calls.filter(([name]) => name === "id_draft_sign").length, 1, "only signed once; retries resend handle 55");
       assert.deepEqual(
         calls.filter(([name]) => name === "id_signed_submit").map(([, args]) => args.signed),
-        [55, 55, 55],
+        [55, 55, 55, 55],
       );
     }
 
-    // NotSent after an earlier unclear answer warns to check activity before sending again.
-    {
+    // WrongChain or WrongToken carrying maybeSent: true is never treated as clearly not sent.
+    for (const code of ["WrongChain", "WrongToken"]) {
+      const released = [];
+      globalThis.__TAURI_INTERNALS__ = {
+        async invoke(command, args) {
+          const name = command.replace(/^plugin:iceroot\|/, "");
+          if (name === "id_draft_sign") return { signed: 65, id: "33".repeat(32), summary: "{}" };
+          if (name === "id_signed_submit") throw { code, message: "retry recheck failed", details: { maybeSent: true } };
+          if (name === "id_signed_release") {
+            released.push(args.signed);
+            return undefined;
+          }
+          throw new Error(`unexpected command: ${name}`);
+        },
+      };
+      const sender = createTransferSender();
+      const outcome = await sender.confirm(35);
+      assert.equal(outcome.kind, "unknown", `${code} with maybeSent: true`);
+      assert.equal(sender.isOpen(), true);
+      assert.deepEqual(released, []);
+    }
+
+    // A refusal (invalid or excess) after an earlier unclear answer comes back as BadResponse with
+    // maybeSent: true and details.reason (never NotSent), and warns to check activity before sending again.
+    for (const refusalDetails of [
+      { maybeSent: true, reason: "bad_nonce", refusal: "bad_nonce" },
+      { maybeSent: true, reason: "pool_full" },
+    ]) {
       let attempt = 0;
       const released = [];
       globalThis.__TAURI_INTERNALS__ = {
@@ -168,8 +215,12 @@ test("the Tauri quickstart sender keeps open outcomes for retry, stays open on r
           if (name === "id_draft_sign") return { signed: 70, id: "11".repeat(32), summary: "{}" };
           if (name === "id_signed_submit") {
             attempt += 1;
-            if (attempt === 1) throw { code: "NodeUnavailable", message: "no answer", details: {} };
-            throw { code: "NotSent", message: "not sent", details: { reason: "bad_nonce", refusal: "bad_nonce" } };
+            if (attempt === 1) throw { code: "NodeUnavailable", message: "no answer", details: { maybeSent: true } };
+            throw {
+              code: "BadResponse",
+              message: "the relay refuses the transaction now, but an earlier send of it got no answer: it may have been received, so look at the activity before sending again",
+              details: refusalDetails,
+            };
           }
           if (name === "id_signed_release") {
             released.push(args.signed);
@@ -181,12 +232,13 @@ test("the Tauri quickstart sender keeps open outcomes for retry, stays open on r
       const sender = createTransferSender();
       assert.equal((await sender.confirm(40)).kind, "unknown");
       const later = await sender.confirm(40);
-      assert.equal(later.kind, "check-activity");
+      assert.equal(later.kind, "check-activity", refusalDetails.reason);
       assert.equal(sender.isOpen(), false);
       assert.deepEqual(released, [70]);
     }
 
-    // Wallet locked while submitting (KeyReleased with details.maybeSent === true) warns to check activity.
+    // Lock or handle release while the relay answers (KeyReleased with details.maybeSent === true)
+    // warns to check activity.
     {
       globalThis.__TAURI_INTERNALS__ = {
         async invoke(command) {
@@ -195,7 +247,7 @@ test("the Tauri quickstart sender keeps open outcomes for retry, stays open on r
           if (name === "id_signed_submit") {
             throw {
               code: "KeyReleased",
-              message: "the wallet was locked while the transaction was being sent: it may have reached the node, so check the activity before sending again",
+              message: "the signed transaction was released while the relay answered: it may have been received, so look at the activity before sending again",
               details: { maybeSent: true },
             };
           }

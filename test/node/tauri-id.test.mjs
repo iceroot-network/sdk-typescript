@@ -225,6 +225,27 @@ test("IdWallet.submit preserves KeyReleased maybeSent details and NotSent refusa
         return true;
       },
     );
+
+    globalThis.__TAURI_INTERNALS__ = {
+      async invoke() {
+        throw {
+          code: "BadResponse",
+          message: "the relay refuses the transaction now, but an earlier send of it got no answer: it may have been received, so look at the activity before sending again",
+          details: { maybeSent: true, reason: "bad_nonce", refusal: "bad_nonce" },
+        };
+      },
+    };
+    await assert.rejects(
+      () => IdWallet.submit(11),
+      (error) => {
+        assert.ok(error instanceof IceRootError, String(error));
+        assert.equal(error.code, "BadResponse");
+        assert.equal(error.details.maybeSent, true);
+        assert.equal(error.details.reason, "bad_nonce");
+        assert.equal(error.details.refusal, "bad_nonce");
+        return true;
+      },
+    );
   } finally {
     globalThis.__TAURI_INTERNALS__ = original;
   }
