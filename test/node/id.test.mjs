@@ -181,7 +181,13 @@ test("the DNS presets pin network identities and require a live service", () => 
   assert.equal(presets.mainnet.base, "https://api-mainnet.iceroot.com");
   assert.equal(presets.mainnet.chainId, "7668");
   assert.equal(presets.mainnet.hrp, "ice");
-  assert.throws(() => profiles.idTestnet(), sdk.InvalidProfile);
+  assert.deepEqual(profiles.idTestnet().api, {
+    relays: ["https://api-testnet.iceroot.com/api"],
+    indexer: "https://api-testnet.iceroot.com/indexer/api",
+  });
+  assert.deepEqual(profiles.idTestnet().chain, { chainId: "17668", hrp: "tice" });
+  assert.equal(profiles.idTestnet().id, "testnet");
+  assert.equal(profiles.idTestnet().coinType, 1);
   assert.throws(() => profiles.idMainnet(), sdk.InvalidProfile);
   assert.throws(
     () => new id.IdSession(profiles.idDevnet(), "iceroot-devnet")

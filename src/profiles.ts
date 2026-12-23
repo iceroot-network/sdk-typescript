@@ -142,8 +142,8 @@ function freeze(profile: NetworkProfile): NetworkProfile {
 /**
  * The preset networks, reached by DNS name only, over HTTPS on port 443. Each network has the same
  * layout: the relay's API at `/api` and the indexer's at `/indexer/api` on the base URL. The
- * development network is live. The testnet (chain 17668, prefix `tice`) and mainnet have their
- * endpoints defined, but neither can be made into a profile until it is live.
+ * development network and the public testnet (chain 17668, prefix `tice`) are live. Mainnet has its
+ * endpoints defined, but cannot be made into a profile until it is live.
  */
 export const presets: Readonly<Record<NetworkPreset["id"], NetworkPreset>> = Object.freeze({
   devnet: Object.freeze({
@@ -162,7 +162,7 @@ export const presets: Readonly<Record<NetworkPreset["id"], NetworkPreset>> = Obj
     indexer: Object.freeze({ path: "/indexer/api" }),
     chainId: "17668",
     hrp: "tice",
-    live: false,
+    live: true,
   }),
   mainnet: Object.freeze({
     id: "mainnet",
@@ -203,9 +203,8 @@ function presetProfile(preset: NetworkPreset): NetworkProfile {
 /** The built-in profiles. */
 export const profiles = {
   /**
-   * The public testnet (chain 17668, prefix `tice`) at `api-testnet.iceroot.com`. Refused with
-   * `InvalidProfile` until the testnet is live; to try a node of that chain before, give its relay
-   * to {@link profiles.idDevnet} with `chainId: "17668"`.
+   * The public testnet (chain 17668, prefix `tice`) at `api-testnet.iceroot.com`. To use a relay of
+   * your own on that chain, give it to {@link profiles.idDevnet} with `chainId: "17668"`.
    */
   idTestnet(): NetworkProfile {
     return presetProfile(presets.testnet);
