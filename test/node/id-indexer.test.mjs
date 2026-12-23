@@ -875,3 +875,85 @@ test("a refresh and retry are reserved for the exact history refusal on a histor
     assert.deepEqual(fake.sent.slice(3).map((r) => r.path === route ? "read" : "options"), expected);
   }
 });
+
+test("indexer answers keep new and future received kinds, extended status/rounds/snapshot fields, and optional page defaults", async () => {
+  const ALICE = "tice1wehryftvx7hd6wgmx846x6u562f4gq6lzeupy0uxvnasz0rnkujqg27fry";
+  const BOB = "tice17x0z0jclrp5znws7xhsf032pxxqg00r8dgqamx6jnex38kgd4p3q4tq3v5";
+  const { transport } = indexerTransport(BASIC);
+  const indexer = await id.IdIndexer.connect(pinned(), BASE, { transport });
+  const session = indexer.session;
+
+  // All five new received kinds are accepted in requests, and future kinds pass through on decode.
+  const allNewKinds = ["asset_create", "time_lock_claim", "htlc_claim", "htlc_refund", "swap"];
+  const receivedCall = session.prepare("accountReceived", { address: ALICE, kinds: allNewKinds, page: { limit: 5 } });
+  const receivedReq = JSON.parse(receivedCall.request.body);
+  assert.deepEqual(receivedReq.kinds, allNewKinds);
+  assert.equal(receivedReq.offset, 0);
+  assert.equal(receivedReq.limit, 5);
+  const baseReceived = json("indexer-account-received.answer.json");
+  const templateRow = {
+    ...baseReceived.rows[0],
+    block_identifier: baseReceived.block_identifier,
+    timestamp: baseReceived.timestamp,
+  };
+  const knownAnswer = {
+    ...baseReceived,
+    rows: [
+      { ...templateRow, index: 1, kind: "swap", sender: BOB },
+      { ...templateRow, index: 0, kind: "asset_create", sender: BOB },
+    ],
+    total_count: 2,
+  };
+  assert.deepEqual(receivedCall.decode({ status: 200, body: JSON.stringify(knownAnswer) }).rows.map((r) => r.kind), ["swap", "asset_create"]);
+
+  const unfilteredCall = session.prepare("accountReceived", { address: ALICE });
+  const futureAnswer = {
+    ...baseReceived,
+    rows: [{ ...templateRow, kind: "future_credit" }],
+    total_count: 1,
+  };
+  assert.equal(unfilteredCall.decode({ status: 200, body: JSON.stringify(futureAnswer) }).rows[0].kind, "future_credit");
+
+  // Indexer status release stamp.
+  const statusWithRelease = { ...json("indexer-status.answer.json"), release: "v0.1.0-rc1" };
+  const acceptedStatus = session.acceptStatus({ status: 200, body: JSON.stringify(statusWithRelease) });
+  assert.equal(acceptedStatus.release, "v0.1.0-rc1");
+
+  // validatorRounds extended fields: within_cutoff, ranking_rank, consensus_key_id.
+  const roundsAnswer = json("indexer-validator-rounds.answer.json");
+  roundsAnswer.rounds[0].within_cutoff = true;
+  roundsAnswer.rounds[0].ranking_rank = 1;
+  roundsAnswer.rounds[0].consensus_key_id = "54ac0ee49966bc85a11d9ee2db27af5188b641448317a3ed0b851bae8b8e01d2";
+  const decodedRounds = session.prepare("validatorRounds", { validator: { name: "exampleval" } }).decode({ status: 200, body: JSON.stringify(roundsAnswer) });
+  assert.equal(decodedRounds.rounds[0].within_cutoff, true);
+  assert.equal(decodedRounds.rounds[0].ranking_rank, 1);
+  assert.equal(decodedRounds.rounds[0].consensus_key_id, roundsAnswer.rounds[0].consensus_key_id);
+
+  // validatorSnapshot resignation details.
+  const snapAnswer = json("indexer-validator-snapshot.answer.json");
+  snapAnswer.validators[0].status = "resigned_temporary";
+  snapAnswer.validators[0].seated = false;
+  delete snapAnswer.validators[0].rank;
+  snapAnswer.validators[0].resignation = {
+    reason: "inactivity",
+    height: 10,
+    last_inactive_round: 2,
+    earliest_revoke_height: null,
+  };
+  const decodedSnap = session.prepare("validatorSnapshot", {}).decode({ status: 200, body: JSON.stringify(snapAnswer) });
+  assert.deepEqual(decodedSnap.validators[0].resignation, snapAnswer.validators[0].resignation);
+
+  // Optional page defaults in indexer prepare and nextPage.
+  const p1 = JSON.parse(session.prepare("searchBlocks", { page: { offset: 10 } }).request.body);
+  assert.deepEqual([p1.offset, p1.limit], [10, 100]);
+  const p2 = JSON.parse(session.prepare("searchBlocks", { page: { limit: 7 } }).request.body);
+  assert.deepEqual([p2.offset, p2.limit], [0, 7]);
+  const p3 = JSON.parse(session.prepare("searchBlocks", { page: {} }).request.body);
+  assert.deepEqual([p3.offset, p3.limit], [0, 100]);
+  assert.throws(() => session.prepare("searchBlocks", { page: { limit: 0 } }), (error) => error.code === "InvalidRequest");
+
+  assert.deepEqual(id.nextPage({ total_count: 50, next_offset: 20 }, { offset: 10 }), { offset: 20, limit: 100 });
+  assert.deepEqual(id.nextPage({ total_count: 50, next_offset: 7 }, { limit: 7 }), { offset: 7, limit: 7 });
+  assert.deepEqual(id.nextPage({ total_count: 50, next_offset: 100 }, {}), { offset: 100, limit: 100 });
+  assert.throws(() => id.nextPage({ total_count: 50, next_offset: 10 }, { limit: 0 }), (error) => error.code === "InvalidRequest");
+});

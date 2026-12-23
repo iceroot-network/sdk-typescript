@@ -173,7 +173,7 @@ console.log(lock.escrowIds);
 
 `timeLockTransfer(asset, entries)` holds each entry `{ address, amount, unlockSlot }` in escrow for its recipient until the slot (the seconds after the network's epoch divided by the block time). It needs 1 to `timeLocks.maxEntries` entries, each at least `timeLockMinEntryWholeUnits` whole units of the asset, and an unlock slot after the current round (the node refuses one inside the round: `unlock_not_in_future`). `builder.checkTimeLockMinimum(decimals, entries)` checks the minimum without building (`time-lock-entry-below-minimum`). The recipient claims unlocked entries with `timeLockClaim(asset, lockIds)`.
 
-The incoming locks of an account are the node's `accountLocks` answer: `relay.request("accountLocks", { address, role: "recipient" })` lists the open locks with `claimable_now`, `role: "sender"` the outgoing ones, and `relay.request("lock", { lockId })` shows one lock (its state, its unlock slot or its expiry, the secret once revealed). `accountDetails` and `accountAllBalances` carry the same locks as `locks.as_recipient` and `locks.as_sender`.
+The incoming locks of an account are the node's `accountLocks` answer: `relay.request("accountLocks", { address, role: "recipient" })` lists the open locks with `claimable_now`, `role: "sender"` the outgoing ones, and `relay.request("lock", { lockId })` shows one lock (its state, its unlock slot or its expiry, the secret once revealed; an unknown id returns `NodeError` with code `2006`, HTTP 404, `details.message === "lock_not_found"`, not retriable). `accountDetails` and `accountAllBalances` carry the same locks as `locks.as_recipient` and `locks.as_sender`. When the asset layer is in force, transaction views also carry `metadata.asset_totals` ordered by asset id.
 
 ### Hash locks
 
@@ -308,7 +308,11 @@ const facts = signingFacts(details, [], fees, "transfer", 5426, 1);   // the nex
 console.log(facts.nonce, facts.carriesKey, facts.feeFloor);
 ```
 
-A node's own error is `NodeError` (code `Node`) with the table's `retriable` flag: a client reads the flag, and the node's wording is advice. The operations are `networkStatus`, `networkOptions`, `networkConfiguration`, `networkFees`, `block`, `blockTransaction`, `mempool`, `mempoolTransaction`, `accountBalance`, `accountAllBalances`, `accountDetails`, `submit`, `validatorList`, `validator`, `validatorVoters`, `roundValidators`, `name` and `assetList` and `asset`.
+A node's own error is `NodeError` (code `Node`) with the table's `retriable` flag: a client reads the flag, and the node's wording is advice (for example `lock_not_found`, code `2006`, HTTP 404, not retriable, when `/lock` does not know an id). The operations are `networkStatus`, `networkOptions`, `networkConfiguration`, `networkFees`, `block`, `blockTransaction`, `mempool`, `mempoolTransaction`, `accountBalance`, `accountAllBalances`, `accountDetails`, `submit`, `validatorList`, `validator`, `validatorVoters`, `roundValidators`, `name`, `assetList`, `asset`, `assetExits`, `lock` and `accountLocks`.
+
+Paged calls take an optional `page` object `{ offset?, limit? }`: an omitted `offset` defaults to `0`, an omitted `limit` defaults to `100`, and an explicit `limit` of `0` is refused with `InvalidRequest`.
+
+`networkStatus` reports `sync_status.stage` (`"idle"`, `"syncing"`, `"upgrade_required"`, or a stage a later release adds) alongside `current_index`, `target_index` and `synced`. Validator records on `/validator` and `/validator/list` carry optional `resignation` details on automatic temporary resignations, `vote_offline` (whether this relay would refuse a vote naming the validator under its offline rule; absent when unknown), `ranking.within_cutoff` (with `ranking.seated` as its deprecated alias) and `attestation.release` (prefer over `software_version` when present). On slot-based chains, `/round/validators` entries also carry `consensus_key_id`, `vote_weight` and `ranking_rank`.
 
 ## Finality
 
@@ -406,7 +410,9 @@ for (;;) {
 }
 ```
 
-A validator's declaration is a memo of the form `iceroot:decl:v1 operator=... host=... country=...`. `IdDeclaration.parse(memo)` reads it (a memo that breaks the grammar is `InvalidDeclaration`, and exists in history without applying), `IdDeclaration.build({ operator, host, country })` writes one with every value escaped, and `IdDeclaration.escape(text)` makes any text a validator chose safe to show. `nameFacts(answer, blockTimeSeconds)` turns a `name` answer of a relay into the facts a display shows beside a name, counted in blocks (and in seconds when the block time is given). `nextPage(answer, asked)` is the page after a paged answer, or `null`.
+A validator's declaration is a memo of the form `iceroot:decl:v1 operator=... host=... country=...`. `IdDeclaration.parse(memo)` reads it (a memo that breaks the grammar is `InvalidDeclaration`, and exists in history without applying), `IdDeclaration.build({ operator, host, country })` writes one with every value escaped, and `IdDeclaration.escape(text)` makes any text a validator chose safe to show. `nameFacts(answer, blockTimeSeconds)` turns a `name` answer of a relay into the facts a display shows beside a name, counted in blocks (and in seconds when the block time is given). `nextPage(answer, asked)` is the page after a paged answer, or `null` (an omitted `offset` in `asked` defaults to `0` and an omitted `limit` to `100`).
+
+`accountReceived` accepts the known row kinds `issue`, `transfer`, `donation`, `reward`, `asset_create`, `time_lock_claim`, `htlc_claim`, `htlc_refund` and `swap` in its `kinds` filter; decoded rows keep any kind a later release adds as a string. `indexer.status.release` carries the indexer's build stamp when present, `validatorSnapshot` records keep optional `resignation` details, and `validatorRounds` entries carry optional `within_cutoff`, `ranking_rank` and `consensus_key_id`.
 
 ## Errors
 

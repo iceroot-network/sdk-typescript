@@ -24,7 +24,16 @@ import { IceRootError, InvalidArgument, NodeUnavailable } from "./errors.js";
 import { IdCall, bodyBytes, pairsJson, prepareIdCall, responseOf, sendIdCall, type IdRequest, type IdResponse } from "./id-call.js";
 import { EventStreamError, SnapshotPages, WrongChain } from "./id-errors.js";
 import type { IdTransactionView } from "./id-finality.js";
-import type { BlockIdentifier, IdBlockQuery, IdConfiguration, IdOperations, IdPage, IdPin, IdRelay } from "./id.js";
+import type {
+  BlockIdentifier,
+  IdBlockQuery,
+  IdConfiguration,
+  IdOperations,
+  IdPage,
+  IdPin,
+  IdRelay,
+  IdValidatorResignation,
+} from "./id.js";
 import { parse } from "./internal/bindings.js";
 import { errorFromCode } from "./internal/error-codes.js";
 import { idCall, type IdIndexerSessionHandle, type IdIndexerStreamHandle } from "./internal/id-bindings.js";
@@ -42,8 +51,17 @@ export type IdHeight = number | bigint | string;
 /** A validator named by its name or by its address. */
 export type IdValidatorSelector = { readonly name: string } | { readonly address: string };
 
-/** The kinds of row of the table of what an account received. */
-export type IdReceivedKind = "issue" | "transfer" | "donation" | "reward";
+/** The known kinds of row of the table of what an account received. Answers may also carry kinds a later release adds. */
+export type IdReceivedKind =
+  | "issue"
+  | "transfer"
+  | "donation"
+  | "reward"
+  | "asset_create"
+  | "time_lock_claim"
+  | "htlc_claim"
+  | "htlc_refund"
+  | "swap";
 
 /** The fields every list answer of the indexer begins with: the block it was read at. */
 export interface IndexerStamp {
@@ -90,6 +108,8 @@ export interface IdIndexerStatus {
   /** The two history cursors when sealing is configured. */
   readonly sealing?: { readonly primary_cursor: number; readonly index_cursor: number; readonly lag: number };
   readonly software_version: string;
+  /** The indexer's exact build stamp, when stamped. */
+  readonly release?: string;
 }
 
 /** The answer of `searchTransactions`. */
@@ -165,7 +185,8 @@ export interface IdReceivedTable extends IndexerStamp, IndexerPaging {
     readonly timestamp: number;
     readonly transaction_identifier?: { readonly hash: Hex };
     readonly index: number;
-    readonly kind: IdReceivedKind | string;
+    /** The row kind (`IdReceivedKind`, or a kind a later release adds). */
+    readonly kind: IdReceivedKind | (string & {});
     readonly address: string;
     readonly sender?: string;
     readonly amount: IndexerAmount;
@@ -200,9 +221,16 @@ export interface IdValidatorRounds extends IndexerStamp, IndexerPaging {
     readonly snapshot_time_ms: number;
     readonly snapshot_time_seconds: number;
     readonly rank: number;
+    /** Whether the active rank was within the seat cutoff; absent on older indexers, where `seated` carries the same meaning. */
+    readonly within_cutoff?: boolean;
+    /** Deprecated alias for `within_cutoff`: whether the active rank was within the seat cutoff. */
     readonly seated: boolean;
     readonly vote_weight: string;
     readonly voters: number;
+    /** On a chain that counts rounds by slot: a copy of `rank`; absent on a chain that counts by height. */
+    readonly ranking_rank?: number;
+    /** On a chain that counts rounds by slot, and only when the validator held a seat: the id of the consensus key of its seat for the round. */
+    readonly consensus_key_id?: Hex;
   }[];
 }
 
@@ -312,6 +340,8 @@ export interface IndexerSnapshotValidator {
   readonly name: string;
   readonly address: string;
   readonly status: "active" | "resigned_temporary" | "resigned_permanent" | string;
+  /** Details of an automatic temporary resignation while it stands. */
+  readonly resignation?: IdValidatorResignation;
   readonly registration_height: number;
   readonly rank?: number;
   readonly seated: boolean;
@@ -805,9 +835,10 @@ export function nameFacts(answer: object | string, blockTimeSeconds?: number): I
 
 /**
  * The page after a paged `answer`, given the `page` that asked for it (none for a call without
- * one): `null` when the list ends. `InvalidRequest` when the node's paging does not reach the
- * rest, `InvalidArgument` for an answer without `total_count` or a `next_offset` that does not
- * move forward.
+ * one; omitted `offset` defaults to `0` and omitted `limit` defaults to `100`): `null` when the
+ * list ends. `InvalidRequest` when the node's paging does not reach the rest or when an explicit
+ * `limit` of `0` is passed, `InvalidArgument` for an answer without `total_count` or a
+ * `next_offset` that does not move forward.
  */
 export function nextPage(answer: object | string, asked?: IdPage): { readonly offset: number; readonly limit: number } | null {
   const text = typeof answer === "string" ? answer : wire(answer);

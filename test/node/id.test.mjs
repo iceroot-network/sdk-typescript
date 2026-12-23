@@ -541,3 +541,99 @@ test("only options on this session enable history, never for pool requests", () 
   assert.throws(() => session.prepare("block", { historyVersion: 2 }), sdk.InvalidArgument);
   assert.throws(() => session.prepare("block", { historyVersion: "1" }), sdk.InvalidArgument);
 });
+
+test("node answers keep sync stages, lock_not_found, extended validator/round/block fields, and optional page defaults", () => {
+  const session = checkedSession();
+
+  // Sync stages: all known values plus a stage a later release adds.
+  for (const stage of ["idle", "syncing", "upgrade_required", "future_stage"]) {
+    const status = json("network-status.answer.json");
+    status.sync_status.stage = stage;
+    status.sync_status.synced = stage === "idle";
+    const decoded = session.prepare("networkStatus").decode({ status: 200, body: JSON.stringify(status) });
+    assert.equal(decoded.sync_status.stage, stage);
+  }
+
+  // lock_not_found (code 2006, 404, non-retriable).
+  const lockCall = session.prepare("lock", { lockId: "11".repeat(32) });
+  assert.throws(
+    () =>
+      lockCall.decode({
+        status: 404,
+        body: JSON.stringify({ code: 2006, message: "lock_not_found", retriable: false }),
+      }),
+    (error) =>
+      error instanceof id.NodeError &&
+      error.details.status === 404 &&
+      error.details.code === 2006 &&
+      error.details.message === "lock_not_found" &&
+      error.details.retriable === false,
+  );
+
+  // Validator record fields: resignation, vote_offline, attestation.release, ranking.within_cutoff.
+  const valAnswer = json("validator.answer.json");
+  valAnswer.validator.status = "resigned_temporary";
+  valAnswer.validator.resignation = {
+    reason: "inactivity",
+    height: 10,
+    last_inactive_round: 2,
+    earliest_revoke_height: 50,
+  };
+  valAnswer.validator.ranking.seated = false;
+  valAnswer.validator.ranking.within_cutoff = false;
+  delete valAnswer.validator.ranking.rank;
+  valAnswer.validator.attestation.release = "v0.1.0-rc1";
+  valAnswer.validator.vote_offline = true;
+  const decodedVal = session.prepare("validator", { name: "exampleval" }).decode({ status: 200, body: JSON.stringify(valAnswer) });
+  assert.deepEqual(decodedVal.validator.resignation, valAnswer.validator.resignation);
+  assert.equal(decodedVal.validator.vote_offline, true);
+  assert.equal(decodedVal.validator.attestation.release, "v0.1.0-rc1");
+  assert.equal(decodedVal.validator.ranking.within_cutoff, false);
+
+  // Round validators slot-based fields: consensus_key_id, vote_weight, ranking_rank.
+  const roundAnswer = json("round-validators.answer.json");
+  roundAnswer.validators[0].consensus_key_id = "54ac0ee49966bc85a11d9ee2db27af5188b641448317a3ed0b851bae8b8e01d2";
+  roundAnswer.validators[0].vote_weight = "250000000000000000000";
+  roundAnswer.validators[0].ranking_rank = 1;
+  const decodedRound = session.prepare("roundValidators", {}).decode({ status: 200, body: JSON.stringify(roundAnswer) });
+  assert.equal(decodedRound.validators[0].consensus_key_id, roundAnswer.validators[0].consensus_key_id);
+  assert.equal(decodedRound.validators[0].vote_weight, "250000000000000000000");
+  assert.equal(decodedRound.validators[0].ranking_rank, 1);
+
+  // Transaction metadata.asset_totals.
+  const txAnswer = json("block-transaction.answer.json");
+  const totals = [
+    {
+      currency: { symbol: "ROOT", decimals: 18, metadata: { asset_id: "00".repeat(32) } },
+      issued: "0",
+      burned: "0",
+      exited: "0",
+      outflow: "100",
+      inflow: "100",
+    },
+  ];
+  txAnswer.transaction.metadata.asset_totals = totals;
+  const decodedTx = session
+    .prepare("blockTransaction", {
+      block: json("block-two.answer.json").block.block_identifier,
+      transaction: txAnswer.transaction.transaction_identifier.hash,
+    })
+    .decode({ status: 200, body: JSON.stringify(txAnswer) });
+  assert.deepEqual(decodedTx.transaction.metadata.asset_totals, totals);
+
+  // Optional page defaults (offset -> 0, limit -> 100), while explicit limit: 0 is refused.
+  const body = (call) => JSON.parse(call.request.body);
+  assert.deepEqual(
+    [body(session.prepare("mempool", { page: { offset: 10 } })).offset, body(session.prepare("mempool", { page: { offset: 10 } })).limit],
+    [10, 100],
+  );
+  assert.deepEqual(
+    [body(session.prepare("mempool", { page: { limit: 5 } })).offset, body(session.prepare("mempool", { page: { limit: 5 } })).limit],
+    [0, 5],
+  );
+  assert.deepEqual(
+    [body(session.prepare("mempool", { page: {} })).offset, body(session.prepare("mempool", { page: {} })).limit],
+    [0, 100],
+  );
+  assert.throws(() => session.prepare("mempool", { page: { limit: 0 } }), (error) => error.code === "InvalidRequest");
+});
