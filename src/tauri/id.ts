@@ -79,6 +79,9 @@ function timeLockEntries(entries: readonly IdTimeLockEntry[]): string {
   return wire(entries.map((entry) => ({ ...entry, unlockSlot: uint(entry.unlockSlot, U32, "an unlock slot") })));
 }
 
+/** Submissions currently waiting on the plugin, by signed handle, so a second press sends nothing more. */
+const submitting = new Map<number, Promise<{ readonly id: string; readonly broadcast: boolean }>>();
+
 /** Builds, previews and signs through the plugin's held handles. */
 export const IdWallet = {
   /** Derives a held key from a recovery phrase for `profile` (a profile object, or a saved profile id). */
@@ -393,8 +396,43 @@ export const IdWallet = {
     return invoke("id_draft_release", { draft });
   },
 
+  /**
+   * Sends the held signed transaction to its link's relay.
+   *
+   * Resolves with `{ id, broadcast }` when the node admitted it or already has it (`already_in_pool`
+   * or `already_confirmed` naming this transaction, where `broadcast` is `false`), and spends the
+   * signed handle: never read `broadcast: false` as "not sent". A second call for the same handle
+   * while the relay is still answering returns the in-flight send instead of sending again.
+   *
+   * On any rejection the plugin keeps the signed handle unless the wallet was locked:
+   * - `NotSent` (`details.reason` and optional `details.refusal`), `RateLimited`, `WrongChain`,
+   *   `WrongToken`, or `Node` with HTTP status below 500 mean the relay did not take the transaction.
+   * - `NodeUnavailable`, `Timeout`, `BadResponse`, or `Node` with HTTP status 500 or above leave
+   *   the outcome unknown: call `submit(signed)` again with the same handle, never draft a new one.
+   * - `KeyReleased` with `details.maybeSent === true` means the wallet was locked while sending and
+   *   dropped the handle: the transaction may have reached the node, so check the account's activity
+   *   before sending again.
+   */
   submit(signed: number): Promise<{ readonly id: string; readonly broadcast: boolean }> {
-    return invoke("id_signed_submit", { signed });
+    const key = typeof signed === "number" && Number.isSafeInteger(signed) ? signed : undefined;
+    const active = key === undefined ? undefined : submitting.get(key);
+    if (active !== undefined) {
+      return active;
+    }
+    let pending: Promise<{ readonly id: string; readonly broadcast: boolean }> | undefined;
+    pending = (async () => {
+      try {
+        return await invoke<{ readonly id: string; readonly broadcast: boolean }>("id_signed_submit", { signed });
+      } finally {
+        if (key !== undefined && submitting.get(key) === pending) {
+          submitting.delete(key);
+        }
+      }
+    })();
+    if (key !== undefined) {
+      submitting.set(key, pending);
+    }
+    return pending;
   },
 
   signedRelease(signed: number): Promise<void> {

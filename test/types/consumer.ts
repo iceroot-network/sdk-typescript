@@ -225,6 +225,14 @@ export async function answerShapes(relay: idFormats.IdRelay, indexer: idFormats.
   const snapResignation: idFormats.IdValidatorResignation | undefined = snap.validators[0]?.resignation;
   const indexerRelease: string | undefined = indexer.status.release;
 
+  const missingHashInvalid: idFormats.IdSubmitAnswer = {
+    accepted: [],
+    broadcast: [],
+    excess: [],
+    invalid: [{ index: 0, error: { code: 3000, message: "transaction_refused", retriable: false, details: { refusal: "malformed_transaction" } } }],
+  };
+  const invalidHash: string | undefined = missingHashInvalid.invalid[0]?.transaction_identifier?.hash;
+
   return {
     stage,
     knownStages,
@@ -245,5 +253,6 @@ export async function answerShapes(relay: idFormats.IdRelay, indexer: idFormats.
     rConsensusKey,
     snapResignation,
     indexerRelease,
+    invalidHash,
   };
 }
