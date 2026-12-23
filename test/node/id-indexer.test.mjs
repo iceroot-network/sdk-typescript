@@ -663,12 +663,32 @@ test("the snapshot of the indexer's pages is the text the vote library deseriali
   assert.equal(vote.evaluate(snapshot, "reliability").length, 2);
 });
 
+// Build a valid /validator/list entry matching a snapshot validator record.
+function relayValidatorEntry(validator, baseValidator, round, voteOffline) {
+  const entry = structuredClone(baseValidator);
+  entry.name = validator.name;
+  entry.address = validator.address;
+  entry.status = validator.status;
+  entry.registration_height = validator.registration_height;
+  entry.ranking = {
+    round,
+    ...(validator.rank === undefined ? {} : { rank: validator.rank }),
+    seated: validator.seated,
+    vote_weight: validator.vote_weight,
+    voters: validator.voters,
+  };
+  delete entry.vote_offline;
+  if (voteOffline !== undefined) entry.vote_offline = voteOffline;
+  return entry;
+}
+
 // A one-seat round with a waiting leader. The older snapshot reports the vote cutoff.
-// Read the relay's roster and both pages through the public, checked clients.
+// Read the relay's roster, validator list and both snapshot pages through the public, checked clients.
 async function rosterClients(api, profile, edit = () => {}) {
   const tip = json("network-status.answer.json");
   const roster = json("round-validators.answer.json");
   const both = json("indexer-validator-snapshot.two.answer.json");
+  const baseValidator = json("validator.answer.json").validator;
   const [leader, incumbent] = both.validators;
   Object.assign(incumbent, { status: "active", rank: 2 });
   Object.assign(roster.validators[0], { address: incumbent.address, name: incumbent.name });
@@ -679,12 +699,25 @@ async function rosterClients(api, profile, edit = () => {}) {
   tip.sync_status.current_index = tip.sync_status.target_index = both.block_identifier.index;
   const first = { ...both, validators: [leader], next_offset: 1 };
   const second = { ...both, validators: [incumbent] };
-  edit({ tip, roster, first, second, leader, incumbent });
+  const listPages = [
+    {
+      block_identifier: { ...both.block_identifier },
+      timestamp: both.timestamp,
+      validators: [
+        relayValidatorEntry(leader, baseValidator, tip.metadata.round, undefined),
+        relayValidatorEntry(incumbent, baseValidator, tip.metadata.round, undefined),
+      ],
+      total_count: 2,
+    },
+  ];
+  edit({ tip, roster, first, second, leader, incumbent, listPages });
+  // Keep default relay validator entries aligned with edits to leader/incumbent unless replaced.
   const reply = (answer) => ({ text: JSON.stringify(answer) });
   const { transport, sent } = indexerTransport({
     ...BASIC,
     "/network/status": reply(tip),
     "/round/validators": reply(roster),
+    "/validator/list": listPages.length === 1 ? reply(listPages[0]) : listPages.map(reply),
     "/validator/snapshot": [reply(first), reply(second)],
   });
   const indexer = await api.IdIndexer.connect(profile, BASE, { transport });
@@ -704,7 +737,13 @@ for (const [build, core, api, votes] of [["Node", sdk, id, vote], ["web", webSdk
   test(`${build} Maximum Rewards follows the checked roster while vote rank remains independent`, async () => {
     const profile = await initProfile();
     for (const rank of [2, undefined]) {
-      const { indexer, relay, sent, tip } = await rosterClients(api, profile, ({ incumbent }) => { incumbent.rank = rank; });
+      const { indexer, relay, sent, tip } = await rosterClients(api, profile, ({ incumbent, listPages }) => {
+        incumbent.rank = rank;
+        if (rank === undefined) {
+          delete listPages[0].validators[1].ranking.rank;
+          listPages[0].validators[1].ranking.seated = false;
+        }
+      });
       const snapshot = votes.VoteSnapshot.deserialize(await indexer.voteSnapshot(relay));
       const candidates = votes.evaluate(snapshot, "maximum-rewards");
       assert.equal(candidates.length, 2);
@@ -715,9 +754,74 @@ for (const [build, core, api, votes] of [["Node", sdk, id, vote], ["web", webSdk
         assert.equal(status.seated, seated);
         assert.equal(candidate.shortfalls.some((item) => item.kind === "not-seated"), !seated);
       }
+      // Older relay that does not send vote_offline leaves voteOffline out of every record.
+      for (const record of snapshot.records) assert.equal("voteOffline" in record, false);
       const reads = sent.filter(({ path }) => path === "/validator/snapshot");
       assert.equal(reads.length, 2);
       for (const read of reads) assert.deepEqual(JSON.parse(read.body).block_identifier, tip.current_block_identifier);
+    }
+  });
+
+  test(`${build} voteSnapshot fills voteOffline from paged /validator/list at the same block and flags offline validators`, async () => {
+    const profile = await initProfile();
+    const { indexer, relay, sent } = await rosterClients(api, profile, ({ listPages }) => {
+      const [firstVal, secondVal] = listPages[0].validators;
+      firstVal.vote_offline = false;
+      secondVal.vote_offline = true;
+      listPages.splice(
+        0,
+        1,
+        { ...listPages[0], validators: [firstVal], total_count: 2, next_offset: 1 },
+        { ...listPages[0], validators: [secondVal], total_count: 2 },
+      );
+    });
+    const text = await indexer.voteSnapshot(relay);
+    const snapshot = votes.VoteSnapshot.deserialize(text);
+    const listReads = sent.filter(({ path }) => path === "/validator/list");
+    assert.equal(listReads.length, 2);
+    assert.deepEqual(listReads.map((r) => JSON.parse(r.body).offset), [0, 1]);
+    assert.equal(snapshot.records[0].voteOffline, false);
+    assert.equal(snapshot.records[1].voteOffline, true);
+
+    const evaluated = votes.evaluate(snapshot, "maximum-rewards");
+    assert.equal(evaluated[1].eligible, false);
+    assert.ok(evaluated[1].shortfalls.some((s) => s.kind === "offline"));
+    assert.ok(!evaluated[0].shortfalls.some((s) => s.kind === "offline"));
+
+    const findings = votes.check(
+      { mode: "diversity", entries: [{ validator: snapshot.records[1].name, source: "holder", step: 1 }] },
+      snapshot,
+    );
+    assert.equal(findings[0].stillMeets, false);
+    assert.deepEqual(findings[0].shortfalls.map((s) => s.kind), ["offline"]);
+  });
+
+  test(`${build} voteSnapshot leaves voteOffline out when relay omits it and rejects a moved tip on /validator/list`, async () => {
+    const profile = await initProfile();
+    const { indexer, relay } = await rosterClients(api, profile);
+    const parsed = JSON.parse(await indexer.voteSnapshot(relay));
+    assert.ok(parsed.records.every((record) => !("voteOffline" in record)));
+
+    for (const edit of [
+      ({ listPages }) => { listPages[0].block_identifier.hash = "f".repeat(64); },
+      ({ listPages }) => { listPages[0].block_identifier.index += 1; },
+      ({ listPages }) => { listPages[0].timestamp += 1000; },
+      ({ listPages }) => {
+        const [a, b] = listPages[0].validators;
+        listPages.splice(
+          0,
+          1,
+          { ...listPages[0], validators: [a], total_count: 2, next_offset: 1 },
+          { ...listPages[0], block_identifier: { ...listPages[0].block_identifier, hash: "f".repeat(64) }, validators: [b], total_count: 2 },
+        );
+      },
+      ({ listPages }) => {
+        listPages[0].validators = [listPages[0].validators[0]];
+        listPages[0].total_count = 1;
+      },
+    ]) {
+      const { indexer: idx, relay: rel } = await rosterClients(api, profile, edit);
+      await assert.rejects(idx.voteSnapshot(rel), (error) => error instanceof api.SnapshotPages, String(edit));
     }
   });
 

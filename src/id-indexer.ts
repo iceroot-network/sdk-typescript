@@ -976,12 +976,15 @@ export class IdIndexer {
   }
 
   /**
-   * Reads the current round from a checked relay and every snapshot page at that block. Returns
-   * the text for `VoteSnapshot.deserialize`. On a network whose rounds end by height, a tip that
-   * ends its round already reports the next round's roster (`first_height` at the tip plus one,
-   * zero blocks produced), which is accepted as the active roster at that tip. If the tip moves
-   * between reads, the roster is incomplete or a page is unavailable, withhold seat-based
-   * recommendations and retry the read. Window statistics still come from the indexer.
+   * Reads the current round roster and the full validator list from a checked relay and every
+   * snapshot page from this indexer at that same block. Returns the text for
+   * `VoteSnapshot.deserialize`. On a network whose rounds end by height, a tip that ends its round
+   * already reports the next round's roster (`first_height` at the tip plus one, zero blocks
+   * produced), which is accepted as the active roster at that tip. `voteOffline` is filled from
+   * the relay's `/validator/list` when the relay reports `vote_offline`, and omitted when it does
+   * not. If the tip moves between reads, the roster or validator list is incomplete or disagrees,
+   * or a page is unavailable, withhold seat-based recommendations and retry the read. Window
+   * statistics still come from the indexer.
    */
   async voteSnapshot(relay: IdRelay): Promise<string> {
     for (const [key, problem] of [
@@ -1015,8 +1018,51 @@ export class IdIndexer {
       throw new SnapshotPages("the current roster is incomplete or repeats an address", { problem: "roster" });
     }
 
+    // Read every page of the relay's validator list at the same block as the roster so each
+    // validator's live `vote_offline` flag comes from the same tip.
+    const relayValidators = new Map<string, { readonly name: string; readonly voteOffline?: boolean }>();
+    let relayTotal: number | undefined;
+    let asked: IdPage | undefined;
+    for (;;) {
+      const listPage = await relay.request("validatorList", asked === undefined ? {} : { page: asked });
+      if (
+        listPage.block_identifier.index !== block.index ||
+        listPage.block_identifier.hash !== block.hash ||
+        listPage.timestamp !== tip.current_block_timestamp
+      ) {
+        throw new SnapshotPages("the validator list and relay status are from different tips", { problem: "mixed-pages" });
+      }
+      if (relayTotal === undefined) {
+        relayTotal = listPage.total_count;
+      } else if (listPage.total_count !== relayTotal) {
+        throw new SnapshotPages("the validator list pages disagree on total_count", { problem: "mixed-pages" });
+      }
+      for (const validator of listPage.validators) {
+        if (relayValidators.has(validator.address)) {
+          throw new SnapshotPages("the validator list repeats a validator", { problem: "roster" });
+        }
+        relayValidators.set(validator.address, {
+          name: validator.name,
+          ...(validator.vote_offline === undefined ? {} : { voteOffline: validator.vote_offline }),
+        });
+      }
+      const next = nextPage(listPage, asked);
+      if (next === null) {
+        break;
+      }
+      asked = next;
+    }
+    if (relayTotal !== undefined && relayValidators.size !== relayTotal) {
+      throw new SnapshotPages("the validator list is incomplete", {
+        problem: "incomplete",
+        held: relayValidators.size,
+        total: relayTotal,
+      });
+    }
+
     // The checked calls validate the block, paging, names and individual records. Match each
-    // seat exactly once by account, keeping the independent vote rank and window measurements.
+    // seat and validator exactly once by account, keeping the independent vote rank and window
+    // measurements.
     const pages: IdValidatorSnapshot[] = [];
     const seen = new Set<string>();
     for await (const page of this.pages("validatorSnapshot", { block })) {
@@ -1025,7 +1071,13 @@ export class IdIndexer {
       }
       const validators = page.validators.map((validator) => {
         const { address, name } = validator;
-        if (seen.has(address) || (remaining.has(address) && remaining.get(address) !== name)) {
+        const live = relayValidators.get(address);
+        if (
+          seen.has(address) ||
+          (remaining.has(address) && remaining.get(address) !== name) ||
+          live === undefined ||
+          live.name !== name
+        ) {
           throw new SnapshotPages("the snapshot repeats or misidentifies a validator", { problem: "roster" });
         }
         seen.add(address);
@@ -1036,7 +1088,27 @@ export class IdIndexer {
     if (remaining.size !== 0) {
       throw new SnapshotPages("the snapshot is missing a seated validator", { problem: "roster" });
     }
-    return voteSnapshotFromIndexer(pages);
+    if (relayValidators.size !== seen.size) {
+      throw new SnapshotPages("the validator list and snapshot disagree on the validators", { problem: "roster" });
+    }
+    const text = voteSnapshotFromIndexer(pages);
+    let hasVoteOffline = false;
+    for (const live of relayValidators.values()) {
+      if (live.voteOffline !== undefined) {
+        hasVoteOffline = true;
+        break;
+      }
+    }
+    if (!hasVoteOffline) {
+      return text;
+    }
+    const snapshot = parse<{ records: Record<string, unknown>[] } & Record<string, unknown>>(text);
+    const records = snapshot.records.map((record) => {
+      const address = record["address"];
+      const live = typeof address === "string" ? relayValidators.get(address) : undefined;
+      return live?.voteOffline === undefined ? record : { ...record, voteOffline: live.voteOffline };
+    });
+    return JSON.stringify({ ...snapshot, records });
   }
 
   /**

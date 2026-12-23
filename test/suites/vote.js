@@ -264,6 +264,59 @@ export default function suite(test, env) {
     assert.deepEqual({ ...error.details }, { reason: "too-many-records", count: 10_001, maximum: 10_000 });
   });
 
+  test("voteOffline excludes a validator from every mode and reports the offline shortfall", async () => {
+    const base = await synthetic();
+    const request = { mode: "diversity", account: "holder", rules: vote.VoteRules.ICEROOT };
+    const picked = await vote.select(base, request);
+    const target = picked.entries[0].validator;
+
+    // voteOffline: false does not change selections compared to omitting it.
+    const explicitlyOnline = {
+      ...base,
+      records: base.records.map((r) => (r.name === target ? { ...r, voteOffline: false } : r)),
+    };
+    assert.deepEqual(await vote.select(explicitlyOnline, request), picked);
+
+    // voteOffline: true excludes the validator from every mode and reports "offline".
+    const withOffline = {
+      ...base,
+      records: base.records.map((r) => (r.name === target ? { ...r, voteOffline: true } : r)),
+    };
+    for (const mode of vote.MODES) {
+      const sel = await vote.select(withOffline, { ...request, mode });
+      assert.ok(!sel.entries.some((e) => e.validator === target), mode);
+      const cand = (await vote.evaluate(withOffline, mode)).find((c) => c.validator === target);
+      assert.equal(cand.eligible, false, mode);
+      assert.ok(cand.shortfalls.some((s) => s.kind === "offline"), mode);
+    }
+
+    // check reports "offline" for both mode and holder picks, while resignation takes precedence.
+    const findings = await vote.check(
+      { mode: "diversity", entries: [{ validator: target, source: "holder", step: 1 }] },
+      withOffline,
+    );
+    assert.equal(findings[0].stillMeets, false);
+    assert.deepEqual(findings[0].shortfalls.map((s) => s.kind), ["offline"]);
+
+    const alsoResigned = {
+      ...base,
+      records: base.records.map((r) =>
+        r.name === target ? { ...r, status: "resigned-temporary", seated: false, rank: null, voteOffline: true } : r,
+      ),
+    };
+    const resignedCheck = await vote.check(
+      { mode: "diversity", entries: [{ validator: target, source: "holder", step: 1 }] },
+      alsoResigned,
+    );
+    assert.ok(resignedCheck[0].shortfalls.some((s) => s.kind === "resigned"));
+    assert.ok(!resignedCheck[0].shortfalls.some((s) => s.kind === "offline"));
+
+    // Serialization preserves voteOffline: true/false and omits it when absent.
+    const rt = vote.VoteSnapshot.deserialize(vote.VoteSnapshot.serialize(withOffline));
+    assert.equal(rt.records.find((r) => r.name === target).voteOffline, true);
+    assert.equal("voteOffline" in rt.records.find((r) => r.name !== target), false);
+  });
+
 
 
 

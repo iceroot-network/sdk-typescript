@@ -69,10 +69,12 @@ export function votes(snapshot: VoteSnapshot, saved: string, mode: Mode, address
   const drawn = selection.entries[0]?.reasons.find((reason) => reason.kind === "drawn");
   const weight: bigint | undefined = drawn?.kind === "drawn" ? drawn.totalWeight : undefined;
   const findings = check(Selection.deserialize(saved), snapshot);
+  const offlineFlag: boolean | null | undefined = snapshot.records[0]?.voteOffline;
+  const offlineShortfall = findings[0]?.shortfalls.find((item) => item.kind === "offline");
   const problems = validateVote(split(["genesis_1", "genesis_2"]), rules, "ordinary");
   // Every reason the Rust library gives an InvalidSnapshot is one the type names.
   const snapshotProblems: SnapshotProblem[] = ["window", "no-seats", "no-block-time", "name", "duplicate-name", "duplicate-address", "inconsistent", "too-many-records"];
-  return `${lines.length} ${weight} ${findings.length} ${problems.length} ${snapshotProblems.length} ${Selection.serialize(selection).length}`;
+  return `${lines.length} ${weight} ${findings.length} ${offlineFlag} ${offlineShortfall?.text} ${problems.length} ${snapshotProblems.length} ${Selection.serialize(selection).length}`;
 }
 
 export function keys(phrase: string, password: Uint8Array, stored: Uint8Array | string): string {
