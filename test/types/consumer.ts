@@ -118,7 +118,14 @@ export async function idFormatsExample(phrase: string, network: string, transpor
   const vote: idFormats.IdDraft = builder.vote([{ validator: "validatoraa", basisPoints: 500 }]);
   const relay: idFormats.IdRelay = await idFormats.IdRelay.connect(profile, "http://127.0.0.1:4003/api", { transport });
   const details: idFormats.IdAccountDetails = await relay.request("accountDetails", { address: sender });
-  const facts: idFormats.SigningFacts = idFormats.signingFacts(details, [], relay.session.feeSchedule(), "transfer", signed.bytes.length, 1);
+  const fees: idFormats.FeeSchedule = relay.session.feeSchedule();
+  const burnDetail: idFormats.FeeFloorDetail = { burnsRoot: false };
+  const lockDetail: idFormats.FeeFloorDetail = { entries: 4 };
+  const detailedFloor: bigint = fees.floor("burn", signed.bytes.length, 1, burnDetail);
+  const facts: idFormats.SigningFacts = idFormats.signingFacts(details, [], fees, "transfer", signed.bytes.length, 1);
+  const lockFacts: idFormats.SigningFacts = idFormats.signingFacts(details, [], fees, "time-lock-transfer", signed.bytes.length, 1, lockDetail);
+  void detailedFloor;
+  void lockFacts;
   try {
     idFormats.checkName(1, "alice");
     idFormats.IdAddress.bytes("tice", sender);

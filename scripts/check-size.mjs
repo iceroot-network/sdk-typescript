@@ -20,8 +20,8 @@ import { gzipSync } from "node:zlib";
 const CORE_BUDGET_GZIP_BYTES = 450 * 1024;
 // Both ID builds include the transaction builders, the node and indexer clients and history v1.
 // The browser omits the validator builders. With wasm-opt --reorder-functions-by-name -O1 --dae
-// --converge --strip-debug, the browser module measures 584,821 bytes gzipped and Node measures
-// 586,451. Keep both below 580 KiB.
+// --converge --strip-debug, the browser module measures 584,877 bytes gzipped and Node measures
+// 586,567. Keep both below 580 KiB.
 const ID_BUDGET_GZIP_BYTES = 580 * 1024;
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");

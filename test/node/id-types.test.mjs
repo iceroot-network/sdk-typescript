@@ -351,3 +351,79 @@ test("a refusal of a builder is named by the Rust SDK and is a typed value", () 
   assert.equal(file.refusal.code, "offer_expired");
 });
 
+test("FeeSchedule.floor and signingFacts honour FeeFloorDetail for asset burns and multi-entry time locks", () => {
+  const schedule = id.FeeSchedule.fromConfiguration(configuration);
+  const details = JSON.parse(readFileSync(join(FIXTURES, "v2", "account-details.answer.json"), "utf8"));
+
+  const assetBurn = builder().burnAsset(ASSET, 500n);
+  const assetBurnLength = assetBurn.sign(alice).bytes.length;
+  assert.ok(assetBurn.summary.feeFloor > 0n);
+  assert.equal(schedule.floor("burn", assetBurnLength, 1), 0n);
+  assert.equal(schedule.floor("burn", assetBurnLength, 1, { burnsRoot: true }), 0n);
+  assert.equal(schedule.floor("burn", assetBurnLength, 1, { burnsRoot: false }), assetBurn.summary.feeFloor);
+  assert.equal(id.signingFacts(details, [], schedule, "burn", assetBurnLength, 1).feeFloor, 0n);
+  assert.equal(
+    id.signingFacts(details, [], schedule, "burn", assetBurnLength, 1, { burnsRoot: false }).feeFloor,
+    assetBurn.summary.feeFloor,
+  );
+
+  const rootBurn = builder().burn(10n ** 17n);
+  const rootBurnLength = rootBurn.sign(alice).bytes.length;
+  assert.equal(rootBurn.summary.feeFloor, 0n);
+  assert.equal(schedule.floor("burn", rootBurnLength, 1, { burnsRoot: true }), rootBurn.summary.feeFloor);
+  assert.equal(id.signingFacts(details, [], schedule, "burn", rootBurnLength, 1, { burnsRoot: true }).feeFloor, 0n);
+
+  const fourLocks = builder().timeLockTransfer(ASSET, [
+    { address: B, amount: 1_000_000n, unlockSlot: 900 },
+    { address: B, amount: 1_000_000n, unlockSlot: 901 },
+    { address: C, amount: 1_000_000n, unlockSlot: 902 },
+    { address: C, amount: 1_000_000n, unlockSlot: 903 },
+  ]);
+  const fourLocksLength = fourLocks.sign(alice).bytes.length;
+  const oneEntryFloor = schedule.floor("time-lock-transfer", fourLocksLength, 1);
+  assert.ok(fourLocks.summary.feeFloor > oneEntryFloor);
+  assert.equal(schedule.floor("time-lock-transfer", fourLocksLength, 1, { entries: 4 }), fourLocks.summary.feeFloor);
+  assert.equal(
+    id.signingFacts(details, [], schedule, "time-lock-transfer", fourLocksLength, 1, { entries: 4 }).feeFloor,
+    fourLocks.summary.feeFloor,
+  );
+  assert.equal(schedule.floor("time-lock-transfer", fourLocksLength, 1, { entries: 0 }), oneEntryFloor);
+  assert.equal(schedule.floor("time-lock-transfer", fourLocksLength, 1, { entries: 1 }), oneEntryFloor);
+
+  const transfer = builder().transfer([{ address: B, amount: 1n }]);
+  const transferLength = transfer.sign(alice).bytes.length;
+  assert.equal(schedule.floor("transfer", transferLength, 1), transfer.summary.feeFloor);
+  assert.equal(
+    schedule.floor("transfer", transferLength, 1, { burnsRoot: false, entries: 4 }),
+    transfer.summary.feeFloor,
+  );
+  assert.equal(
+    id.signingFacts(details, [], schedule, "transfer", transferLength, 1, { burnsRoot: false, entries: 4 }).feeFloor,
+    transfer.summary.feeFloor,
+  );
+
+  for (const bad of [
+    null,
+    [],
+    "bad",
+    123,
+    { entries: 1.5 },
+    { entries: -1 },
+    { entries: 2 ** 32 },
+    { entries: Number.NaN },
+    { burnsRoot: "no" },
+    { burnsRoot: null },
+  ]) {
+    assert.throws(
+      () => schedule.floor("burn", assetBurnLength, 1, bad),
+      (error) => error instanceof sdk.InvalidArgument,
+      `floor: ${JSON.stringify(bad)}`,
+    );
+    assert.throws(
+      () => id.signingFacts(details, [], schedule, "burn", assetBurnLength, 1, bad),
+      (error) => error instanceof sdk.InvalidArgument,
+      `signingFacts: ${JSON.stringify(bad)}`,
+    );
+  }
+});
+

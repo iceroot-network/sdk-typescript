@@ -32,4 +32,4 @@ CI checks out this revision for both Linux and macOS. Release builds use the sdk
 
 ## Size
 
-The ID module has a gzip budget of 580 KiB (593,920 bytes) for each build. `scripts/build.mjs` keeps the function name table through `wasm-bindgen` so `wasm-opt --reorder-functions-by-name -O1 --dae --converge --strip-debug` groups related monomorphizations for gzip before stripping all debug sections. Measured with `scripts/check-size.mjs` at gzip level 9, the browser module takes 584,821 bytes and the Node module takes 586,451 bytes. The Node build includes the validator builders.
+The ID module has a gzip budget of 580 KiB (593,920 bytes) for each build. `scripts/build.mjs` keeps the function name table through `wasm-bindgen` so `wasm-opt --reorder-functions-by-name -O1 --dae --converge --strip-debug` groups related monomorphizations for gzip before stripping all debug sections. Measured with `scripts/check-size.mjs` at gzip level 9, the browser module takes 584,877 bytes and the Node module takes 586,567 bytes. The Node build includes the validator builders.

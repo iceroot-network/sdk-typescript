@@ -612,6 +612,41 @@ export type IdOperationKind =
   | "genesis-issue"
   | "evidence";
 
+/**
+ * The two facts beyond an operation's kind that decide its fee floor ({@link FeeSchedule.floor},
+ * {@link signingFacts}).
+ *
+ * A `burn` is free for ROOT and pays the size term alone for any other asset; a
+ * `time-lock-transfer` pays its surcharge once per entry. A field that does not apply to the
+ * operation's kind is ignored.
+ */
+export interface FeeFloorDetail {
+  /** For a `burn`: whether the burned asset is ROOT (`true` when left out). */
+  readonly burnsRoot?: boolean;
+  /** For a `time-lock-transfer`: its number of entries (`1` when left out; `0` counts as `1`). */
+  readonly entries?: number;
+}
+
+function floorDetailWire(detail?: FeeFloorDetail): string | undefined {
+  if (detail === undefined) {
+    return undefined;
+  }
+  if (typeof detail !== "object" || detail === null || Array.isArray(detail)) {
+    throw new InvalidArgument("the fee floor facts are an object");
+  }
+  const body: { burnsRoot?: boolean; entries?: number } = {};
+  if (detail.burnsRoot !== undefined) {
+    if (typeof detail.burnsRoot !== "boolean") {
+      throw new InvalidArgument("burnsRoot is a boolean");
+    }
+    body.burnsRoot = detail.burnsRoot;
+  }
+  if (detail.entries !== undefined) {
+    body.entries = uint(detail.entries, U32, "the entries");
+  }
+  return wire(body);
+}
+
 /** The values of the fee floor: the base rate, the allowance per signature and the surcharge of each operation. */
 export class FeeSchedule {
   readonly #handle: IdFeeScheduleHandle;
@@ -650,11 +685,16 @@ export class FeeSchedule {
     );
   }
 
-  /** The least fee of a transaction of `kind` that is `length` bytes long with `signatures` signatures. */
-  floor(kind: IdOperationKind, length: number, signatures: number): bigint {
+  /**
+   * The least fee of a transaction of `kind` that is `length` bytes long with `signatures`
+   * signatures. Pass `detail` for a non-ROOT `burn` (`{ burnsRoot: false }`) or a multi-entry
+   * `time-lock-transfer` (`{ entries }`); leaving it out assumes a ROOT burn and one entry.
+   */
+  floor(kind: IdOperationKind, length: number, signatures: number, detail?: FeeFloorDetail): bigint {
     const bytes = uint(length, U32, "the length");
     const count = uint(signatures, U32, "the number of signatures");
-    return BigInt(idCall(() => this.#handle.floor(kind, bytes, count)));
+    const facts = floorDetailWire(detail);
+    return BigInt(idCall(() => this.#handle.floor(kind, bytes, count, facts)));
   }
 
   /** @internal */
@@ -2133,7 +2173,9 @@ export interface SigningFacts {
  * The nonce, whether the transaction carries the account key, and the fee floor of an account's
  * next transaction of `kind` that is `length` bytes long with `signatures` signatures.
  * `details` is the `accountDetails` answer, `pending` the account's transactions read with
- * `mempoolTransaction`, and `fees` the schedule to sign against.
+ * `mempoolTransaction`, and `fees` the schedule to sign against. Pass `detail` for a non-ROOT
+ * `burn` (`{ burnsRoot: false }`) or a multi-entry `time-lock-transfer` (`{ entries }`); leaving
+ * it out assumes a ROOT burn and one entry.
  */
 export function signingFacts(
   details: IdAccountDetails | string,
@@ -2142,12 +2184,22 @@ export function signingFacts(
   kind: IdOperationKind,
   length: number,
   signatures: number,
+  detail?: FeeFloorDetail,
 ): SigningFacts {
   const bytes = uint(length, U32, "the length");
   const count = uint(signatures, U32, "the number of signatures");
+  const detailWire = floorDetailWire(detail);
   const facts = parse<{ nonce: string; confirmedNonce: string; carriesKey: boolean; feeFloor: string }>(
     idCall((module) =>
-      module.idSigningFacts(object(details, "the details"), typeof pending === "string" ? pending : wire(pending), fees.handle, kind, bytes, count),
+      module.idSigningFacts(
+        object(details, "the details"),
+        typeof pending === "string" ? pending : wire(pending),
+        fees.handle,
+        kind,
+        bytes,
+        count,
+        detailWire,
+      ),
     ),
   );
   return { nonce: BigInt(facts.nonce), confirmedNonce: BigInt(facts.confirmedNonce), carriesKey: facts.carriesKey, feeFloor: BigInt(facts.feeFloor) };

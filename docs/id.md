@@ -99,7 +99,7 @@ key.release();
 
 `IdBuilder.forCeremony` builds the transactions of a genesis block under an `IdCeremony`: every signature and proof is bound to the ceremony id, and the fee is 0.
 
-`FeeSchedule` holds the fee floor's values: from the first milestone, from a `/network/configuration` answer (the tip's), or from a `/network/fees` answer (the next block's, the one that judges the transaction). A fee below the floor is `FeeBelowFloor` with `details.floor` and `details.fee`.
+`FeeSchedule` holds the fee floor's values: from the first milestone, from a `/network/configuration` answer (the tip's), or from a `/network/fees` answer (the next block's, the one that judges the transaction). `FeeSchedule.floor` and `signingFacts` also take an optional `FeeFloorDetail` (`{ burnsRoot?: boolean; entries?: number }`) for operations whose floor depends on more than their kind: pass `{ burnsRoot: false }` for a burn of another asset than ROOT, and `{ entries }` for a multi-entry time-locked transfer (without `detail`, they assume a ROOT burn and one entry). A fee below the floor is `FeeBelowFloor` with `details.floor` and `details.fee`.
 
 ### Wallet draft methods
 
