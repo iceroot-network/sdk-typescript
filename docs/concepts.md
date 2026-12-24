@@ -75,6 +75,7 @@ A message is the SDK's own text, never a node's: `Refused` names the HTTP status
 | Vote selection | `InvalidPickCount`, `ValidatorCannotVote`, `InvalidSnapshot`, `NotEnoughValidators`, `DoesNotFit`, `BreaksRules`; classes in `@iceroot-network/sdk/vote` ([Vote selection](vote.md#errors)) |
 | Ownership proofs | `InvalidProof` (with `reason`); class in `@iceroot-network/sdk-legacy` ([the legacy page](legacy.md#errors)) |
 | Keystore | `WrongPasswordOrCorrupt`, `Malformed`, `UnsupportedVersion`, `UnsupportedKdf`, `UnsupportedPayload`, `ParamsOutOfRange`, `InvalidPayload`, `InvalidPassword`, `OutOfMemory`; classes in `@iceroot-network/sdk/keystore` ([Keystore](keystore.md#errors)) |
+| Tauri plugin wallet | `NotSent`, `WrongToken`, `ChainNotPinned`, `PreviewMismatch`, `NonceExhausted`, `AlreadyShown`; classes in `@iceroot-network/sdk/tauri` (`WrongToken` and `PreviewMismatch` also in `@iceroot-network/sdk/id`; [Tauri quickstart](quickstart/tauri.md#errors)) |
 
 <!-- sample: verified 0.1.0 -->
 ```ts

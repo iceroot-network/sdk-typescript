@@ -946,11 +946,13 @@ test("the codes of the indexer map to their classes, and a code this wrapper doe
   for (const Class of classes) {
     assert.ok(new Class("x") instanceof sdk.IceRootError);
   }
-  // The original eighteen classes and the two errors for signed history input.
+  // The original eighteen classes, the two errors for signed history input, and the two shared with the Tauri entry.
   const own = Object.keys(id).filter((name) => typeof id[name] === "function" && id[name].prototype instanceof sdk.IceRootError);
   assert.deepEqual(own.filter((name) => name === "InvalidHistoryBytes" || name === "SealedTransaction").sort(),
     ["InvalidHistoryBytes", "SealedTransaction"]);
-  assert.equal(own.length, 20, own.join(", "));
+  assert.deepEqual(own.filter((name) => name === "PreviewMismatch" || name === "WrongToken").sort(),
+    ["PreviewMismatch", "WrongToken"]);
+  assert.equal(own.length, 22, own.join(", "));
 });
 
 test("a search sends the original bytes until this indexer advertises history v1", async () => {

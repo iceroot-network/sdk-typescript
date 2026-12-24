@@ -173,3 +173,16 @@ macOS 11 and iOS 15 may predate `'wasm-unsafe-eval'`; on those systems use the n
 ## 5. Keep the phrase and keys in the plugin
 
 Use the plugin's keystore and `IdWallet.keyUnlock` so the recovery phrase and ML-DSA-65 keys stay in Rust and never enter JavaScript memory. See the [keystore page](../keystore.md) and the [wallet draft table](../id.md#wallet-draft-methods) for the plugin's calls.
+
+## Errors
+
+The plugin's own wallet errors are `IceRootError` subclasses exported by `@iceroot-network/sdk/tauri` (in addition to the common error classes from the root entry):
+
+| Code / Class | Raised for | Details |
+|---|---|---|
+| `NotSent` | The relay refused the signed transaction on a first send, so nothing was sent; the plugin keeps the signed handle | `reason` (the node's refusal or excess code), optional `refusal` |
+| `WrongToken` | The relay's configuration reports a token other than ROOT with 18 decimals (also exported by `@iceroot-network/sdk/id`) | `maybeSent: true` on a retry recheck after an earlier send without a verdict |
+| `ChainNotPinned` | The link's profile does not pin both a chain id and a genesis hash | none |
+| `PreviewMismatch` | A draft, offer or name authorization could not be read back from its bytes or no longer matches its preview (also exported by `@iceroot-network/sdk/id`) | none |
+| `NonceExhausted` | The account has reached the maximum nonce and has no next nonce left | none |
+| `AlreadyShown` | The words of a held recovery phrase were already shown once | none |

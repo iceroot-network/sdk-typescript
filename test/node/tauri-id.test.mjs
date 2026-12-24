@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { IceRootError, IdWallet, InvalidArgument, KeyReleased, NodeUnavailable, capabilitiesOf, profiles } from "../../dist/tauri/index.js";
+import { IceRootError, IdWallet, InvalidArgument, KeyReleased, NodeUnavailable, NotSent, capabilitiesOf, profiles } from "../../dist/tauri/index.js";
 
 test("the wallet routes every draft and signature through the native plugin", async () => {
   const calls = [];
@@ -218,6 +218,7 @@ test("IdWallet.submit preserves KeyReleased maybeSent details and NotSent refusa
     await assert.rejects(
       () => IdWallet.submit(10),
       (error) => {
+        assert.ok(error instanceof NotSent, String(error));
         assert.ok(error instanceof IceRootError, String(error));
         assert.equal(error.code, "NotSent");
         assert.equal(error.details.reason, "fee_below_floor");

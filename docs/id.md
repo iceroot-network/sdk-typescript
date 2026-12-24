@@ -435,5 +435,6 @@ A validator's declaration is a memo of the form `iceroot:decl:v1 operator=... ho
 | `Indexer` | `IndexerUnusable` | an indexer that halted, whose relay serves another chain, or that has not indexed the height asked for (`details.problem`) |
 | `InvalidDeclaration`, `SnapshotPages` | the same | a memo that breaks the declaration grammar; pages of the snapshot route that are not one read |
 | `EventStream` | `EventStreamError` | the event stream cannot be used any further (`details.problem`): a gap, a duplicate, an event of another chain, ... |
+| `WrongToken`, `PreviewMismatch` | the same | a relay whose token is not ROOT with 18 decimals; a draft that cannot be read back from its unsigned bytes (also exported by `@iceroot-network/sdk/tauri`) |
 
 The classic-script build carries these functions in a script of their own with a global of its own, `IceRootSdkId`: `IceRootSdkId.IdKey.fromPhrase(...)`, loaded by `await IceRootSdkId.initId()` or, where fetching is not possible, `IceRootSdkId.initIdSync(IceRootSdkIdWasmBytes)` with `iceroot-sdk-id-bytes.js`. Its error classes are its own: tell its errors apart by their `code`, not by `instanceof` against the classes of the other script.

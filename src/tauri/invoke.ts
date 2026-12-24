@@ -8,9 +8,9 @@
 // or the application's capabilities do not allow the command) is `SdkNotInitialized`.
 
 import { IceRootError, SdkNotInitialized } from "../errors.js";
-import { errorFromCode } from "../internal/error-codes.js";
 import { fromHex, toHex } from "../internal/hex.js";
 import { BadResponse, InvalidArgument } from "../errors.js";
+import { errorFromCode } from "./error-codes.js";
 
 interface TauriInternals {
   invoke(command: string, args?: Record<string, unknown>, options?: unknown): Promise<unknown>;
