@@ -278,6 +278,62 @@ test("an error that repeating does not mend is thrown with its code, and one tha
   assert.deepEqual(asked, [2000, 2000]);
 });
 
+test("a web server page with 502, 503 or 504 keeps waitFinal asking, and a contradictory node error stops it", async () => {
+  const { relay, sent } = await connect({
+    "/mempool/transaction": [
+      { status: 502, text: "<html><body>502 Bad Gateway</body></html>", headers: { "content-type": "text/html" } },
+      { status: 503, text: "<html><body>503 Service Unavailable</body></html>", headers: { "content-type": "text/html" } },
+      { status: 504, text: "<html><body>504 Gateway Time-out</body></html>", headers: { "content-type": "text/html" } },
+      { file: "error-transaction-not-found.answer.json", status: 404 },
+    ],
+    "/block/transaction": [
+      { status: 502, text: "" },
+      { file: "block-transaction.pending.answer.json" },
+      { file: "block-transaction.pending-final.answer.json" },
+    ],
+    "/network/status": [
+      { status: 504, text: JSON.stringify({ error: "gateway timeout" }), headers: { "content-type": "application/json" } },
+      { file: "network-status.enforced-two.answer.json" },
+    ],
+  });
+  const viewed = json("block-transaction.pending.answer.json");
+  const found = { block_identifier: tip, timestamp: 1767225608000, transactions: [{ block_identifier: tip, transaction: viewed.transaction }], total_count: 1 };
+  const { indexer, sent: indexerSent } = await connectIndexer({
+    "/search/transactions": [
+      { status: 503, text: "<html><body>503 Service Unavailable</body></html>", headers: { "content-type": "text/html" } },
+      { text: JSON.stringify(found) },
+    ],
+  });
+  const { asked, sleep } = sleeps();
+  const result = await relay.waitFinal(TX, { indexer, sleep, intervalMs: 500 });
+  assert.equal(result.final, true);
+  assert.deepEqual(result.block, tip);
+  assert.equal(requested(sent, "/mempool/transaction"), 4);
+  assert.equal(requested(indexerSent, "/search/transactions"), 2);
+  assert.equal(requested(sent, "/block/transaction"), 3);
+  assert.equal(requested(sent, "/network/status"), 2);
+  assert.equal(asked.length, 10);
+
+  // A node error whose code contradicts its HTTP status stops the wait immediately with BadResponse,
+  // even on HTTP 502, 503 or 504; a web server error page on another status (such as 500) stops it too.
+  for (const [status, route, expectedDetail] of [
+    [502, { status: 502, file: "error-unavailable.answer.json" }, "the error code does not belong to the HTTP status"],
+    [503, { status: 503, file: "error-invalid-request.answer.json" }, "the error code does not belong to the HTTP status"],
+    [504, { status: 504, file: "error-node-syncing.answer.json" }, "the error code does not belong to the HTTP status"],
+    [500, { status: 500, text: "<html><body>500 Internal Server Error</body></html>", headers: { "content-type": "text/html" } }, "the answer is not a node error"],
+  ]) {
+    const contradictory = await connect({ "/block/transaction": route });
+    const waitSleeps = sleeps();
+    await assert.rejects(
+      contradictory.relay.waitFinal(TX, { block: tip, sleep: waitSleeps.sleep, intervalMs: 500 }),
+      (error) => error.code === "BadResponse" && error.details.status === status && error.details.detail === expectedDetail,
+      `HTTP ${status}`,
+    );
+    assert.deepEqual(waitSleeps.asked, [], `HTTP ${status} stops without retrying`);
+    assert.equal(requested(contradictory.sent, "/block/transaction"), 1, `HTTP ${status} asks once`);
+  }
+});
+
 test("the events of the indexer's stream wake the sleep and make the wait read again", async () => {
   const { relay, sent } = await connect({
     "/block/transaction": [{ file: "block-transaction.pending.answer.json" }, { file: "block-transaction.pending-final.answer.json" }],
@@ -314,6 +370,118 @@ test("a stream that fails costs only the early wake-up: the wait polls and goes 
   }
   const result = await relay.waitFinal(GENESIS_TX, { block: genesis, events: failing() });
   assert.equal(result.final, true);
+});
+
+test("waitFinal takes a dedicated IdEventStream, closes it when done, and refuses one already read before any request", async () => {
+  const EPOCH = "0123456789abcdef";
+  const encode = (text) => new TextEncoder().encode(text);
+  const hello = `event: hello\ndata: ${JSON.stringify({ epoch: EPOCH, oldest_id: 0, newest_id: 0 })}\n\n`;
+  const finalized =
+    `id: 1\nevent: block.finalized\ndata: ${JSON.stringify({
+      network_identifier: { blockchain: "iceroot", network: "iceroot-devnet" },
+      block_identifier: tip,
+    })}\n\n`;
+  let cancelled = false;
+  let pushEvent;
+  const openStream = () =>
+    new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(encode(hello));
+          pushEvent = () => controller.enqueue(encode(finalized));
+        },
+        cancel() {
+          cancelled = true;
+        },
+      }),
+      { status: 200, headers: { "content-type": "text/event-stream" } },
+    );
+
+  // A dedicated IdEventStream wakes the wait, is closed when the wait ends (even while still open),
+  // and cannot be read again afterwards.
+  const sentIndexer = [];
+  const baseIndexer = transportOf(INDEXER, {
+    "/network/list": { file: "network-list.answer.json" },
+    "/network/configuration": { file: "network-configuration.answer.json" },
+    "/indexer/status": { file: "indexer-status.answer.json" },
+  });
+  const indexer = await id.IdIndexer.connect(profile(), INDEXER, {
+    rateLimit: false,
+    transport: async (url, init) => {
+      const path = new URL(url).pathname.slice(new URL(INDEXER).pathname.length);
+      sentIndexer.push(path);
+      if (path === "/events") return openStream();
+      return baseIndexer.transport(url, init);
+    },
+  });
+  const { relay, sent } = await connect({
+    "/block/transaction": [{ file: "block-transaction.pending.answer.json" }, { file: "block-transaction.pending-final.answer.json" }],
+    "/network/status": { file: "network-status.enforced.answer.json" },
+  });
+  const dedicated = indexer.events();
+  let sleepsAsked = 0;
+  const sleep = () => {
+    sleepsAsked += 1;
+    pushEvent();
+    return new Promise(() => {});
+  };
+  const result = await relay.waitFinal(TX, { block: tip, sleep, events: dedicated });
+  assert.equal(result.final, true);
+  assert.ok(sleepsAsked >= 1);
+  assert.equal(requested(sent, "/block/transaction"), 2);
+  assert.equal(cancelled, true);
+  assert.throws(() => dedicated[Symbol.asyncIterator](), (error) => error.code === "InvalidArgument");
+
+  // Passing an already-read IdEventStream is refused immediately with InvalidArgument, before any request.
+  const beforeRelay = sent.length;
+  const beforeIndexer = sentIndexer.length;
+  await assert.rejects(
+    relay.waitFinal(TX, { block: tip, events: dedicated }),
+    (error) => error.code === "InvalidArgument",
+  );
+  assert.equal(sent.length, beforeRelay);
+  assert.equal(sentIndexer.length, beforeIndexer);
+
+  // Passing a stream the caller is already reading is refused without closing or disturbing it.
+  cancelled = false;
+  const shared = indexer.events();
+  const caller = shared[Symbol.asyncIterator]();
+  const first = await caller.next();
+  assert.equal(first.done, false);
+  assert.equal(first.value.name, "hello");
+  await assert.rejects(
+    relay.waitFinal(TX, { block: tip, events: shared }),
+    (error) => error.code === "InvalidArgument",
+  );
+  assert.equal(sent.length, beforeRelay);
+  assert.equal(cancelled, false);
+  pushEvent();
+  const second = await caller.next();
+  assert.equal(second.done, false);
+  assert.equal(second.value.name, "block.finalized");
+  shared.close();
+  await caller.return();
+
+  // An already-aborted signal opens no /events request, and an invalid transaction leaves a fresh stream unread.
+  const aborted = new AbortController();
+  aborted.abort();
+  const unread = indexer.events();
+  const beforeAbortIndexer = sentIndexer.length;
+  await assert.rejects(
+    relay.waitFinal(TX, { block: tip, signal: aborted.signal, events: unread }),
+    (error) => error.name === "AbortError",
+  );
+  assert.equal(sent.length, beforeRelay);
+  assert.equal(sentIndexer.length, beforeAbortIndexer);
+
+  const untouched = indexer.events();
+  await assert.rejects(
+    relay.waitFinal("abc", { events: untouched }),
+    (error) => error.code === "InvalidArgument",
+  );
+  const untouchedIterator = untouched[Symbol.asyncIterator]();
+  untouched.close();
+  await untouchedIterator.return();
 });
 
 test("the wait ends on a timeout and on an abort, and refuses bad options", async (t) => {
@@ -397,4 +565,76 @@ test("the wait's state machine is exported for hosts with a transport of their o
   assert.deepEqual(wait.feed({ status: 200, headers: [], body: fixture("block-transaction.enforced.answer.json") }), { next: "final", block: genesis });
   assert.deepEqual(wait.next(), { next: "final", block: genesis });
   assert.throws(() => wait.request({}), (error) => error.code === "InvalidArgument");
+});
+
+const sealed = (name) => ({ file: "sealed-v1/" + name + ".json" });
+const required = { ...sealed("error-history-version-required"), status: 400 };
+const finalView = json(sealed("block-transaction.sealed-unknown-size").file);
+const finalHash = finalView.transaction.transaction_identifier.hash;
+const finalBlock = json(sealed("block.mixed").file).block.block_identifier;
+
+test("a wait negotiates on the same step and checks the sealed row's own finality", async () => {
+  const pending = structuredClone(finalView);
+  pending.transaction.metadata.finalized = false;
+  const { relay, sent } = await connect({
+    "/network/options": sealed("options.history.relay"),
+    "/block/transaction": [required, { text: JSON.stringify(pending) }, sealed("block-transaction.sealed-unknown-size")],
+    "/network/status": { file: "network-status.enforced-two.answer.json" },
+  });
+  const result = await relay.waitFinal(finalHash, { block: finalBlock, intervalMs: 0, timeoutMs: 2000 });
+  assert.equal(result.final, true);
+  assert.deepEqual(result.block, finalBlock);
+  assert.deepEqual(sent.slice(2).map(({ path, body }) => [path, JSON.parse(body).history_version]), [
+    ["/block/transaction", undefined], ["/network/options", undefined], ["/block/transaction", 1],
+    ["/network/status", undefined], ["/block/transaction", 1],
+  ]);
+});
+
+test("a sealed row without finality cannot complete a wait as final", async () => {
+  const { relay } = await connect({
+    "/network/options": sealed("options.history.relay"),
+    "/block/transaction": sealed("block-transaction.sealed"),
+  });
+  await relay.request("networkOptions");
+  const block = json(sealed("block.sealed").file).block;
+  const result = await relay.waitFinal(block.transactions[0].transaction_identifier.hash, { block: block.block_identifier });
+  assert.deepEqual([result.final, result.reason], [false, "notEnforced"]);
+});
+
+test("history lookup negotiates independently and even a finalized search hit needs a valid block read", async () => {
+  const { indexer, sent } = await connectIndexer({
+    "/network/options": sealed("options.history.indexer"),
+    "/search/transactions": [{ ...sealed("error-search-history-version-required"), status: 400 }, sealed("search.sealed")],
+  });
+  const { relay, sent: relaySent } = await connect({
+    "/mempool/transaction": { file: "error-transaction-not-found.answer.json", status: 404 },
+    "/block/transaction": { ...sealed("error-unknown-field"), status: 400 },
+  });
+  const hash = json(sealed("search.sealed").file).transactions[0].transaction.transaction_identifier.hash;
+  await assert.rejects(relay.waitFinal(hash, { indexer, intervalMs: 0, timeoutMs: 2000 }),
+    (e) => e instanceof id.NodeError && e.historyRefusal === "unknown_field");
+  assert.deepEqual(sent.slice(3).map(({ path, body }) => [path, JSON.parse(body).history_version]), [
+    ["/search/transactions", undefined], ["/network/options", undefined], ["/search/transactions", 1],
+  ]);
+  assert.deepEqual(relaySent.slice(2).map(({ path, body }) => [path, JSON.parse(body).history_version]), [
+    ["/mempool/transaction", undefined], ["/block/transaction", undefined],
+  ]);
+});
+
+test("a malformed sealed row and terminal history refusals fail the wait", async () => {
+  const malformed = structuredClone(finalView);
+  delete malformed.transaction.metadata.witness_digest;
+  for (const [last, options, code, reads] of [
+    [{ text: JSON.stringify(malformed) }, "options.history.relay", "BadResponse", 2],
+    [required, "options.history.relay", "Node", 2],
+    [required, "options.unconfigured.relay", "Node", 1],
+  ]) {
+    const { relay, sent } = await connect({
+      "/network/options": sealed(options),
+      "/block/transaction": [required, last],
+    });
+    await assert.rejects(relay.waitFinal(finalHash, { block: finalBlock, intervalMs: 0, timeoutMs: 2000 }), { code });
+    assert.equal(requested(sent, "/network/options"), 1);
+    assert.equal(requested(sent, "/block/transaction"), reads);
+  }
 });

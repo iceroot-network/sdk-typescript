@@ -22,10 +22,11 @@
 import { installValidatorBuilders } from "#id-validator";
 
 import { BadResponse, InvalidArgument, KeyReleased } from "./errors.js";
+import { InvalidHistoryBytes, SealedTransaction } from "./id-errors.js";
 import type { ConnectOptions, Transport } from "./client.js";
 import { parse } from "./internal/bindings.js";
 import { idCall } from "./internal/id-bindings.js";
-import { IdCall, bodyBytes, pairsJson, type IdAnswer, type IdRequest, type IdResponse } from "./id-call.js";
+import { IdCall, bodyBytes, pairsJson, prepareIdCall, responseOf, sendIdCall, type IdAnswer, type IdNetworkOptions, type IdRequest, type IdResponse } from "./id-call.js";
 import type {
   CeremonyHandle,
   IdAuthorizationHandle,
@@ -59,6 +60,7 @@ import {
   type IdFinalityValidator,
   type IdStatusAnswer,
   type IdTransactionAnswer,
+  type IdTransactionView,
   type IdWaitFinalOptions,
   type IdWaitFinalResult,
 } from "./id-finality.js";
@@ -81,7 +83,7 @@ export * from "./id-activity.js";
 export * from "./id-finality.js";
 export * from "./id-signers.js";
 export * from "./id-indexer.js";
-export { IdCall, type IdAnswer, type IdRequest, type IdResponse } from "./id-call.js";
+export { IdCall, type IdAnswer, type IdNetworkOptions, type IdRequest, type IdResponse } from "./id-call.js";
 export { initId, initIdSync, isIdInitialized } from "./id-init.js";
 // The profile builders compute nothing in WebAssembly: an application that uses only this entry
 // makes its profile here and never imports the root entry (which, in Node, loads the first module).
@@ -610,6 +612,41 @@ export type IdOperationKind =
   | "genesis-issue"
   | "evidence";
 
+/**
+ * The two facts beyond an operation's kind that decide its fee floor ({@link FeeSchedule.floor},
+ * {@link signingFacts}).
+ *
+ * A `burn` is free for ROOT and pays the size term alone for any other asset; a
+ * `time-lock-transfer` pays its surcharge once per entry. A field that does not apply to the
+ * operation's kind is ignored.
+ */
+export interface FeeFloorDetail {
+  /** For a `burn`: whether the burned asset is ROOT (`true` when left out). */
+  readonly burnsRoot?: boolean;
+  /** For a `time-lock-transfer`: its number of entries (`1` when left out; `0` counts as `1`). */
+  readonly entries?: number;
+}
+
+function floorDetailWire(detail?: FeeFloorDetail): string | undefined {
+  if (detail === undefined) {
+    return undefined;
+  }
+  if (typeof detail !== "object" || detail === null || Array.isArray(detail)) {
+    throw new InvalidArgument("the fee floor facts are an object");
+  }
+  const body: { burnsRoot?: boolean; entries?: number } = {};
+  if (detail.burnsRoot !== undefined) {
+    if (typeof detail.burnsRoot !== "boolean") {
+      throw new InvalidArgument("burnsRoot is a boolean");
+    }
+    body.burnsRoot = detail.burnsRoot;
+  }
+  if (detail.entries !== undefined) {
+    body.entries = uint(detail.entries, U32, "the entries");
+  }
+  return wire(body);
+}
+
 /** The values of the fee floor: the base rate, the allowance per signature and the surcharge of each operation. */
 export class FeeSchedule {
   readonly #handle: IdFeeScheduleHandle;
@@ -648,11 +685,16 @@ export class FeeSchedule {
     );
   }
 
-  /** The least fee of a transaction of `kind` that is `length` bytes long with `signatures` signatures. */
-  floor(kind: IdOperationKind, length: number, signatures: number): bigint {
+  /**
+   * The least fee of a transaction of `kind` that is `length` bytes long with `signatures`
+   * signatures. Pass `detail` for a non-ROOT `burn` (`{ burnsRoot: false }`) or a multi-entry
+   * `time-lock-transfer` (`{ entries }`); leaving it out assumes a ROOT burn and one entry.
+   */
+  floor(kind: IdOperationKind, length: number, signatures: number, detail?: FeeFloorDetail): bigint {
     const bytes = uint(length, U32, "the length");
     const count = uint(signatures, U32, "the number of signatures");
-    return BigInt(idCall(() => this.#handle.floor(kind, bytes, count)));
+    const facts = floorDetailWire(detail);
+    return BigInt(idCall(() => this.#handle.floor(kind, bytes, count, facts)));
   }
 
   /** @internal */
@@ -941,8 +983,10 @@ export class IdTransaction {
   }
 
   /**
-   * Reads transaction bytes (or their hex text) with Heartwood's decoder; a refusal is
-   * `DecodeRefused` with the decoder's reason.
+   * Reads signed bytes, their hex text, or a node transaction with matching `metadata.raw`.
+   * Pass the whole view for history. A sealed row throws `SealedTransaction` before decoding.
+   * Missing or mismatched signed bytes throw `InvalidHistoryBytes`. Heartwood's decoder
+   * reports malformed bytes as `DecodeRefused` with its reason.
    *
    * Without `session` the bytes are read under the rules of the fresh genesis, which refuse every
    * operation of the asset group (a native asset, a time lock, a hash lock, a swap, an exit) as
@@ -950,7 +994,21 @@ export class IdTransaction {
    * milestone the relay states, as the node reads them; throws `RelayNotChecked` until the
    * session accepted the relay's configuration.
    */
-  static decode(bytes: Uint8Array | string, session?: IdSession): IdTransaction {
+  static decode(bytes: Uint8Array | string | IdTransactionView, session?: IdSession): IdTransaction {
+    if (typeof bytes === "object" && bytes !== null && !(bytes instanceof Uint8Array)) {
+      const metadata = bytes.metadata;
+      if (metadata?.witness_status === "sealed") {
+        throw new SealedTransaction();
+      }
+      if (metadata?.kind !== "transaction" || typeof metadata.raw !== "string") {
+        throw new InvalidHistoryBytes();
+      }
+      const signed = IdTransaction.decode(metadata.raw, session);
+      if (signed.id !== bytes.transaction_identifier?.hash) {
+        throw new InvalidHistoryBytes();
+      }
+      return signed;
+    }
     const raw = bytesOf(bytes, "a transaction");
     if (session === undefined) {
       return new IdTransaction(idCall((module) => module.IdSigned.decode(raw)));
@@ -1196,9 +1254,10 @@ export class IdBuilder {
    * `BURN` of `amount` base units of `asset` (its id, 64 lowercase hex digits; `"ROOT"` is the ROOT
    * burn, the same as {@link IdBuilder.burn}): the units leave the supply for good. To take them to
    * another chain use {@link IdBuilder.assetExit}. The fee of a burn of a native asset is the
-   * ordinary one, in ROOT; it needs the asset release ({@link IdBuilder.withRelayMilestone}). A burn
-   * of ROOT under the network's minimum is refused (`BuildRefused`, problem `burn-below-minimum`)
-   * once the builder knows the milestone.
+   * ordinary one, in ROOT; it needs the asset release (the option `assets`, or
+   * {@link IdBuilder.withRelayMilestone}), and before it the refusal is `BuildRefused` with the
+   * problem `asset_not_accepted`. A burn of ROOT under the network's minimum is refused
+   * (`BuildRefused`, problem `burn-below-minimum`) once the builder knows the milestone.
    */
   burnAsset(asset: string, amount: bigint): IdDraft {
     if (asset === ROOT_ASSET) {
@@ -1479,7 +1538,11 @@ export class IdSignedOffer {
     return new IdSignedOffer(idCall((module) => module.IdSignedOffer.fromFile(chain.handle, text)));
   }
 
-  /** Reads the offer part of a swap's body (the maker's terms and witness) strictly. */
+  /**
+   * Reads the offer part of a swap's body (the maker's terms and witness) strictly. An offer that
+   * carries a public key whose address is not the maker is refused with `BuildRefused` (problem
+   * `offer-maker`).
+   */
   static fromBytes(chain: IdChain, bytes: Uint8Array | string): IdSignedOffer {
     const raw = bytesOf(bytes, "an offer");
     return new IdSignedOffer(idCall((module) => module.IdSignedOffer.fromBytes(chain.handle, raw)));
@@ -1557,7 +1620,10 @@ export interface IdPin {
   readonly hrp: Hrp;
 }
 
-/** The pages of listing calls. */
+/**
+ * The pages of listing calls. Either field may be omitted: an omitted `offset` defaults to `0` and
+ * an omitted `limit` defaults to `100`. An explicit `limit` of `0` is refused with `InvalidRequest`.
+ */
 export interface IdPage {
   readonly offset?: number;
   readonly limit?: number;
@@ -1588,13 +1654,110 @@ export interface IdRoundValidators extends IdAnswer {
     readonly address: string;
     readonly forging_position: number;
     readonly blocks_produced: number;
+    /** On a chain that counts rounds by slot: the id of the consensus key in force for the round; absent on a chain that counts by height. */
+    readonly consensus_key_id?: Hex;
+    /** On a chain that counts rounds by slot: the validator's vote weight at the round's start, a decimal string; absent on a chain that counts by height. */
+    readonly vote_weight?: string;
+    /** On a chain that counts rounds by slot: the rank in the round-start ranking of all validators, from 1; absent on a chain that counts by height. */
+    readonly ranking_rank?: number;
   }[];
+}
+
+/** The status of a validator. */
+export type IdValidatorStatus = "active" | "resigned_temporary" | "resigned_permanent";
+
+/** A key of a validator: its id, the height it took effect, and (with `includeKeys`) the public key. */
+export interface IdValidatorKey {
+  readonly key_id: Hex;
+  readonly since_height: number;
+  /** The public key in hex, present only when `includeKeys` was requested. */
+  readonly public_key?: Hex;
+  /** For a pending consensus key, the round it takes effect. */
+  readonly active_from_round?: number;
+}
+
+/** The keys of a validator. */
+export interface IdValidatorKeys {
+  readonly consensus: IdValidatorKey;
+  readonly node: IdValidatorKey;
+  /** The consensus key an update announced that is not yet active. */
+  readonly pending_consensus?: IdValidatorKey;
+}
+
+/** A validator's current reward-sharing terms. */
+export interface IdValidatorTerms {
+  readonly share_basis_points: number;
+  readonly interval_days: number;
+  readonly payout_address: string;
+  readonly change_height: number;
+}
+
+/** A validator's place in the latest round snapshot. */
+export interface IdValidatorRanking {
+  readonly round: number;
+  /** The rank among active validators at the snapshot; absent when not active then. */
+  readonly rank?: number;
+  /** Whether the rank was within the seat cutoff (`false` without a rank); absent on older relays, where `seated` carries the same meaning. */
+  readonly within_cutoff?: boolean;
+  /** Deprecated alias for `within_cutoff`: whether the rank was within the seat cutoff. */
+  readonly seated: boolean;
+  /** The vote weight at the snapshot, a decimal string. */
+  readonly vote_weight: string;
+  readonly voters: number;
+}
+
+/** The newest valid attestation the node holds for a validator. */
+export interface IdValidatorAttestation {
+  readonly round: number;
+  readonly software_version: string;
+  /** The exact release tag the validator announced, when present; display this over `software_version` when present. */
+  readonly release?: string;
+}
+
+/** Details of an automatic temporary resignation while it stands. */
+export interface IdValidatorResignation {
+  /** Why the validator was resigned automatically (for example `"inactivity"`). */
+  readonly reason: string;
+  /** The height of the opening block that applied the resignation. */
+  readonly height: number;
+  /** The final round of the qualifying run of inactivity. */
+  readonly last_inactive_round: number;
+  /** The earliest height at which a revoke can apply, or `null` when unavailable or beyond the height range. */
+  readonly earliest_revoke_height?: number | null;
+}
+
+/** A validator as `/validator` and `/validator/list` report it. */
+export interface IdValidator {
+  readonly name: string;
+  readonly address: string;
+  readonly status: IdValidatorStatus;
+  /** Details of an automatic temporary resignation while it stands. */
+  readonly resignation?: IdValidatorResignation;
+  readonly registration_height: number;
+  readonly keys: IdValidatorKeys;
+  readonly terms?: IdValidatorTerms;
+  readonly ranking: IdValidatorRanking;
+  readonly attestation?: IdValidatorAttestation;
+  /** Whether this relay would refuse a vote naming this validator under its offline rule at the reported tip; absent on older relays and views without a pool record (treat as unknown). */
+  readonly vote_offline?: boolean;
+}
+
+/** The answer of `/validator`. */
+export interface IdValidatorAnswer extends IdAnswerStamp {
+  readonly validator: IdValidator;
+}
+
+/** The answer of `/validator/list`. */
+export interface IdValidatorList extends IdAnswerStamp {
+  readonly validators: readonly IdValidator[];
+  readonly total_count: number;
+  readonly next_offset?: number;
 }
 
 /** The arguments and the answer of each operation of {@link IdSession.prepare}. */
 export interface IdOperations {
   networkStatus: { args: Record<string, never>; answer: IdStatusAnswer };
-  networkOptions: { args: Record<string, never>; answer: IdAnswer };
+  networkOptions: { args: Record<string, never>; answer: IdNetworkOptions };
   networkConfiguration: { args: Record<string, never>; answer: IdConfiguration };
   networkFees: {
     args: {
@@ -1608,13 +1771,13 @@ export interface IdOperations {
     };
     answer: IdFeesAnswer;
   };
-  block: { args: { block?: IdBlockQuery; includeRaw?: boolean }; answer: IdBlockAnswer };
+  block: { args: { block?: IdBlockQuery; includeRaw?: boolean; historyVersion?: 1 }; answer: IdBlockAnswer };
   blockTransaction: {
-    args: { block: { index: number | bigint; hash: Hex }; transaction: Hex; includeRaw?: boolean };
+    args: { block: { index: number | bigint; hash: Hex }; transaction: Hex; includeRaw?: boolean; historyVersion?: 1 };
     answer: IdTransactionAnswer;
   };
   mempool: { args: { page?: IdPage }; answer: IdMempoolPage };
-  mempoolTransaction: { args: { transaction: Hex; includeRaw?: boolean }; answer: IdTransactionAnswer };
+  mempoolTransaction: { args: { transaction: Hex; includeRaw?: boolean; historyVersion?: 1 }; answer: IdTransactionAnswer };
   accountBalance: {
     args: { address: string; block?: IdBlockQuery; currencies?: readonly string[] };
     answer: IdAccountBalance;
@@ -1627,9 +1790,9 @@ export interface IdOperations {
   submit: { args: { transactions: readonly Hex[] }; answer: IdSubmitAnswer };
   validatorList: {
     args: { statuses?: readonly string[]; page?: IdPage; includeKeys?: boolean };
-    answer: IdAnswer;
+    answer: IdValidatorList;
   };
-  validator: { args: { name?: string; address?: string; includeKeys?: boolean }; answer: IdAnswer };
+  validator: { args: { name?: string; address?: string; includeKeys?: boolean }; answer: IdValidatorAnswer };
   validatorVoters: { args: { name?: string; address?: string; page?: IdPage }; answer: IdValidatorVoters };
   roundValidators: { args: { round?: number | bigint }; answer: IdRoundValidators };
   name: { args: { name: string }; answer: IdNameAnswer };
@@ -1639,7 +1802,7 @@ export interface IdOperations {
   asset: { args: { assetId: string }; answer: IdAssetAnswer };
   /** What left the chain through `ASSET_EXIT`, with the memo that names the destination. */
   assetExits: { args: { assetId: string; page?: IdPage }; answer: IdAssetExits };
-  /** One lock: a time-lock entry (by its escrow id) or a hash lock (by the id of the transaction that opened it), open or closed. */
+  /** One lock: a time-lock entry (by its escrow id) or a hash lock (by the id of the transaction that opened it), open or closed. An unknown lock id returns `NodeError` with `details.code === 2006` and `details.message === "lock_not_found"` (HTTP 404, not retriable). */
   lock: { args: { lockId: string }; answer: IdLockAnswer };
   /** The open locks of an account, as sender, as recipient, or both; with `claimableNow` for the ones it can claim. */
   accountLocks: {
@@ -1896,14 +2059,20 @@ export interface IdAccountDetails extends IdAnswerStamp {
   readonly ever_validator: boolean;
 }
 
-/** The answer of `/transaction/submit`. */
+/**
+ * The answer of `/transaction/submit`.
+ *
+ * `already_in_pool` and `already_confirmed` in `invalid` (when `transaction_identifier.hash` matches
+ * the submitted transaction's id) mean this transaction was sent before, not that it was refused.
+ */
 export interface IdSubmitAnswer {
   readonly accepted: readonly { readonly hash: Hex }[];
   readonly broadcast: readonly { readonly hash: Hex }[];
   readonly excess: readonly { readonly transaction_identifier: { readonly hash: Hex }; readonly reason: string }[];
   readonly invalid: readonly {
     readonly index: number;
-    readonly transaction_identifier: { readonly hash: Hex };
+    /** Present when the node could decode the transaction; absent for unreadable bytes. */
+    readonly transaction_identifier?: { readonly hash: Hex };
     readonly error: {
       readonly code: number;
       readonly message: string;
@@ -1969,7 +2138,7 @@ export class IdSession {
   /** Prepares `operation` with its arguments; refused with `RelayNotChecked` until the configuration was accepted. */
   prepare<K extends keyof IdOperations>(operation: K, args?: IdOperations[K]["args"]): IdCall<IdOperations[K]["answer"]> {
     const text = wire(args ?? {});
-    return new IdCall(idCall(() => this.#handle.prepare(operation, text)));
+    return prepareIdCall(this, operation, () => this.#handle.prepare(operation, text));
   }
 }
 
@@ -2010,7 +2179,9 @@ export interface SigningFacts {
  * The nonce, whether the transaction carries the account key, and the fee floor of an account's
  * next transaction of `kind` that is `length` bytes long with `signatures` signatures.
  * `details` is the `accountDetails` answer, `pending` the account's transactions read with
- * `mempoolTransaction`, and `fees` the schedule to sign against.
+ * `mempoolTransaction`, and `fees` the schedule to sign against. Pass `detail` for a non-ROOT
+ * `burn` (`{ burnsRoot: false }`) or a multi-entry `time-lock-transfer` (`{ entries }`); leaving
+ * it out assumes a ROOT burn and one entry.
  */
 export function signingFacts(
   details: IdAccountDetails | string,
@@ -2019,12 +2190,22 @@ export function signingFacts(
   kind: IdOperationKind,
   length: number,
   signatures: number,
+  detail?: FeeFloorDetail,
 ): SigningFacts {
   const bytes = uint(length, U32, "the length");
   const count = uint(signatures, U32, "the number of signatures");
+  const detailWire = floorDetailWire(detail);
   const facts = parse<{ nonce: string; confirmedNonce: string; carriesKey: boolean; feeFloor: string }>(
     idCall((module) =>
-      module.idSigningFacts(object(details, "the details"), typeof pending === "string" ? pending : wire(pending), fees.handle, kind, bytes, count),
+      module.idSigningFacts(
+        object(details, "the details"),
+        typeof pending === "string" ? pending : wire(pending),
+        fees.handle,
+        kind,
+        bytes,
+        count,
+        detailWire,
+      ),
     ),
   );
   return { nonce: BigInt(facts.nonce), confirmedNonce: BigInt(facts.confirmedNonce), carriesKey: facts.carriesKey, feeFloor: BigInt(facts.feeFloor) };
@@ -2072,7 +2253,7 @@ export class IdRelay {
     const relay = relays.relays[0] ?? url;
     const send = <T>(prepared: IdCall<T>): Promise<T> =>
       relays.sendTo(relay, prepared.request as RequestJson, (answer: Answer) =>
-        prepared.decode({ status: answer.status, headers: JSON.parse(answer.headers) as [string, string][], body: answer.body }),
+        prepared.decode(responseOf(answer)),
       );
     let network = options.network;
     if (network === undefined) {
@@ -2085,11 +2266,7 @@ export class IdRelay {
     const session = new IdSession(source, network);
     const prepared = session.configuration();
     const configuration = await relays.sendTo(relay, prepared.request as RequestJson, (answer: Answer) =>
-      session.acceptConfiguration({
-        status: answer.status,
-        headers: JSON.parse(answer.headers) as [string, string][],
-        body: answer.body,
-      }),
+      session.acceptConfiguration(responseOf(answer)),
     );
     return new IdRelay(relays, relay, session, configuration, source);
   }
@@ -2099,11 +2276,9 @@ export class IdRelay {
     return this.#session;
   }
 
-  /** Sends a prepared call and returns its decoded answer. */
+  /** Sends a prepared call. A missing history version can refresh options and retry the read once. */
   send<T>(prepared: IdCall<T>): Promise<T> {
-    return this.#relays.sendTo(this.#url, prepared.request as RequestJson, (answer: Answer) =>
-      prepared.decode({ status: answer.status, headers: JSON.parse(answer.headers) as [string, string][], body: answer.body }),
-    );
+    return sendIdCall(this.#relays, this.#url, this.#session, prepared);
   }
 
   /** Prepares `operation` on the session and sends it. */
@@ -2118,11 +2293,7 @@ export class IdRelay {
    * {@link IdRelay.send}; an HTTP 429 and an error status come back as responses, not as errors.
    */
   exchange(request: IdRequest): Promise<IdResponse> {
-    return this.#relays.sendTo(this.#url, request as RequestJson, (answer: Answer) => ({
-      status: answer.status,
-      headers: JSON.parse(answer.headers) as [string, string][],
-      body: answer.body,
-    }));
+    return this.#relays.sendTo(this.#url, request, responseOf);
   }
 
   /**
@@ -2185,7 +2356,9 @@ export class IdRelay {
    * requests. It resolves with the block the transaction is final in, or with the reason the wait
    * ended without that: the network does not enforce finality (`notEnforced`, never read as
    * "not final yet"), the block is unknown (`blockUnknown`) or the time ran out (`timeout`). An
-   * error that repeating the request does not mend is thrown with its code; a transport failure is
+   * error that repeating the request does not mend (including a node error that contradicts its
+   * HTTP status) is thrown with its code; a non-node-error HTTP 502, 503 or 504 page from a web
+   * server in front of the relay is asked again like the node's own 503; a transport failure is
    * thrown as it is. See {@link IdWaitFinalOptions} and {@link IdFinalityWait}.
    */
   waitFinal(transaction: Hex, options?: IdWaitFinalOptions): Promise<IdWaitFinalResult> {

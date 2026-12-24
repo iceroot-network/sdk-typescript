@@ -75,6 +75,7 @@ export type BuildRefusalProblem =
   | "authorization-expired"
   | "milestone-unset"
   | "not-in-force"
+  | "asset_not_accepted"
   | "exit-needs-memo"
   | "root-cannot-exit"
   | "burn-below-minimum"
@@ -117,6 +118,7 @@ export type BuildRefusal =
         | "offer-maker"
         | "swap-self-trade"
         | "swap-too-large"
+        | "asset_not_accepted"
         | "other";
     }
   | { readonly problem: "witness-members"; readonly planned: readonly number[]; readonly given: readonly number[] }
@@ -181,6 +183,7 @@ const PROBLEM_NAMES: ReadonlySet<string> = new Set<BuildRefusalProblem>([
   "authorization-expired",
   "milestone-unset",
   "not-in-force",
+  "asset_not_accepted",
   "exit-needs-memo",
   "root-cannot-exit",
   "burn-below-minimum",
@@ -204,6 +207,20 @@ function isProblemName(name: string): name is BuildRefusalProblem {
 export class NameListUnavailable extends IceRootError {
   constructor(message: string, details: ErrorDetails = {}) {
     super("NameListUnavailable", message, details);
+  }
+}
+
+/** A sealed row has no signed bytes to decode or verify. */
+export class SealedTransaction extends IceRootError {
+  constructor(message = "the transaction is sealed and its signatures cannot be verified", details: ErrorDetails = {}) {
+    super("SealedTransaction", message, details);
+  }
+}
+
+/** A history row does not carry signed bytes matching its transaction id. */
+export class InvalidHistoryBytes extends IceRootError {
+  constructor(message = "the history row lacks matching signed transaction bytes", details: ErrorDetails = {}) {
+    super("InvalidHistoryBytes", message, details);
   }
 }
 
@@ -236,6 +253,16 @@ export class InvalidSignature extends IceRootError {
 export class NodeError extends IceRootError {
   constructor(message: string, details: ErrorDetails = {}) {
     super("Node", message, details);
+  }
+
+  /** The two history negotiation refusals, only for the version field of an invalid request. */
+  get historyRefusal(): "history_version_required" | "unknown_field" | undefined {
+    const { status, code, field, refusal } = this.details;
+    if (status === 400 && code === 1000 && field === "history_version" &&
+        (refusal === "history_version_required" || refusal === "unknown_field")) {
+      return refusal;
+    }
+    return undefined;
   }
 }
 

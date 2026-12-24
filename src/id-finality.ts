@@ -22,8 +22,8 @@
 import { InvalidArgument } from "./errors.js";
 import type { IdRequest, IdResponse } from "./id-call.js";
 import { bodyBytes, pairsJson } from "./id-call.js";
-import type { BlockIdentifier, IdIndexerSession, IdSession } from "./id.js";
-import type { IdStreamOutput } from "./id-indexer.js";
+import type { BlockIdentifier, IdCurrency, IdIndexerSession, IdSession } from "./id.js";
+import { IdEventStream, type IdStreamOutput } from "./id-indexer.js";
 import { parse } from "./internal/bindings.js";
 import { errorFromCode } from "./internal/error-codes.js";
 import { idCall, type IdFinalityWaitHandle } from "./internal/id-bindings.js";
@@ -164,11 +164,48 @@ export interface IdFinalityConfiguration extends IdFinalityStamp {
 // transaction in the pool, it is absent, and it is never read as `false`.
 
 
+/** The sync stage a node reports in `networkStatus`. A later release may add other stage names. */
+export type IdSyncStage = "idle" | "syncing" | "upgrade_required" | (string & {});
+
+/** The sync state of a node in `networkStatus`. */
+export interface IdSyncStatus {
+  /** The height of the last applied block. */
+  readonly current_index: number;
+  /** The highest height among connected peers; absent without a peer. */
+  readonly target_index?: number;
+  /** The stage (`idle`, `syncing`, `upgrade_required`, or a stage a later release adds). */
+  readonly stage: IdSyncStage;
+  /** True when the node's tip is current and it is not holding for an upgrade. */
+  readonly synced: boolean;
+}
+
+/** Per-asset totals of a transaction when the asset layer is in force, ordered by asset id. */
+export interface IdAssetTotal {
+  readonly currency: IdCurrency;
+  /** Units issued by an `ASSET_CREATE` (the new asset's total supply), a decimal string. */
+  readonly issued: string;
+  /** Units burned by a `BURN`, a decimal string. */
+  readonly burned: string;
+  /** Units exited by an `ASSET_EXIT`, a decimal string. */
+  readonly exited: string;
+  /** Units that left an account's balance for escrow or a swap, a decimal string. */
+  readonly outflow: string;
+  /** Units credited to an account by creation, claim, refund or swap, a decimal string. */
+  readonly inflow: string;
+}
+
 /** The answer of `networkStatus`; `metadata.finalized_height` is there on a network that enforces finality. */
 export interface IdStatusAnswer {
   readonly current_block_identifier: BlockIdentifier;
   readonly current_block_timestamp: number;
   readonly genesis_block_identifier: BlockIdentifier;
+  /** The node's sync state (`idle`, `syncing`, `upgrade_required`, or a stage a later release adds). */
+  readonly sync_status: IdSyncStatus;
+  /** The peers, when peer disclosure is switched on. */
+  readonly peers?: readonly {
+    readonly peer_id: Hex;
+    readonly metadata: Readonly<Record<string, unknown>>;
+  }[];
   readonly metadata: {
     readonly chain_id: number;
     readonly protocol_version: number;
@@ -187,8 +224,21 @@ export interface IdTransactionView {
   readonly transaction_identifier: { readonly hash: Hex };
   readonly operations: readonly Readonly<Record<string, unknown>>[];
   readonly metadata?: {
+    readonly kind?: "transaction" | "block";
+    /** Original byte length, omitted when it cannot be recovered. */
+    readonly size?: number;
+    /** Signed bytes when requested and available. Never present on a sealed transaction. */
+    readonly raw?: Hex;
+    readonly witness?: readonly Readonly<Record<string, unknown>>[];
+    readonly witness_status?: "sealed" | "full";
+    /** Unsigned bytes from history v1. These cannot be submitted as a signed transaction. */
+    readonly unsigned?: Hex;
+    readonly witness_digest?: Hex;
+    readonly carried_key?: Hex;
     /** Whether the block is at or below the finalized height; absent in the pool and on a network that does not enforce finality. */
     readonly finalized?: boolean;
+    /** Per-asset totals of this transaction, ordered by asset id, when the asset layer is in force; absent before activation. */
+    readonly asset_totals?: readonly IdAssetTotal[];
     readonly [member: string]: unknown;
   };
   readonly [member: string]: unknown;
@@ -335,7 +385,9 @@ export class IdFinalityWait {
   /**
    * Gives the wait the answer to the request that is outstanding, undecoded, as the transport got
    * it. An answer that is an error of the node is not thrown: the wait says what it ends, and a
-   * rate limit that named a wait is `retryAfterSeconds` of the next step.
+   * rate limit that named a wait is `retryAfterSeconds` of the next step. A non-node-error HTTP
+   * 502, 503 or 504 page from a web server in front of the relay keeps the wait asking like the
+   * node's own 503, while a node error that contradicts its HTTP status stops it.
    */
   feed(response: IdResponse): IdWaitStep {
     const status = uint(response.status, U16, "the status");
@@ -372,10 +424,12 @@ export interface IdWaitFinalOptions {
   /** Asked where the transaction is once the pool has let go of it. Without it, and without `block`, the wait ends with the reason `blockUnknown` at that point: the relay has no route from a transaction's id to its block. */
   readonly indexer?: IdFinalityIndexer;
   /**
-   * The indexer's event stream ({@link IdIndexer.events}): its `block.finalized` events wake the
-   * wait and make it read the transaction again. The wait carries on by polling when the stream
-   * ends or fails, and stops reading it when the wait is over. The stream is the caller's: it is
-   * not closed here.
+   * A dedicated indexer event stream ({@link IdIndexer.events}) for this wait alone: its
+   * `block.finalized` events wake the wait and make it read the transaction again. An
+   * {@link IdEventStream} can be read once, so passing one that is already being read or was
+   * already read is refused with `InvalidArgument` before any request is sent. The wait closes
+   * the stream when the wait ends, and carries on by polling if the stream ends or fails before
+   * then.
    */
   readonly events?: AsyncIterable<IdStreamOutput>;
   /** The time between two requests, in milliseconds (0 to 2^31 - 1); 2,000 by default. A rate limit that names a longer wait is waited out, up to a minute. */
@@ -423,6 +477,12 @@ function defaultSleep(milliseconds: number, signal?: AbortSignal): Promise<void>
     };
     signal?.addEventListener("abort", onAbort, { once: true });
   });
+}
+
+function checkAborted(signal: AbortSignal | undefined): void {
+  if (signal?.aborted === true) {
+    throw abortReason(signal);
+  }
 }
 
 function abortReason(signal: AbortSignal | undefined): unknown {
@@ -510,34 +570,31 @@ export async function waitFinal(relay: IdFinalityRelay, transaction: Hex, option
     new Promise((resolve) => {
       wake = resolve;
     });
-  let reading: AsyncIterator<IdStreamOutput> | undefined;
-  if (options.events !== undefined) {
-    const iterator = options.events[Symbol.asyncIterator]();
-    reading = iterator;
-    void (async () => {
-      try {
-        for (;;) {
-          const item = await iterator.next();
-          if (item.done === true) {
-            return;
-          }
-          if (item.value.kind === "event" && item.value.name === "block.finalized") {
-            notices.push(item.value.data);
-            wake?.();
-          }
-        }
-      } catch {
-        // A stream that ends or fails only costs the wait its early wake-up: it polls anyway.
-      }
-    })();
-  }
+  const reading = options.events?.[Symbol.asyncIterator]();
 
   const end = (reason: IdWaitEnd): IdWaitFinalResult => ({ final: false, reason, progress: wait.progress });
   try {
+    checkAborted(signal);
+    if (reading !== undefined) {
+      void (async () => {
+        try {
+          for (;;) {
+            const item = await reading.next();
+            if (item.done === true) {
+              return;
+            }
+            if (item.value.kind === "event" && item.value.name === "block.finalized") {
+              notices.push(item.value.data);
+              wake?.();
+            }
+          }
+        } catch {
+          // A stream that ends or fails only costs the wait its early wake-up: it polls anyway.
+        }
+      })();
+    }
     for (;;) {
-      if (signal?.aborted === true) {
-        throw abortReason(signal);
-      }
+      checkAborted(signal);
       let step = wait.next();
       for (let notice = notices.shift(); notice !== undefined; notice = notices.shift()) {
         step = wait.finalizedBlock(notice);
@@ -584,7 +641,11 @@ export async function waitFinal(relay: IdFinalityRelay, transaction: Hex, option
       }
     }
   } finally {
-    // Stops reading the stream; a read that is waiting for its next event ends with the stream.
+    // Closes a dedicated IdEventStream right away (even while waiting for the next chunk) and
+    // stops reading any other async iterable.
+    if (options.events instanceof IdEventStream) {
+      options.events.close();
+    }
     void reading?.return?.()?.catch(() => undefined);
   }
 }

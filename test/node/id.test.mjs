@@ -103,8 +103,29 @@ test("an asset transfer requires the asset release", () => {
   const builder = id.IdBuilder.create(chain, fees, sender, 2n);
   assert.throws(
     () => builder.transferAsset(asset, outputs),
-    (error) => error.code === "BuildRefused" && error.details.problem === "asset_not_accepted",
+    (error) =>
+      error instanceof id.BuildRefused &&
+      error.code === "BuildRefused" &&
+      error.details.problem === "asset_not_accepted" &&
+      error.problem === "asset_not_accepted" &&
+      error.refusal.problem === "asset_not_accepted",
   );
+});
+
+test("an asset burn requires the asset release", () => {
+  const { asset, chain, sender, fees } = assetTransferVector();
+  const builder = id.IdBuilder.create(chain, fees, sender, 2n);
+  assert.throws(
+    () => builder.burnAsset(asset, 5n),
+    (error) =>
+      error instanceof id.BuildRefused &&
+      error.code === "BuildRefused" &&
+      error.details.problem === "asset_not_accepted" &&
+      error.problem === "asset_not_accepted" &&
+      error.refusal.problem === "asset_not_accepted",
+  );
+  assert.equal(builder.burnAsset("ROOT", 5n).id, builder.burn(5n).id);
+  assert.equal(builder.burnAsset("0".repeat(64), 5n).id, builder.burn(5n).id);
 });
 
 test("an asset transfer encodes the frozen core's two-recipient body", () => {
@@ -160,7 +181,13 @@ test("the DNS presets pin network identities and require a live service", () => 
   assert.equal(presets.mainnet.base, "https://api-mainnet.iceroot.com");
   assert.equal(presets.mainnet.chainId, "7668");
   assert.equal(presets.mainnet.hrp, "ice");
-  assert.throws(() => profiles.idTestnet(), sdk.InvalidProfile);
+  assert.deepEqual(profiles.idTestnet().api, {
+    relays: ["https://api-testnet.iceroot.com/api"],
+    indexer: "https://api-testnet.iceroot.com/indexer/api",
+  });
+  assert.deepEqual(profiles.idTestnet().chain, { chainId: "17668", hrp: "tice" });
+  assert.equal(profiles.idTestnet().id, "testnet");
+  assert.equal(profiles.idTestnet().coinType, 1);
   assert.throws(() => profiles.idMainnet(), sdk.InvalidProfile);
   assert.throws(
     () => new id.IdSession(profiles.idDevnet(), "iceroot-devnet")
@@ -444,4 +471,191 @@ test("a public key or address the module wrote that is not hex is a BadResponse,
   } finally {
     key.release();
   }
+});
+
+const history = (file) => json(`sealed-v1/${file}.json`);
+
+test("the complete history fixture set matches the pinned Core manifest", () => {
+  const sums = fixture("sealed-v1/SHA256SUMS");
+  const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
+  assert.equal(hash(sums), "2c55d880a79a2d9307d998682dc39bb36faacada6c6089ec1dca638edd3db65c");
+  for (const line of sums.toString().trimEnd().split("\n")) {
+    const [digest, name] = line.split("  ");
+    assert.equal(hash(fixture(`sealed-v1/${name}`)), digest, name);
+  }
+});
+
+test("all unconfigured relay captures decode and history request bytes stay unchanged", () => {
+  function capture(n) {
+    const bytes = fixture(`sealed-v1/unchanged-off/api-${n}`);
+    return { status: Number(bytes.subarray(0, 3)), body: bytes.subarray(bytes.indexOf(10) + 1) };
+  }
+  function check(call, n) {
+    const response = capture(n);
+    assert.ok(!call.request.body.includes("history_version"));
+    const result = call.decode(response);
+    assert.deepEqual(result, JSON.parse(response.body), `capture ${n}`);
+    return result;
+  }
+  const network_identifier = check(id.IdCall.networkList(), 0).network_identifiers[0];
+  const session = new id.IdSession(profile({}), network_identifier.network);
+  // The recording's genesis differs from the one in the configuration example.
+  const configuration = json("network-configuration.answer.json");
+  configuration.genesis_hash = JSON.parse(capture(2).body).genesis_block_identifier.hash;
+  session.acceptConfiguration({ status: 200, body: JSON.stringify(configuration) });
+  assert.equal(check(session.prepare("networkOptions"), 1).history_versions, undefined);
+  check(session.prepare("networkStatus"), 2);
+  check(session.prepare("mempool"), 3);
+  for (let index = 1; index <= 4; index++) {
+    const n = 1 + 3 * index;
+    const call = session.prepare("block", { block: { index }, includeRaw: true, historyVersion: 1 });
+    assert.equal(call.request.body, JSON.stringify({ network_identifier, block_identifier: { index }, include_raw: true }));
+    const { block } = check(call, n);
+    for (const [i, row] of block.transactions.entries()) {
+      const lookup = session.prepare("blockTransaction", {
+        block: block.block_identifier, transaction: row.transaction_identifier.hash, includeRaw: true, historyVersion: 1,
+      });
+      assert.equal(lookup.request.body, JSON.stringify({
+        network_identifier, block_identifier: block.block_identifier, transaction_identifier: row.transaction_identifier, include_raw: true,
+      }));
+      assert.deepEqual(check(lookup, n + 1 + i).transaction, row);
+      if (!id.isBlockLevel(row)) {
+        const activity = id.readActivity(row);
+        assert.equal(activity.size, row.metadata.size);
+        assert.equal("witnessStatus" in activity, false);
+      }
+    }
+  }
+  assert.throws(() => session.prepare("block").decode(capture(16)), (e) => e.historyRefusal === "unknown_field");
+});
+
+test("signed decoding checks a full row's id and refuses sealed input before parsing bytes", () => {
+  const full = history("block-transaction.full-negotiated").transaction;
+  const sealed = history("block-transaction.sealed").transaction;
+  for (const session of [undefined, checkedSession("network-configuration.full-milestone.answer.json")]) {
+    assert.equal(id.IdTransaction.decode(full, session).hex, full.metadata.raw);
+    assert.throws(() => id.IdTransaction.decode(sealed, session), id.SealedTransaction);
+    const contradictory = { ...sealed, metadata: { ...sealed.metadata, raw: full.metadata.raw } };
+    assert.throws(() => id.IdTransaction.decode(contradictory, session), id.SealedTransaction);
+    assert.throws(() => id.readActivity(contradictory), sdk.BadResponse);
+    assert.throws(() => id.IdTransaction.decode({ ...full, transaction_identifier: { hash: GENESIS } }, session), id.InvalidHistoryBytes);
+  }
+  assert.throws(() => id.IdTransaction.decode(json("block-transaction.answer.json").transaction), id.InvalidHistoryBytes);
+});
+
+test("only options on this session enable history, never for pool requests", () => {
+  const session = checkedSession();
+  const other = checkedSession();
+  const block = history("block.sealed").block;
+  const transaction = block.transactions[0].transaction_identifier.hash;
+  const lookup = { block: block.block_identifier, transaction, includeRaw: true, historyVersion: 1 };
+  const body = (call) => JSON.parse(call.request.body);
+  for (const versions of [undefined, [2], [1, 2], [1], undefined]) {
+    const options = history("options.unconfigured.relay");
+    options.history_versions = versions;
+    session.prepare("networkOptions").decode({ status: 200, body: JSON.stringify(options) });
+    const version = versions?.includes(1) ? 1 : undefined;
+    assert.equal(body(session.prepare("block")).history_version, version);
+    assert.equal(body(session.prepare("blockTransaction", lookup)).history_version, version);
+    assert.equal(body(other.prepare("blockTransaction", lookup)).history_version, undefined);
+    assert.equal(body(session.prepare("mempoolTransaction", { transaction, historyVersion: 1 })).history_version, undefined);
+  }
+  assert.throws(() => session.prepare("block", { historyVersion: 2 }), sdk.InvalidArgument);
+  assert.throws(() => session.prepare("block", { historyVersion: "1" }), sdk.InvalidArgument);
+});
+
+test("node answers keep sync stages, lock_not_found, extended validator/round/block fields, and optional page defaults", () => {
+  const session = checkedSession();
+
+  // Sync stages: all known values plus a stage a later release adds.
+  for (const stage of ["idle", "syncing", "upgrade_required", "future_stage"]) {
+    const status = json("network-status.answer.json");
+    status.sync_status.stage = stage;
+    status.sync_status.synced = stage === "idle";
+    const decoded = session.prepare("networkStatus").decode({ status: 200, body: JSON.stringify(status) });
+    assert.equal(decoded.sync_status.stage, stage);
+  }
+
+  // lock_not_found (code 2006, 404, non-retriable).
+  const lockCall = session.prepare("lock", { lockId: "11".repeat(32) });
+  assert.throws(
+    () =>
+      lockCall.decode({
+        status: 404,
+        body: JSON.stringify({ code: 2006, message: "lock_not_found", retriable: false }),
+      }),
+    (error) =>
+      error instanceof id.NodeError &&
+      error.details.status === 404 &&
+      error.details.code === 2006 &&
+      error.details.message === "lock_not_found" &&
+      error.details.retriable === false,
+  );
+
+  // Validator record fields: resignation, vote_offline, attestation.release, ranking.within_cutoff.
+  const valAnswer = json("validator.answer.json");
+  valAnswer.validator.status = "resigned_temporary";
+  valAnswer.validator.resignation = {
+    reason: "inactivity",
+    height: 10,
+    last_inactive_round: 2,
+    earliest_revoke_height: 50,
+  };
+  valAnswer.validator.ranking.seated = false;
+  valAnswer.validator.ranking.within_cutoff = false;
+  delete valAnswer.validator.ranking.rank;
+  valAnswer.validator.attestation.release = "v0.1.0-rc1";
+  valAnswer.validator.vote_offline = true;
+  const decodedVal = session.prepare("validator", { name: "exampleval" }).decode({ status: 200, body: JSON.stringify(valAnswer) });
+  assert.deepEqual(decodedVal.validator.resignation, valAnswer.validator.resignation);
+  assert.equal(decodedVal.validator.vote_offline, true);
+  assert.equal(decodedVal.validator.attestation.release, "v0.1.0-rc1");
+  assert.equal(decodedVal.validator.ranking.within_cutoff, false);
+
+  // Round validators slot-based fields: consensus_key_id, vote_weight, ranking_rank.
+  const roundAnswer = json("round-validators.answer.json");
+  roundAnswer.validators[0].consensus_key_id = "54ac0ee49966bc85a11d9ee2db27af5188b641448317a3ed0b851bae8b8e01d2";
+  roundAnswer.validators[0].vote_weight = "250000000000000000000";
+  roundAnswer.validators[0].ranking_rank = 1;
+  const decodedRound = session.prepare("roundValidators", {}).decode({ status: 200, body: JSON.stringify(roundAnswer) });
+  assert.equal(decodedRound.validators[0].consensus_key_id, roundAnswer.validators[0].consensus_key_id);
+  assert.equal(decodedRound.validators[0].vote_weight, "250000000000000000000");
+  assert.equal(decodedRound.validators[0].ranking_rank, 1);
+
+  // Transaction metadata.asset_totals.
+  const txAnswer = json("block-transaction.answer.json");
+  const totals = [
+    {
+      currency: { symbol: "ROOT", decimals: 18, metadata: { asset_id: "00".repeat(32) } },
+      issued: "0",
+      burned: "0",
+      exited: "0",
+      outflow: "100",
+      inflow: "100",
+    },
+  ];
+  txAnswer.transaction.metadata.asset_totals = totals;
+  const decodedTx = session
+    .prepare("blockTransaction", {
+      block: json("block-two.answer.json").block.block_identifier,
+      transaction: txAnswer.transaction.transaction_identifier.hash,
+    })
+    .decode({ status: 200, body: JSON.stringify(txAnswer) });
+  assert.deepEqual(decodedTx.transaction.metadata.asset_totals, totals);
+
+  // Optional page defaults (offset -> 0, limit -> 100), while explicit limit: 0 is refused.
+  const body = (call) => JSON.parse(call.request.body);
+  assert.deepEqual(
+    [body(session.prepare("mempool", { page: { offset: 10 } })).offset, body(session.prepare("mempool", { page: { offset: 10 } })).limit],
+    [10, 100],
+  );
+  assert.deepEqual(
+    [body(session.prepare("mempool", { page: { limit: 5 } })).offset, body(session.prepare("mempool", { page: { limit: 5 } })).limit],
+    [0, 5],
+  );
+  assert.deepEqual(
+    [body(session.prepare("mempool", { page: {} })).offset, body(session.prepare("mempool", { page: {} })).limit],
+    [0, 100],
+  );
+  assert.throws(() => session.prepare("mempool", { page: { limit: 0 } }), (error) => error.code === "InvalidRequest");
 });

@@ -55,7 +55,7 @@ export const NAMES = Object.freeze({
   FUNDER_CHROMIUM: "the address index of the account that funds the Chromium run (default 2: genesis-2)",
   FUNDER_RUST: "the address index of the account that funds the native Rust run (default 0: team-placeholder-1)",
   VALIDATOR_NODE: "the fixture validator (0 to 52) whose account the Node run declares terms from (default 0)",
-  VALIDATOR_CHROMIUM: "the fixture validator the Chromium run declares terms from (default 1)",
+  VALIDATOR_CHROMIUM: "the fixture validator whose vote Chromium expects the node to refuse (default 1)",
   ENDPOINT: "the URL of the app-wiring endpoint with its API base path; case 16 repeats the connection through it",
   ENDPOINT_TOKEN: "the bearer token of the endpoint (a secret: an environment file that holds it must not be readable by others)",
   ROUNDS: "the rounds the chain may run, 2 unless a named exception asks for more (at most 5)",
@@ -260,7 +260,7 @@ export function settingsFrom(source, file = {}, { root = ROOT } = {}) {
     chromium: integer(get("VALIDATOR_CHROMIUM"), "VALIDATOR_CHROMIUM", { max: 52, fallback: 1 }),
   };
   if (validators.node === validators.chromium) {
-    throw new EnvironmentError("the Node and Chromium runs declare terms from different validators");
+    throw new EnvironmentError("the Node and Chromium runs must use different validators");
   }
   const artifacts = get("ARTIFACTS");
   return Object.freeze({

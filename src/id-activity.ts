@@ -610,8 +610,13 @@ export interface IdActivity {
   readonly fee: bigint;
   /** The memo, which an application shows escaped and never interprets. */
   readonly memo: string;
-  /** The length of the whole transaction in bytes. */
-  readonly size: number;
+  /** Original byte length, or `null` when sealing leaves it unknown. */
+  readonly size: number | null;
+  /** Present only when the server supplied history v1. */
+  readonly witnessStatus?: "sealed" | "full";
+  readonly witnessDigest?: Hex;
+  /** The public key carried by a first send, when available. */
+  readonly carriedKey?: Hex;
   /** The blocks on top of the transaction's, itself included; absent in the pool. */
   readonly confirmations?: number;
   /** Whether the block is final, on a network that enforces finality; absent otherwise. */
@@ -688,7 +693,7 @@ function changesOf(operations: unknown): IdBalanceChange[] {
  * row of the indexer's `searchTransactions`. The balance changes, the sender, the fee, the memo
  * and the typed fields of the operation come out in plain values.
  *
- * The block-level transaction (rewards and donations, `metadata.kind` `block`) has no sender and
+ * The block-level transaction (rewards and protocol-level funding, `metadata.kind` `block`) has no sender and
  * no type: reading it is a `BadResponse`; skip it with {@link isBlockLevel}.
  */
 export function readActivity(view: unknown): IdActivity {
@@ -697,6 +702,13 @@ export function readActivity(view: unknown): IdActivity {
   const metadata = record(v["metadata"], "a transaction's metadata");
   if (metadata["kind"] !== "transaction") {
     throw new BadResponse("a block-level transaction is not an account's transaction");
+  }
+  const witnessStatus = metadata["witness_status"];
+  if (witnessStatus !== undefined && witnessStatus !== "sealed" && witnessStatus !== "full") {
+    fail("a transaction's witness status");
+  }
+  if (witnessStatus === "sealed" && (metadata["witness"] !== undefined || metadata["raw"] !== undefined)) {
+    fail("a sealed transaction");
   }
   const typeName = text(metadata["type_name"], "a transaction");
   const sender = text(metadata["sender"], "a transaction");
@@ -717,7 +729,12 @@ export function readActivity(view: unknown): IdActivity {
     nonce: units(metadata["nonce"], "a transaction"),
     fee: units(metadata["fee"], "a transaction"),
     memo: text(metadata["memo"], "a transaction"),
-    size: whole(metadata["size"], "a transaction"),
+    size: witnessStatus === "sealed" && metadata["size"] === undefined ? null : whole(metadata["size"], "a transaction"),
+    ...(witnessStatus === undefined ? {} : {
+      witnessStatus,
+      witnessDigest: text(metadata["witness_digest"], "a witness digest"),
+      ...(metadata["carried_key"] === undefined ? {} : { carriedKey: text(metadata["carried_key"], "a carried key") }),
+    }),
     ...(typeof metadata["confirmations"] === "number" ? { confirmations: metadata["confirmations"] } : {}),
     ...(typeof metadata["finalized"] === "boolean" ? { finalized: metadata["finalized"] } : {}),
     detail,
@@ -748,7 +765,7 @@ export function readActivity(view: unknown): IdActivity {
   return Object.freeze(activity);
 }
 
-/** Whether `view` is the block-level transaction of a block (its rewards and donations), which {@link readActivity} does not read. */
+/** Whether `view` is the block-level transaction of a block (its rewards and protocol-level funding), which {@link readActivity} does not read. */
 export function isBlockLevel(view: unknown): boolean {
   if (typeof view !== "object" || view === null) {
     return false;

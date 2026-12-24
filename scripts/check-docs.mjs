@@ -3,6 +3,7 @@
 //   - every fenced code block is preceded by a sample status marker, and every marker by a code block;
 //   - pending and later samples name what they depend on;
 //   - relative links point at files that exist, and their anchors at headings that exist;
+//   - a page that shows code in which somebody confirms something shows the example's own file;
 //   - no em dash or en dash is used.
 //
 //   node scripts/check-docs.mjs                 check, print a summary, exit 1 on a problem
@@ -25,6 +26,10 @@ const MARKER = /^<!-- sample: (pending|later|verified|plain)(?: ([0-9]+\.[0-9]+\
 const ANY_MARKER = /^<!-- sample:/;
 const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 const LINK = /!?\[(?:[^\]\\]|\\.)*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
+// What a reader copies into a wallet decides what its users confirm, so these samples are the example's files word for word.
+const FROM_EXAMPLE = {
+  "docs/quickstart/vite-react.md": ["examples/vite-react-wallet/src/Send.tsx", "examples/vite-react-wallet/src/SignIn.tsx"],
+};
 const FORBIDDEN = [
   ["—", "em dash"],
   ["–", "en dash"],
@@ -214,6 +219,14 @@ async function main() {
           problems.push(`${doc.relative}:${link.line}: no heading for anchor #${anchor} in ${target.relative}`);
         }
       }
+    }
+  }
+
+  for (const [page, sources] of Object.entries(FROM_EXAMPLE)) {
+    const shown = parsed.get(path.join(ROOT, page))?.samples.map((sample) => sample.code.trimEnd()) ?? [];
+    for (const source of sources) {
+      const code = (await readFile(path.join(ROOT, source), "utf8")).trimEnd();
+      if (!shown.includes(code)) problems.push(`${page}: no sample is ${source} word for word`);
     }
   }
 

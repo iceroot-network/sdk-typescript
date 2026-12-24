@@ -23,7 +23,7 @@ const ready: boolean = isIdInitialized();
 
 ## Keys, addresses and amounts
 
-`profiles.idDevnet()` uses the DNS preset for chain 27668 with the `tice` prefix: the relay at `https://api-devnet.iceroot.com/api` and the indexer at `https://api-devnet.iceroot.com/indexer/api`. Pass relay and indexer options to use a custom devnet. The `presets` export lists all three DNS endpoints (the same paths on each network) and chain identities. `profiles.idTestnet()` and `profiles.idMainnet()` throw `InvalidProfile` until launch.
+`profiles.idDevnet()` uses the DNS preset for chain 27668 with the `tice` prefix: the relay at `https://api-devnet.iceroot.com/api` and the indexer at `https://api-devnet.iceroot.com/indexer/api`. Pass relay and indexer options to use a custom devnet. The `presets` export lists all three DNS endpoints (the same paths on each network) and chain identities. `profiles.idTestnet()` is the public testnet, chain 17668, in the same way. To use a relay of your own on the testnet, give it to `profiles.idDevnet` with `chainId: "17668"`. `profiles.idMainnet()` throws `InvalidProfile` until launch.
 
 Account keys come from a recovery phrase at `m/44'/1'/account'/0'/index'`. Validator, second and multisig member keys come from a 32-byte seed.
 
@@ -99,7 +99,7 @@ key.release();
 
 `IdBuilder.forCeremony` builds the transactions of a genesis block under an `IdCeremony`: every signature and proof is bound to the ceremony id, and the fee is 0.
 
-`FeeSchedule` holds the fee floor's values: from the first milestone, from a `/network/configuration` answer (the tip's), or from a `/network/fees` answer (the next block's, the one that judges the transaction). A fee below the floor is `FeeBelowFloor` with `details.floor` and `details.fee`.
+`FeeSchedule` holds the fee floor's values: from the first milestone, from a `/network/configuration` answer (the tip's), or from a `/network/fees` answer (the next block's, the one that judges the transaction). `FeeSchedule.floor` and `signingFacts` also take an optional `FeeFloorDetail` (`{ burnsRoot?: boolean; entries?: number }`) for operations whose floor depends on more than their kind: pass `{ burnsRoot: false }` for a burn of another asset than ROOT, and `{ entries }` for a multi-entry time-locked transfer (without `detail`, they assume a ROOT burn and one entry). A fee below the floor is `FeeBelowFloor` with `details.floor` and `details.fee`.
 
 ### Wallet draft methods
 
@@ -153,7 +153,14 @@ const builder = IdBuilder.create(chain, fees, sender, BigInt(details.nonce) + 1n
 const create = builder.assetCreate({ name: "Test Coin", symbol: "TSTX", decimals: 6, supply: 1_000_000_000n });
 console.log(create.createdAsset, create.preview(chain.hrp, key).detail);   // show it, then:
 const signed = create.sign(key);
-await relay.request("submit", { transactions: [signed.hex] });
+// Store `signed.hex` before sending; on a lost answer or server error, resend it instead of building a new transaction.
+const answer = await relay.request("submit", { transactions: [signed.hex] });
+const invalid = answer.invalid.find((entry) => entry.index === 0);
+const refusal = invalid?.error.details?.["refusal"];
+const sent =
+  answer.accepted.some((entry) => entry.hash === signed.id) ||
+  ((refusal === "already_in_pool" || refusal === "already_confirmed") && invalid?.transaction_identifier?.hash === signed.id);
+if (!sent) throw new Error(`submission did not confirm admission for ${signed.id}`);
 
 // A hash lock: keep the secret until the other side has locked too.
 const secret = IdHtlc.newSecret();
@@ -173,7 +180,7 @@ console.log(lock.escrowIds);
 
 `timeLockTransfer(asset, entries)` holds each entry `{ address, amount, unlockSlot }` in escrow for its recipient until the slot (the seconds after the network's epoch divided by the block time). It needs 1 to `timeLocks.maxEntries` entries, each at least `timeLockMinEntryWholeUnits` whole units of the asset, and an unlock slot after the current round (the node refuses one inside the round: `unlock_not_in_future`). `builder.checkTimeLockMinimum(decimals, entries)` checks the minimum without building (`time-lock-entry-below-minimum`). The recipient claims unlocked entries with `timeLockClaim(asset, lockIds)`.
 
-The incoming locks of an account are the node's `accountLocks` answer: `relay.request("accountLocks", { address, role: "recipient" })` lists the open locks with `claimable_now`, `role: "sender"` the outgoing ones, and `relay.request("lock", { lockId })` shows one lock (its state, its unlock slot or its expiry, the secret once revealed). `accountDetails` and `accountAllBalances` carry the same locks as `locks.as_recipient` and `locks.as_sender`.
+The incoming locks of an account are the node's `accountLocks` answer: `relay.request("accountLocks", { address, role: "recipient" })` lists the open locks with `claimable_now`, `role: "sender"` the outgoing ones, and `relay.request("lock", { lockId })` shows one lock (its state, its unlock slot or its expiry, the secret once revealed; an unknown id returns `NodeError` with code `2006`, HTTP 404, `details.message === "lock_not_found"`, not retriable). `accountDetails` and `accountAllBalances` carry the same locks as `locks.as_recipient` and `locks.as_sender`. When the asset layer is in force, transaction views also carry `metadata.asset_totals` ordered by asset id.
 
 ### Hash locks
 
@@ -205,7 +212,13 @@ console.log(signed.hex.length);
 
 ### History
 
-`readActivity(view)` reads a transaction as the node shows it (a block's `transactions`, a `blockTransaction` or `mempoolTransaction` answer, a row of the indexer's `searchTransactions`) and gives the kind, the sender, the fee, the memo, the typed fields of the operation as `detail` (amounts and heights as `bigint`, assets and counterparties as the node names them) and every balance change with its asset, symbol and decimals. `activity.of(address)` is what one account got and gave: its role (`sender` or `counterparty`) and the net change by asset. `isBlockLevel(view)` tells the block's own reward and donation entry apart, which has no sender. The same `detail` is on `draft.preview` and on a decoded `IdTransaction.summary`, so a wallet shows a transaction before and after in the same words; `IdTransaction.decode(bytes, session)` reads the asset group under the milestone of a checked relay.
+**Sealing is not active on any network.** Call `relay.request("networkOptions")` and `indexer.request("networkOptions")` separately. Each checked session remembers the versions its own server advertises in memory. Only a server listing `1` in `history_versions` gets `history_version: 1` on `block`, `blockTransaction` and indexer `searchTransactions`. The optional argument `historyVersion: 1` cannot override the server's options. Pool reads always omit the field.
+
+A read can also start without options. If a block or search page needs a version, the client refreshes options and retries the read once if version 1 is advertised. A downgrade clears the version and returns the error immediately. For HTTP 400 code 1000 on the field `history_version`, `NodeError.historyRefusal` gives `history_version_required` or `unknown_field`. The original `details.refusal` and `details.field` remain available. When driving a session directly, decode `networkOptions` on that session before preparing the read again.
+
+Check each transaction separately. A page may contain both `full` and `sealed` rows. History v1 supplies `activity.witnessStatus`, `activity.witnessDigest` and, for a first send carrying a public key, `activity.carriedKey`. A sealed row has no witness or signed bytes even with `includeRaw: true`. Its original `activity.size` is `null` when unknown. Use the body and operations for display. Never submit or decode `metadata.unsigned` as a signed transaction. `IdTransaction.decode(view)` checks the signed bytes against the row's id and throws `SealedTransaction` on a sealed row.
+
+`readActivity(view)` reads a transaction as the node shows it (a block's `transactions`, a `blockTransaction` or `mempoolTransaction` answer, a row of the indexer's `searchTransactions`) and gives the kind, the sender, the fee, the memo, the typed fields of the operation as `detail` (amounts and heights as `bigint`, assets and counterparties as the node names them) and every balance change with its asset, symbol and decimals. `activity.of(address)` is what one account got and gave: its role (`sender` or `counterparty`) and the net change by asset. `isBlockLevel(view)` tells the block's own entry apart, which has no sender: the producer's reward and the payments to the Development and Ecosystem Funds, which the API calls `donations`. The same `detail` is on `draft.preview` and on a decoded `IdTransaction.summary`, so a wallet shows a transaction before and after in the same words; `IdTransaction.decode(bytes, session)` reads the asset group under the milestone of a checked relay.
 
 <!-- sample: verified 0.1.0 -->
 ```ts
@@ -213,23 +226,25 @@ import { IdRelay, isBlockLevel, readActivity } from "@iceroot-network/sdk/id";
 
 declare const relay: IdRelay;
 declare const me: string;
+await relay.request("networkOptions");
 const block = await relay.request("block", {});
 for (const view of block.block.transactions) {
   if (isBlockLevel(view)) continue;
   const activity = readActivity(view);
   const mine = activity.of(me);
+  const size = activity.size === null ? "unknown size" : `${activity.size} bytes`;
   if (mine === undefined) continue;
   for (const change of mine.net) {
-    console.log(activity.kind, mine.role, change.symbol, change.amount, "counterparties:", activity.counterparties);
+    console.log(activity.kind, size, mine.role, change.symbol, change.amount, "counterparties:", activity.counterparties);
   }
 }
 ```
 
 ### Errors of the release
 
-A refusal of a builder is `BuildRefused`, and the Rust SDK gives each rule its own name in `details.problem`: `nonce-zero`, `nonce-exhausted`, `signers`, `witness-members`, `missing-signers`, `not-in-genesis`, `genesis-fee`, `claim-not-first`, `claimant-mismatch`, `foreign-authorization`, `self-claim`, `no-authorization`, `authorization-members`, `stale-authorization`, `authorization-expired`, `milestone-unset`, `not-in-force` (the release is not on), `exit-needs-memo` (a memo that is empty, blank or shows nothing), `root-cannot-exit`, `burn-below-minimum` (a burn of ROOT under the network's minimum, with `amount` and `minimum`), `htlc-expiry-too-soon` (with `expiry` and `earliest`), `offer-expired` (with `expiry` and `height`), `time-lock-entry-below-minimum`, `witness-verify` and `offer-signature` (with `reason`: `witness_members`, `bad_signature` or `unavailable`), `offer-maker`, `swap-self-trade`, `swap-too-large`, `offer-file:<code>` (an offer file the specification refuses, with the specification's `code`), `builder` (with `details.reason`) and `other` for a rule of a later release. The error reads them as typed values: `error.problem` is the name (`BuildRefusalProblem`), and `error.refusal` is a union on `problem` with the fields of each rule (`BuildRefusal`), so `if (error.refusal.problem === "htlc-expiry-too-soon") { error.refusal.earliest }` type-checks.
+A refusal of a builder is `BuildRefused`, and the Rust SDK gives each rule its own name in `details.problem`: `nonce-zero`, `nonce-exhausted`, `signers`, `witness-members`, `missing-signers`, `not-in-genesis`, `genesis-fee`, `claim-not-first`, `claimant-mismatch`, `foreign-authorization`, `self-claim`, `no-authorization`, `authorization-members`, `stale-authorization`, `authorization-expired`, `milestone-unset`, `not-in-force` (the release is not on), `asset_not_accepted` (an asset transfer or burn before the asset release), `exit-needs-memo` (a memo that is empty, blank or shows nothing), `root-cannot-exit`, `burn-below-minimum` (a burn of ROOT under the network's minimum, with `amount` and `minimum`), `htlc-expiry-too-soon` (with `expiry` and `earliest`), `offer-expired` (with `expiry` and `height`), `time-lock-entry-below-minimum`, `witness-verify` and `offer-signature` (with `reason`: `witness_members`, `bad_signature` or `unavailable`), `offer-maker`, `swap-self-trade`, `swap-too-large`, `offer-file:<code>` (an offer file the specification refuses, with the specification's `code`), `builder` (with `details.reason`) and `other` for a rule of a later release. The error reads them as typed values: `error.problem` is the name (`BuildRefusalProblem`), and `error.refusal` is a union on `problem` with the fields of each rule (`BuildRefusal`), so `if (error.refusal.problem === "htlc-expiry-too-soon") { error.refusal.earliest }` type-checks.
 
-A value out of range (an expiry above 2^32 - 1, an unlock slot, the decimals) is `InvalidArgument` before it reaches the builder. The node's own refusals of a submission (`unlock_not_in_future`, `htlc_not_expired`, `witness_members`, `key_in_use`, ...) arrive in the `invalid` list of the `submit` answer with the node's `details.refusal`.
+A value out of range (an expiry above 2^32 - 1, an unlock slot, the decimals) is `InvalidArgument` before it reaches the builder. The node's own refusals of a submission (`unlock_not_in_future`, `htlc_not_expired`, `witness_members`, `key_in_use`, ...) arrive in the `invalid` list of the `submit` answer with the node's `details.refusal`. `already_in_pool` and `already_confirmed` there (when `transaction_identifier.hash` matches the submitted transaction's id) mean that this very transaction was sent before, not that it failed. An answer that does not give a verdict for the submitted transaction (including `already_in_pool` or `already_confirmed` without its id, or naming another hash) leaves the outcome unknown. When `submit` throws anything other than a rate limit (`RateLimited`) or a node error below HTTP 500 (`Node` with `details.status` in 400 to 499), such as no answer, a timeout, a server error or an unreadable answer, the node may have the transaction: send the same signed transaction again, which is applied only once, and never build a new one. A real wallet stores the signed transaction before it sends it, so closing or reloading while the answer is missing does not lose it.
 
 ### Validators are for the desktop
 
@@ -300,7 +315,11 @@ const facts = signingFacts(details, [], fees, "transfer", 5426, 1);   // the nex
 console.log(facts.nonce, facts.carriesKey, facts.feeFloor);
 ```
 
-A node's own error is `NodeError` (code `Node`) with the table's `retriable` flag: a client reads the flag, and the node's wording is advice. The operations are `networkStatus`, `networkOptions`, `networkConfiguration`, `networkFees`, `block`, `blockTransaction`, `mempool`, `mempoolTransaction`, `accountBalance`, `accountAllBalances`, `accountDetails`, `submit`, `validatorList`, `validator`, `validatorVoters`, `roundValidators`, `name` and `assetList` and `asset`.
+A node's own error is `NodeError` (code `Node`) with the table's `retriable` flag: a client reads the flag, and the node's wording is advice (for example `lock_not_found`, code `2006`, HTTP 404, not retriable, when `/lock` does not know an id). The operations are `networkStatus`, `networkOptions`, `networkConfiguration`, `networkFees`, `block`, `blockTransaction`, `mempool`, `mempoolTransaction`, `accountBalance`, `accountAllBalances`, `accountDetails`, `submit`, `validatorList`, `validator`, `validatorVoters`, `roundValidators`, `name`, `assetList`, `asset`, `assetExits`, `lock` and `accountLocks`.
+
+Paged calls take an optional `page` object `{ offset?, limit? }`: an omitted `offset` defaults to `0`, an omitted `limit` defaults to `100`, and an explicit `limit` of `0` is refused with `InvalidRequest`.
+
+`networkStatus` reports `sync_status.stage` (`"idle"`, `"syncing"`, `"upgrade_required"`, or a stage a later release adds) alongside `current_index`, `target_index` and `synced`. Validator records on `/validator` and `/validator/list` carry optional `resignation` details on automatic temporary resignations, `vote_offline` (whether this relay would refuse a vote naming the validator under its offline rule; absent when unknown), `ranking.within_cutoff` (with `ranking.seated` as its deprecated alias) and `attestation.release` (prefer over `software_version` when present). On slot-based chains, `/round/validators` entries also carry `consensus_key_id`, `vote_weight` and `ranking_rank`.
 
 ## Finality
 
@@ -323,7 +342,7 @@ const indexer = await IdIndexer.connect(profile, "http://127.0.0.1:4004/api");
 declare const transaction: string;
 const result = await relay.waitFinal(transaction, {
   indexer,                    // asked where the transaction went once the pool lets go of it
-  events: indexer.events(),   // block.finalized events wake the wait; it polls if the stream ends
+  events: indexer.events(),   // dedicated stream for this wait alone; it polls if the stream ends
   intervalMs: 2000,
   timeoutMs: 5 * 60_000,
 });
@@ -334,7 +353,9 @@ if (result.final) {
 }
 ```
 
-A network that does not enforce finality ends the wait with the reason `notEnforced`, never as "not final yet" and never as final. The pool does not say where a transaction went and the relay has no route from a transaction's id to its block, so once the pool lets go the wait asks the indexer's search; without an indexer, start from the block you know (`block` in the options) or the wait ends with `blockUnknown`. An error that repeating the request does not mend (another chain, a route the process does not serve) is thrown with its code; a transport failure is thrown as it is; an HTTP 429 that names a wait is waited out; a node that is syncing or unavailable is asked again. `signal` ends the wait with its reason, and `timeoutMs` ends it with the reason `timeout`, each also while a request is in flight: an answer that arrives after the deadline is not used, and a request that is already on its way is not cancelled by the wait (give the transport its own timeout or signal to stop it). The flag is the relay's word: it is not a proof that a client who distrusts its relay can check.
+A network that does not enforce finality ends the wait with the reason `notEnforced`, never as "not final yet" and never as final. The pool does not say where a transaction went and the relay has no route from a transaction's id to its block, so once the pool lets go the wait asks the indexer's search; without an indexer, start from the block you know (`block` in the options) or the wait ends with `blockUnknown`. Give `events` a stream of its own (`indexer.events()`): the wait reads it and closes it when the wait ends, and refuses an `IdEventStream` that is already being read or was already read with `InvalidArgument` before sending any request; if the stream ends or fails during the wait, the wait carries on by polling. An error that repeating the request does not mend (another chain, a route the process does not serve, or a node error that contradicts its HTTP status) is thrown with its code; a transport failure is thrown as it is; an HTTP 429 that names a wait is waited out; a node that is syncing or unavailable is asked again, and so is a non-node-error HTTP 502, 503 or 504 page from a web server in front of the relay. `signal` ends the wait with its reason, and `timeoutMs` ends it with the reason `timeout`, each also while a request is in flight: an answer that arrives after the deadline is not used, and a request that is already on its way is not cancelled by the wait (give the transport its own timeout or signal to stop it). The flag is the relay's word: it is not a proof that a client who distrusts its relay can check.
+
+A sealed transaction still requires its own `metadata.finalized: true` in a block lookup. The wait handles negotiation internally. Send the exact target returned for each step, which can include `/network/options` on either server.
 
 A host with a transport of its own drives `IdFinalityWait` itself: `IdFinalityWait.start(transaction)` (or `IdFinalityWait.inBlock(transaction, block)`), then `next()` says what to ask, `request(session)` gives the request, and `feed(response)` reads the answer as the transport got it. The state machine holds no clock and no connection.
 
@@ -396,7 +417,9 @@ for (;;) {
 }
 ```
 
-A validator's declaration is a memo of the form `iceroot:decl:v1 operator=... host=... country=...`. `IdDeclaration.parse(memo)` reads it (a memo that breaks the grammar is `InvalidDeclaration`, and exists in history without applying), `IdDeclaration.build({ operator, host, country })` writes one with every value escaped, and `IdDeclaration.escape(text)` makes any text a validator chose safe to show. `nameFacts(answer, blockTimeSeconds)` turns a `name` answer of a relay into the facts a display shows beside a name, counted in blocks (and in seconds when the block time is given). `nextPage(answer, asked)` is the page after a paged answer, or `null`.
+A validator's declaration is a memo of the form `iceroot:decl:v1 operator=... host=... country=...`. `IdDeclaration.parse(memo)` reads it (a memo that breaks the grammar is `InvalidDeclaration`, and exists in history without applying), `IdDeclaration.build({ operator, host, country })` writes one with every value escaped, and `IdDeclaration.escape(text)` makes any text a validator chose safe to show. `nameFacts(answer, blockTimeSeconds)` turns a `name` answer of a relay into the facts a display shows beside a name, counted in blocks (and in seconds when the block time is given). `nextPage(answer, asked)` is the page after a paged answer, or `null` (an omitted `offset` in `asked` defaults to `0` and an omitted `limit` to `100`).
+
+`accountReceived` accepts the known row kinds `issue`, `transfer`, `donation`, `reward`, `asset_create`, `time_lock_claim`, `htlc_claim`, `htlc_refund` and `swap` in its `kinds` filter; decoded rows keep any kind a later release adds as a string. `indexer.status.release` carries the indexer's build stamp when present, `validatorSnapshot` records keep optional `resignation` details, and `validatorRounds` entries carry optional `within_cutoff`, `ranking_rank` and `consensus_key_id`.
 
 ## Errors
 
@@ -406,6 +429,7 @@ A validator's declaration is a memo of the form `iceroot:decl:v1 operator=... ho
 | `InvalidAsset`, `InvalidNetwork` | the same | an asset id; a network description |
 | `ChainMismatch`, `WrongChain` | the same | a network or profile that is not the chain; a relay or an indexer of another chain or ceremony |
 | `FeeBelowFloor`, `BuildRefused`, `NameListUnavailable` | the same | a fee below the floor; a transaction that cannot be put together (`details.problem`); a name list this release lacks |
+| `SealedTransaction`, `InvalidHistoryBytes` | the same | the original signatures are unavailable, or the signed bytes are missing or disagree with the row's id |
 | `DecodeRefused`, `InvalidPublicKey`, `InvalidSignature` | the same | bytes Heartwood's decoder refuses (`details.reason`); a key or signature of the wrong size |
 | `Node`, `RelayNotChecked` | `NodeError`, `RelayNotChecked` | an error of the node's table; a call on a relay not checked yet |
 | `Indexer` | `IndexerUnusable` | an indexer that halted, whose relay serves another chain, or that has not indexed the height asked for (`details.problem`) |

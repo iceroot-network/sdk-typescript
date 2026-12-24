@@ -26,6 +26,7 @@
  * @module
  */
 
+import "./init.js";
 import { call, parse } from "./internal/bindings.js";
 import {
   DEFAULT_PICKS,
@@ -139,6 +140,8 @@ export interface ValidatorRecord {
   readonly payouts: { readonly perUnitWeight: bigint; readonly intervals: number } | null;
   /** The share of the vote weight from accounts the validator's account funded directly, in basis points. */
   readonly selfFundedWeightBp: number | null;
+  /** Whether a relay would refuse a vote naming this validator under its offline rule; omitted or `null` when unknown. */
+  readonly voteOffline?: boolean | null;
 }
 
 /** The input of every selection: validator data at one height. */
@@ -236,6 +239,7 @@ export type Reason =
 export type Shortfall =
   | Described<"not-in-snapshot">
   | Described<"resigned", { status: ValidatorStatus }>
+  | Described<"offline">
   | Described<"penalized-in-window", { jailed: boolean; equivocation: boolean }>
   | Described<"penalized-ever">
   | Described<"low-production", { forged: number; assigned: number; minimumBp: number }>
@@ -256,7 +260,7 @@ export type PickSource =
   | "mode"
   /** Drawn from Diversity's pool because the mode's pool was too small. */
   | "top-up"
-  /** Chosen by the holder on the review screen; the library never makes such picks. {@link check} judges them by their registration only. */
+  /** Chosen by the holder on the review screen; the library never makes such picks. {@link check} judges them by their registration and live offline status only. */
   | "holder";
 
 /** One pick of a selection. */
@@ -373,7 +377,7 @@ export interface CheckedSelection {
 /**
  * Each pick of an earlier selection checked against a newer snapshot, in the selection's order.
  * A mode pick is judged by the selection's mode, a top-up pick by Diversity, and a holder's pick by
- * its registration only. Nothing is changed: the wallet tells the holder which picks no longer
+ * its registration and live offline status only. Nothing is changed: the wallet tells the holder which picks no longer
  * meet their criteria and may offer a new selection, which the holder reviews and signs.
  */
 export function check(selection: CheckedSelection, snapshot: VoteSnapshot): Finding[] {

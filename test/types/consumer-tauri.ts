@@ -3,7 +3,9 @@
 // written this way runs on either entry. Nothing here runs; the compiler checks the public types.
 
 import {
+  IdWallet,
   IceRootError,
+  KeyReleased,
   Mnemonic,
   bindingsVersion,
   capabilitiesOf,
@@ -12,8 +14,12 @@ import {
   profiles,
   type Capabilities,
   type ErrorCode,
+  type IdWalletKey,
+  type IdWalletLink,
+  type IdWalletSigned,
   type NetworkProfile,
   type PhraseCheck,
+  type TauriProfileSource,
 } from "@iceroot-network/sdk/tauri";
 import {
   BreaksRules,
@@ -32,7 +38,13 @@ import * as keystore from "@iceroot-network/sdk/tauri/keystore";
 export async function example(): Promise<string> {
   await init();
   const devnet: NetworkProfile = profiles.idDevnet({ relays: ["http://127.0.0.1:4003/api"] });
+  const saved: TauriProfileSource = "devnet";
+  const wrapped: TauriProfileSource = { profile: devnet };
   const capabilities: Capabilities = await capabilitiesOf(devnet);
+  const savedCapabilities: Capabilities = await capabilitiesOf(saved);
+  const link: IdWalletLink = await IdWallet.linkOpen(saved);
+  const keyFromId: IdWalletKey = await IdWallet.keyFromPhrase("devnet", "phrase");
+  const keyFromWrapped: IdWalletKey = await IdWallet.keyUnlock(wrapped, new Uint8Array(), "password");
   const phrase: string = await Mnemonic.generate();
   const feedback: PhraseCheck = await Mnemonic.check(phrase);
   try {
@@ -43,7 +55,7 @@ export async function example(): Promise<string> {
       return code;
     }
   }
-  return `${capabilities.has("transfer")} ${feedback.ok} ${await bindingsVersion()} ${isInitialized()} ${devnet.id}`;
+  return `${capabilities.has("transfer")} ${savedCapabilities.has("vote")} ${link.network} ${keyFromId.address} ${keyFromWrapped.address} ${feedback.ok} ${await bindingsVersion()} ${isInitialized()} ${devnet.id}`;
 }
 
 export async function voting(snapshot: VoteSnapshot, address: string, saved: string): Promise<string> {
@@ -80,4 +92,26 @@ export async function keys(phrase: string, password: Uint8Array, stored: Uint8Ar
     }
   }
   return `${opened.words} ${upgrade} ${text.length} ${changed.length}`;
+}
+
+export async function submitTransfer(signed: IdWalletSigned): Promise<string> {
+  try {
+    const result: { readonly id: string; readonly broadcast: boolean } = await IdWallet.submit(signed.signed);
+    return `${result.id}:${result.broadcast}`;
+  } catch (error) {
+    if (error instanceof KeyReleased && error.details["maybeSent"] === true) {
+      return "unknown-locked";
+    }
+    if (
+      error instanceof IceRootError &&
+      (error.code === "NotSent" ||
+        error.code === "WrongToken" ||
+        error.code === "WrongChain" ||
+        error.code === "RateLimited" ||
+        error.code === "Node")
+    ) {
+      return error.code;
+    }
+    return "unknown";
+  }
 }

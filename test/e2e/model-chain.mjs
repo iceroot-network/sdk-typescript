@@ -389,7 +389,15 @@ export function modelChain({ id, phrase, fixtures, seeds, genesisHash, indexerRe
     }
     const path = new URL(url).pathname.replace(/^\/api/, "");
     const text = typeof init.body === "string" ? init.body : init.body === undefined ? "{}" : Buffer.from(init.body).toString("utf8");
-    const answer = route(path, JSON.parse(text));
+    const body = JSON.parse(text);
+    if (path === "/network/options") {
+      const role = new URL(url).hostname === "indexer.model" ? "indexer" : "relay";
+      return Response.json(read(`sealed-v1/options.unconfigured.${role}.json`));
+    }
+    if ("history_version" in body) {
+      return Response.json(read("sealed-v1/error-unknown-field.json"), { status: 400 });
+    }
+    const answer = route(path, body);
     return new Response(JSON.stringify(answer.body), { status: answer.status ?? 200, headers: { "Content-Type": "application/json" } });
   };
   model.mine = mine;

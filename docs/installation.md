@@ -70,7 +70,7 @@ Replace the version in both places of the URL and run `npm install` again. Read 
 | `@iceroot-network/sdk/iife/bytes` | The core WebAssembly module as an embedded byte array (global `IceRootSdkWasmBytes`), for contexts that cannot fetch a file: a Manifest V3 sandbox page or service worker |
 | `@iceroot-network/sdk/iife/id`, `@iceroot-network/sdk/iife/id-bytes` | The classic script of the IceRoot chain's formats (global `IceRootSdkId`, loaded by `IceRootSdkId.initId()`) and its WebAssembly module as an embedded byte array (global `IceRootSdkIdWasmBytes`) |
 | `@iceroot-network/sdk/wasm`, `@iceroot-network/sdk/wasm/id` | The `.wasm` files of the core and ID modules, for hosts that serve them from their own location and pass their URLs to `init` and `initId` |
-| `@iceroot-network/sdk/tauri` | The same interface backed by the native Tauri plugin, `tauri-plugin-iceroot` of sdk-rust, for Tauri apps: the recovery phrase, the keystore, the vote library (`/tauri/vote`, `/tauri/keystore`) in Rust; the calls that compute return promises |
+| `@iceroot-network/sdk/tauri` | The same interface backed by the native Tauri plugin, `tauri-plugin-iceroot` of sdk-rust, for Tauri apps: the recovery phrase, the keystore, the vote library (`/tauri/vote`, `/tauri/keystore`), and `IdWallet` keys, drafts, signing and submission in Rust; the calls that compute return promises |
 
 The ownership proofs of Solar addresses are not in this package. They are the separate package `@iceroot-network/sdk-legacy`, which carries the secp256k1 code and installs from its own tarball of the same release ([The legacy proof package](legacy.md)).
 

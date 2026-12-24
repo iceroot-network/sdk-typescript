@@ -90,6 +90,8 @@ export type ErrorCode =
   | "FeeBelowFloor"
   | "BuildRefused"
   | "NameListUnavailable"
+  | "SealedTransaction"
+  | "InvalidHistoryBytes"
   | "DecodeRefused"
   | "InvalidPublicKey"
   | "InvalidSignature"
@@ -99,7 +101,14 @@ export type ErrorCode =
   | "Indexer"
   | "InvalidDeclaration"
   | "SnapshotPages"
-  | "EventStream";
+  | "EventStream"
+  // Tauri plugin wallet (`@iceroot-network/sdk/tauri`)
+  | "NotSent"
+  | "WrongToken"
+  | "ChainNotPinned"
+  | "PreviewMismatch"
+  | "NonceExhausted"
+  | "AlreadyShown";
 
 /** Structured details of an error. */
 export type ErrorDetails = Readonly<Record<string, unknown>>;
@@ -404,9 +413,13 @@ export class WrongKey extends IceRootError {
   }
 }
 
-/** The key was released and can no longer sign. */
+/**
+ * The key, draft or signed transaction was released and can no longer be used. When the Tauri
+ * wallet was locked while a submission was in flight, `details.maybeSent` is `true`: check the
+ * account's activity before sending again.
+ */
 export class KeyReleased extends IceRootError {
-  constructor(message = "the key was released") {
-    super("KeyReleased", message);
+  constructor(message = "the key was released", details: ErrorDetails = {}) {
+    super("KeyReleased", message, details);
   }
 }

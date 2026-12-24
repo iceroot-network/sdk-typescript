@@ -186,6 +186,33 @@ test("a swap offer is signed by its maker, travels as a file and is taken by a S
   assert.throws(() => id.IdSignedOffer.fromFile(chain, file.replace(A, B)), (error) => error.code === "BuildRefused" || error.code === "InvalidArgument");
 });
 
+test("offer bytes that carry a key other than the maker's are refused when read", () => {
+  const terms = (maker) => ({
+    maker,
+    give: { asset: ASSET, amount: 2_000_000n },
+    want: { asset: ROOT, amount: 10n ** 18n },
+    expiryHeight: 600,
+    makerNonce: 1n,
+  });
+  const aliceBytes = id.IdOffer.create(chain, terms(A)).sign(alice, { carryKey: true }).toBytes();
+  const bobBytes = id.IdOffer.create(chain, terms(B)).sign(bob, { carryKey: true }).toBytes();
+  // The first 141 bytes are the offer (naming A as maker); the rest is Bob's witness carrying Bob's key.
+  const mismatched = new Uint8Array(aliceBytes.length);
+  mismatched.set(aliceBytes.subarray(0, 141), 0);
+  mismatched.set(bobBytes.subarray(141), 141);
+  assert.throws(
+    () => id.IdSignedOffer.fromBytes(chain, mismatched),
+    (error) => error.code === "BuildRefused" && error.problem === "offer-maker" && error.refusal.problem === "offer-maker",
+  );
+  // Controls: the maker's own carried key, and an offer carrying no key, are both read.
+  const own = id.IdSignedOffer.fromBytes(chain, aliceBytes).summary();
+  assert.equal(own.maker, A);
+  assert.equal(own.carriedKey, true);
+  const keyless = id.IdSignedOffer.fromBytes(chain, id.IdOffer.create(chain, terms(A)).sign(alice).toBytes()).summary();
+  assert.equal(keyless.maker, A);
+  assert.equal(keyless.carriedKey, false);
+});
+
 test("key operations: a second key, a rotation and a multisig record", () => {
   const second = keyAt(70);
   const b = builder(B, 5n);
@@ -322,5 +349,81 @@ test("a refusal of a builder is named by the Rust SDK and is a typed value", () 
   const file = new id.BuildRefused("x", { problem: "offer-file:offer_expired", code: "offer_expired" });
   assert.equal(file.problem, "offer-file:offer_expired");
   assert.equal(file.refusal.code, "offer_expired");
+});
+
+test("FeeSchedule.floor and signingFacts honour FeeFloorDetail for asset burns and multi-entry time locks", () => {
+  const schedule = id.FeeSchedule.fromConfiguration(configuration);
+  const details = JSON.parse(readFileSync(join(FIXTURES, "v2", "account-details.answer.json"), "utf8"));
+
+  const assetBurn = builder().burnAsset(ASSET, 500n);
+  const assetBurnLength = assetBurn.sign(alice).bytes.length;
+  assert.ok(assetBurn.summary.feeFloor > 0n);
+  assert.equal(schedule.floor("burn", assetBurnLength, 1), 0n);
+  assert.equal(schedule.floor("burn", assetBurnLength, 1, { burnsRoot: true }), 0n);
+  assert.equal(schedule.floor("burn", assetBurnLength, 1, { burnsRoot: false }), assetBurn.summary.feeFloor);
+  assert.equal(id.signingFacts(details, [], schedule, "burn", assetBurnLength, 1).feeFloor, 0n);
+  assert.equal(
+    id.signingFacts(details, [], schedule, "burn", assetBurnLength, 1, { burnsRoot: false }).feeFloor,
+    assetBurn.summary.feeFloor,
+  );
+
+  const rootBurn = builder().burn(10n ** 17n);
+  const rootBurnLength = rootBurn.sign(alice).bytes.length;
+  assert.equal(rootBurn.summary.feeFloor, 0n);
+  assert.equal(schedule.floor("burn", rootBurnLength, 1, { burnsRoot: true }), rootBurn.summary.feeFloor);
+  assert.equal(id.signingFacts(details, [], schedule, "burn", rootBurnLength, 1, { burnsRoot: true }).feeFloor, 0n);
+
+  const fourLocks = builder().timeLockTransfer(ASSET, [
+    { address: B, amount: 1_000_000n, unlockSlot: 900 },
+    { address: B, amount: 1_000_000n, unlockSlot: 901 },
+    { address: C, amount: 1_000_000n, unlockSlot: 902 },
+    { address: C, amount: 1_000_000n, unlockSlot: 903 },
+  ]);
+  const fourLocksLength = fourLocks.sign(alice).bytes.length;
+  const oneEntryFloor = schedule.floor("time-lock-transfer", fourLocksLength, 1);
+  assert.ok(fourLocks.summary.feeFloor > oneEntryFloor);
+  assert.equal(schedule.floor("time-lock-transfer", fourLocksLength, 1, { entries: 4 }), fourLocks.summary.feeFloor);
+  assert.equal(
+    id.signingFacts(details, [], schedule, "time-lock-transfer", fourLocksLength, 1, { entries: 4 }).feeFloor,
+    fourLocks.summary.feeFloor,
+  );
+  assert.equal(schedule.floor("time-lock-transfer", fourLocksLength, 1, { entries: 0 }), oneEntryFloor);
+  assert.equal(schedule.floor("time-lock-transfer", fourLocksLength, 1, { entries: 1 }), oneEntryFloor);
+
+  const transfer = builder().transfer([{ address: B, amount: 1n }]);
+  const transferLength = transfer.sign(alice).bytes.length;
+  assert.equal(schedule.floor("transfer", transferLength, 1), transfer.summary.feeFloor);
+  assert.equal(
+    schedule.floor("transfer", transferLength, 1, { burnsRoot: false, entries: 4 }),
+    transfer.summary.feeFloor,
+  );
+  assert.equal(
+    id.signingFacts(details, [], schedule, "transfer", transferLength, 1, { burnsRoot: false, entries: 4 }).feeFloor,
+    transfer.summary.feeFloor,
+  );
+
+  for (const bad of [
+    null,
+    [],
+    "bad",
+    123,
+    { entries: 1.5 },
+    { entries: -1 },
+    { entries: 2 ** 32 },
+    { entries: Number.NaN },
+    { burnsRoot: "no" },
+    { burnsRoot: null },
+  ]) {
+    assert.throws(
+      () => schedule.floor("burn", assetBurnLength, 1, bad),
+      (error) => error instanceof sdk.InvalidArgument,
+      `floor: ${JSON.stringify(bad)}`,
+    );
+    assert.throws(
+      () => id.signingFacts(details, [], schedule, "burn", assetBurnLength, 1, bad),
+      (error) => error instanceof sdk.InvalidArgument,
+      `signingFacts: ${JSON.stringify(bad)}`,
+    );
+  }
 });
 

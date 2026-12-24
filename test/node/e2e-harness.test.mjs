@@ -362,7 +362,8 @@ test("the dry run of the Node scenario passes every step that needs no chain and
     const steps = Object.values(report.cases).flatMap((entry) => entry.steps);
     assert.deepEqual(steps.filter((entry) => entry.status === "FAIL"), []);
     assert.ok(steps.every((entry) => entry.status !== "NOT RUN" || entry.reason === "chain"), "every step that did not run needs the chain");
-    assert.equal(steps.filter((entry) => entry.status === "PASS").length, 20);
+    assert.equal(steps.filter((entry) => entry.status === "PASS").length, 21);
+    assert.equal(report.cases["12"].steps.find((entry) => entry.name.startsWith("recorded history:"))?.status, "PASS");
     for (const number of ["12", "13", "14", "15"]) {
       assert.ok(report.cases[number].steps.some((entry) => entry.status === "PASS"), `case ${number} ran something`);
     }

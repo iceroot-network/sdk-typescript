@@ -18,23 +18,10 @@ import { gzipSync } from "node:zlib";
 
 // Maximum gzip size of each WebAssembly module, measured at compression level 9.
 const CORE_BUDGET_GZIP_BYTES = 450 * 1024;
-// The id module carries the IceRoot chain's own formats: ML-DSA-65 signing, the version 2 node API
-// client, the transaction builders and the indexer client (the typed readers of the indexer's 14
-// routes, the event-stream state machine, the declaration memo and the vote snapshot of its pages;
-// serde_json, the API client and the bindings are most of its code), the builders and readers of the
-// asset release (native assets, time locks, hash locks, swaps, the key operations) and the glue for
-// them (offers, the signer facts, the history readers' inputs). Measured with this script's gzip
-// (level 9): 588,522 bytes for the browser's module (the web build and the classic script, which have
-// no validator builders) and 591,321 for the Node build, which adds them (2,799 bytes). The module
-// before the asset release took 533,779; the asset release is the rest, 54,743 bytes for the
-// browser, which an earlier version of this budget (576 KiB) was not made for. wasm-opt -O1 with
-// --converge is the smallest gzip payload of the levels measured (-O2 658,579; -Os 656,158; -Oz 657,512;
-// -O3 660,935). The budget is 580 KiB (593,920 bytes) for each of the two builds: margins of 5,398
-// bytes (0.9 %) for the browser and 2,599 bytes (0.4 %) for Node, so a growth of the module needs a
-// reason before the budget moves. The module does not verify a signature of the maker's offer: that
-// ML-DSA verification alone is 530,000 bytes gzipped, and the node judges the offer's signatures when
-// the swap is submitted. A client that does not import the id entry never loads this module.
-// Provisional: the final shrink revisits this budget and the core module's.
+// Both ID builds include the transaction builders, the node and indexer clients and history v1.
+// The browser omits the validator builders. With wasm-opt --reorder-functions-by-name -O1 --dae
+// --converge --strip-debug, the browser module measures 584,903 bytes gzipped and Node measures
+// 586,574. Keep both below 580 KiB.
 const ID_BUDGET_GZIP_BYTES = 580 * 1024;
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");

@@ -23,6 +23,7 @@
  * @module
  */
 
+import "./init.js";
 import { InvalidArgument } from "./errors.js";
 import { call, parse } from "./internal/bindings.js";
 import { isBytes, memoryLimit, paramsWire } from "./internal/keystore-args.js";

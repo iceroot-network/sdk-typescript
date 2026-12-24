@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import "../shared/indexer-checks.js";
+import { historyServer } from "../e2e/history.mjs";
 import * as sdk from "../../dist/node/index.js";
 import * as id from "../../dist/node/id.js";
 import * as vote from "../../dist/node/vote.js";
@@ -449,6 +450,16 @@ test("a connection that breaks is NodeUnavailable with the advice to resume, and
   }
   assert.ok(eventIds(got).length >= 3 && eventIds(got).length < 10);
   await assert.rejects(collect(aborted), (error) => error.code === "InvalidArgument");
+
+  // Taking a second iterator throws synchronously, even before the first has read anything.
+  const fresh = indexerTransport({ ...BASIC, "/events": { stream: cut(hello(EPOCH, 0, 0) + recorded(), 0) } });
+  const freshIndexer = await id.IdIndexer.connect(pinned(), BASE, { transport: fresh.transport });
+  fresh.sent.length = 0;
+  const once = freshIndexer.events();
+  const iterator = once[Symbol.asyncIterator]();
+  assert.throws(() => once[Symbol.asyncIterator](), (error) => error.code === "InvalidArgument");
+  assert.equal(fresh.sent.length, 0);
+  await iterator.return();
 });
 
 /** A transport that serves the connection routes and gives `/events` to `events(init)`. */
@@ -652,12 +663,32 @@ test("the snapshot of the indexer's pages is the text the vote library deseriali
   assert.equal(vote.evaluate(snapshot, "reliability").length, 2);
 });
 
+// Build a valid /validator/list entry matching a snapshot validator record.
+function relayValidatorEntry(validator, baseValidator, round, voteOffline) {
+  const entry = structuredClone(baseValidator);
+  entry.name = validator.name;
+  entry.address = validator.address;
+  entry.status = validator.status;
+  entry.registration_height = validator.registration_height;
+  entry.ranking = {
+    round,
+    ...(validator.rank === undefined ? {} : { rank: validator.rank }),
+    seated: validator.seated,
+    vote_weight: validator.vote_weight,
+    voters: validator.voters,
+  };
+  delete entry.vote_offline;
+  if (voteOffline !== undefined) entry.vote_offline = voteOffline;
+  return entry;
+}
+
 // A one-seat round with a waiting leader. The older snapshot reports the vote cutoff.
-// Read the relay's roster and both pages through the public, checked clients.
+// Read the relay's roster, validator list and both snapshot pages through the public, checked clients.
 async function rosterClients(api, profile, edit = () => {}) {
   const tip = json("network-status.answer.json");
   const roster = json("round-validators.answer.json");
   const both = json("indexer-validator-snapshot.two.answer.json");
+  const baseValidator = json("validator.answer.json").validator;
   const [leader, incumbent] = both.validators;
   Object.assign(incumbent, { status: "active", rank: 2 });
   Object.assign(roster.validators[0], { address: incumbent.address, name: incumbent.name });
@@ -668,12 +699,25 @@ async function rosterClients(api, profile, edit = () => {}) {
   tip.sync_status.current_index = tip.sync_status.target_index = both.block_identifier.index;
   const first = { ...both, validators: [leader], next_offset: 1 };
   const second = { ...both, validators: [incumbent] };
-  edit({ tip, roster, first, second, leader, incumbent });
+  const listPages = [
+    {
+      block_identifier: { ...both.block_identifier },
+      timestamp: both.timestamp,
+      validators: [
+        relayValidatorEntry(leader, baseValidator, tip.metadata.round, undefined),
+        relayValidatorEntry(incumbent, baseValidator, tip.metadata.round, undefined),
+      ],
+      total_count: 2,
+    },
+  ];
+  edit({ tip, roster, first, second, leader, incumbent, listPages });
+  // Keep default relay validator entries aligned with edits to leader/incumbent unless replaced.
   const reply = (answer) => ({ text: JSON.stringify(answer) });
   const { transport, sent } = indexerTransport({
     ...BASIC,
     "/network/status": reply(tip),
     "/round/validators": reply(roster),
+    "/validator/list": listPages.length === 1 ? reply(listPages[0]) : listPages.map(reply),
     "/validator/snapshot": [reply(first), reply(second)],
   });
   const indexer = await api.IdIndexer.connect(profile, BASE, { transport });
@@ -693,7 +737,13 @@ for (const [build, core, api, votes] of [["Node", sdk, id, vote], ["web", webSdk
   test(`${build} Maximum Rewards follows the checked roster while vote rank remains independent`, async () => {
     const profile = await initProfile();
     for (const rank of [2, undefined]) {
-      const { indexer, relay, sent, tip } = await rosterClients(api, profile, ({ incumbent }) => { incumbent.rank = rank; });
+      const { indexer, relay, sent, tip } = await rosterClients(api, profile, ({ incumbent, listPages }) => {
+        incumbent.rank = rank;
+        if (rank === undefined) {
+          delete listPages[0].validators[1].ranking.rank;
+          listPages[0].validators[1].ranking.seated = false;
+        }
+      });
       const snapshot = votes.VoteSnapshot.deserialize(await indexer.voteSnapshot(relay));
       const candidates = votes.evaluate(snapshot, "maximum-rewards");
       assert.equal(candidates.length, 2);
@@ -704,10 +754,92 @@ for (const [build, core, api, votes] of [["Node", sdk, id, vote], ["web", webSdk
         assert.equal(status.seated, seated);
         assert.equal(candidate.shortfalls.some((item) => item.kind === "not-seated"), !seated);
       }
+      // Older relay that does not send vote_offline leaves voteOffline out of every record.
+      for (const record of snapshot.records) assert.equal("voteOffline" in record, false);
       const reads = sent.filter(({ path }) => path === "/validator/snapshot");
       assert.equal(reads.length, 2);
       for (const read of reads) assert.deepEqual(JSON.parse(read.body).block_identifier, tip.current_block_identifier);
     }
+  });
+
+  test(`${build} voteSnapshot fills voteOffline from paged /validator/list at the same block and flags offline validators`, async () => {
+    const profile = await initProfile();
+    const { indexer, relay, sent } = await rosterClients(api, profile, ({ listPages }) => {
+      const [firstVal, secondVal] = listPages[0].validators;
+      firstVal.vote_offline = false;
+      secondVal.vote_offline = true;
+      listPages.splice(
+        0,
+        1,
+        { ...listPages[0], validators: [firstVal], total_count: 2, next_offset: 1 },
+        { ...listPages[0], validators: [secondVal], total_count: 2 },
+      );
+    });
+    const text = await indexer.voteSnapshot(relay);
+    const snapshot = votes.VoteSnapshot.deserialize(text);
+    const listReads = sent.filter(({ path }) => path === "/validator/list");
+    assert.equal(listReads.length, 2);
+    assert.deepEqual(listReads.map((r) => JSON.parse(r.body).offset), [0, 1]);
+    assert.equal(snapshot.records[0].voteOffline, false);
+    assert.equal(snapshot.records[1].voteOffline, true);
+
+    const evaluated = votes.evaluate(snapshot, "maximum-rewards");
+    assert.equal(evaluated[1].eligible, false);
+    assert.ok(evaluated[1].shortfalls.some((s) => s.kind === "offline"));
+    assert.ok(!evaluated[0].shortfalls.some((s) => s.kind === "offline"));
+
+    const findings = votes.check(
+      { mode: "diversity", entries: [{ validator: snapshot.records[1].name, source: "holder", step: 1 }] },
+      snapshot,
+    );
+    assert.equal(findings[0].stillMeets, false);
+    assert.deepEqual(findings[0].shortfalls.map((s) => s.kind), ["offline"]);
+  });
+
+  test(`${build} voteSnapshot leaves voteOffline out when relay omits it and rejects a moved tip on /validator/list`, async () => {
+    const profile = await initProfile();
+    const { indexer, relay } = await rosterClients(api, profile);
+    const parsed = JSON.parse(await indexer.voteSnapshot(relay));
+    assert.ok(parsed.records.every((record) => !("voteOffline" in record)));
+
+    for (const edit of [
+      ({ listPages }) => { listPages[0].block_identifier.hash = "f".repeat(64); },
+      ({ listPages }) => { listPages[0].block_identifier.index += 1; },
+      ({ listPages }) => { listPages[0].timestamp += 1000; },
+      ({ listPages }) => {
+        const [a, b] = listPages[0].validators;
+        listPages.splice(
+          0,
+          1,
+          { ...listPages[0], validators: [a], total_count: 2, next_offset: 1 },
+          { ...listPages[0], block_identifier: { ...listPages[0].block_identifier, hash: "f".repeat(64) }, validators: [b], total_count: 2 },
+        );
+      },
+      ({ listPages }) => {
+        listPages[0].validators = [listPages[0].validators[0]];
+        listPages[0].total_count = 1;
+      },
+    ]) {
+      const { indexer: idx, relay: rel } = await rosterClients(api, profile, edit);
+      await assert.rejects(idx.voteSnapshot(rel), (error) => error instanceof api.SnapshotPages, String(edit));
+    }
+  });
+
+  test(`${build} accepts the next round's roster at a tip that ends its round`, async () => {
+    const profile = await initProfile();
+    const { indexer, relay, sent, tip } = await rosterClients(api, profile, ({ tip: status, roster }) => {
+      roster.round = status.metadata.round + 1;
+      roster.first_height = status.current_block_identifier.index + 1;
+      roster.validators[0].blocks_produced = 0;
+    });
+    const snapshot = votes.VoteSnapshot.deserialize(await indexer.voteSnapshot(relay));
+    const roundRequest = sent.find(({ path }) => path === "/round/validators");
+    assert.ok(roundRequest);
+    assert.equal("round" in JSON.parse(roundRequest.body), false);
+    assert.equal(snapshot.height, BigInt(tip.current_block_identifier.index));
+    const seated = snapshot.records.filter((record) => record.seated);
+    assert.equal(seated.length, 1);
+    assert.equal(seated[0].name, snapshot.records[1].name);
   });
 
   test(`${build} refuses a roster from a different ceremony before reading seats`, async () => {
@@ -727,6 +859,10 @@ for (const [build, core, api, votes] of [["Node", sdk, id, vote], ["web", webSdk
       ({ roster }) => { roster.validators = []; },
       ({ roster }) => { roster.block_identifier.hash = "f".repeat(64); },
       ({ roster }) => { roster.round++; },
+      ({ tip, roster }) => { roster.round = tip.metadata.round + 1; roster.first_height = tip.current_block_identifier.index + 2; roster.validators[0].blocks_produced = 0; },
+      ({ tip, roster }) => { roster.round = tip.metadata.round + 1; roster.first_height = tip.current_block_identifier.index + 1; roster.validators[0].blocks_produced = 1; },
+      ({ tip, roster }) => { roster.round = tip.metadata.round; roster.first_height = tip.current_block_identifier.index + 1; roster.validators[0].blocks_produced = 0; },
+      ({ tip, roster }) => { roster.round = tip.metadata.round + 2; roster.first_height = tip.current_block_identifier.index + 1; roster.validators[0].blocks_produced = 0; },
       ({ roster }) => { roster.validators[0].name = "absent"; },
       ({ leader, incumbent }) => { incumbent.address = leader.address; },
       ({ first }) => { first.total_count = 1; delete first.next_offset; },
@@ -748,7 +884,180 @@ test("the codes of the indexer map to their classes, and a code this wrapper doe
   for (const Class of classes) {
     assert.ok(new Class("x") instanceof sdk.IceRootError);
   }
-  // The ID entry has eighteen error classes of its own.
+  // The original eighteen classes and the two errors for signed history input.
   const own = Object.keys(id).filter((name) => typeof id[name] === "function" && id[name].prototype instanceof sdk.IceRootError);
-  assert.equal(own.length, 18, own.join(", "));
+  assert.deepEqual(own.filter((name) => name === "InvalidHistoryBytes" || name === "SealedTransaction").sort(),
+    ["InvalidHistoryBytes", "SealedTransaction"]);
+  assert.equal(own.length, 20, own.join(", "));
+});
+
+test("a search sends the original bytes until this indexer advertises history v1", async () => {
+  const plain = await historyServer(id, fixtureText, "indexer", false);
+  const indexer = await historyServer(id, fixtureText, "indexer");
+  const relay = await historyServer(id, fixtureText, "relay");
+  await relay.client.request("networkOptions");
+  assert.equal((await plain.client.request("networkOptions")).history_versions, undefined);
+  const search = await plain.client.request("searchTransactions", { historyVersion: 1 });
+  assert.deepEqual(search, json("indexer-search-transactions.answer.json"));
+  const common = '{"network_identifier":{"blockchain":"iceroot","network":"iceroot-devnet"}';
+  assert.equal(plain.sent.at(-1).body, common + ',"offset":0,"limit":100}');
+  const args = { minBlock: 2, historyVersion: 1 };
+  const call = indexer.client.session.prepare("searchTransactions", args);
+  args.minBlock = 9;
+  const mixed = await indexer.client.send(call);
+  assert.deepEqual(mixed, json("sealed-v1/search.mixed.json"));
+  assert.deepEqual(indexer.sent.map((r) => r.path), ["/search/transactions", "/network/options", "/search/transactions"]);
+  const prefix = common + ',"min_block":2,"offset":0,"limit":100';
+  assert.deepEqual(indexer.sent.map((r) => r.body), [prefix + "}", common + "}", prefix + ',"history_version":1}']);
+  assert.equal(indexer.client.status.sealing.lag, 0);
+  assert.deepEqual(indexer.client.session.acceptStatus({ status: 200, body: fixture("sealed-v1/indexer-status.lag.json") }).sealing,
+    { primary_cursor: 2, index_cursor: 1, lag: 1 });
+  const pageArgs = { minBlock: 2 };
+  indexer.sealed = false;
+  const pages = [];
+  for await (const page of indexer.client.pages("searchTransactions", pageArgs)) pages.push(page);
+  assert.deepEqual(pages, [json("sealed-v1/search.full-negotiated.json")]);
+  for (const [sealed, name] of [[false, "mixed-full"], [true, "mixed"]]) {
+    indexer.sealed = sealed;
+    const result = await indexer.client.request("block", { block: { index: 2 }, includeRaw: true });
+    assert.deepEqual(result, json(`sealed-v1/block.${name}.json`));
+  }
+  const hit = mixed.transactions.find((row) => row.transaction.metadata.position === 1);
+  assert.deepEqual(await indexer.client.request("blockTransaction", {
+    block: hit.block_identifier, transaction: hit.transaction.transaction_identifier.hash, includeRaw: true,
+  }), json("sealed-v1/block-transaction.sealed-unknown-size.json"));
+  assert.ok(indexer.sent.slice(2).every((r) => r.version === 1));
+  await assert.rejects(plain.client.send(call), { code: "InvalidArgument" });
+  await assert.rejects(plain.client.send(indexer.client.session.prepare("networkOptions")), { code: "InvalidArgument" });
+  assert.equal(plain.sent.length, 2);
+});
+
+test("an indexer downgrade clears its version with no retry and leaves the relay alone", async () => {
+  const indexer = await historyServer(id, fixtureText, "indexer");
+  const relay = await historyServer(id, fixtureText, "relay");
+  await indexer.client.request("networkOptions");
+  await relay.client.request("networkOptions");
+  const saved = indexer.client.session.prepare("searchTransactions");
+  indexer.configured = false;
+  await assert.rejects(indexer.client.request("searchTransactions"), (error) =>
+    error instanceof id.NodeError && error.historyRefusal === "unknown_field" && error.details.field === "history_version");
+  assert.deepEqual(indexer.sent.map((r) => r.version), [undefined, 1]);
+  assert.equal(JSON.parse(indexer.client.session.prepare("searchTransactions").request.body).history_version, undefined);
+  assert.equal(JSON.parse(saved.request.body).history_version, 1);
+  // Sending a previously prepared read must consult the current session again.
+  await indexer.client.send(saved).catch((error) => {
+    // The unconfigured indexer recording includes a different genesis.
+    assert.ok(error instanceof id.WrongChain);
+  });
+  assert.equal(indexer.sent.at(-1).version, undefined);
+  assert.equal(JSON.parse(relay.client.session.prepare("block").request.body).history_version, 1);
+});
+
+test("a refresh and retry are reserved for the exact history refusal on a history route", async () => {
+  const refused = { status: 400, file: "sealed-v1/error-search-history-version-required.json" };
+  const options = { file: "sealed-v1/options.history.indexer.json" };
+  const busy = { status: 429, file: "error-rate-limited-no-wait.answer.json", headers: { "Retry-After": "0" } };
+  const wrongField = json(refused.file);
+  wrongField.details.field = "limit";
+  for (const [route, operation, answers, refresh, expected, code] of [
+    ["/search/transactions", "searchTransactions", [refused, refused], options, ["read", "options", "read"], "Node"],
+    ["/search/transactions", "searchTransactions", [refused], { file: "sealed-v1/options.unconfigured.indexer.json" }, ["read", "options"], "Node"],
+    ["/search/transactions", "searchTransactions", [refused, busy], options, ["read", "options", "read"], "RateLimited"],
+    ["/search/transactions", "searchTransactions", [busy, refused], options, ["read", "read"], "Node"],
+    ["/search/transactions", "searchTransactions", [{ status: 400, text: JSON.stringify(wrongField) }], options, ["read"], "Node"],
+    ["/search/blocks", "searchBlocks", [refused], options, ["read"], "Node"],
+  ]) {
+    const fake = indexerTransport({ ...BASIC, [route]: answers, "/network/options": refresh });
+    const indexer = await id.IdIndexer.connect(pinned(), BASE, { transport: fake.transport, rateLimit: false });
+    await assert.rejects(indexer.request(operation), (error) => {
+      if (code === "Node") {
+        assert.equal(error.details.refusal, "history_version_required");
+        assert.equal(error.historyRefusal, error.details.field === "limit" ? undefined : "history_version_required");
+      }
+      return error.code === code;
+    });
+    assert.deepEqual(fake.sent.slice(3).map((r) => r.path === route ? "read" : "options"), expected);
+  }
+});
+
+test("indexer answers keep new and future received kinds, extended status/rounds/snapshot fields, and optional page defaults", async () => {
+  const ALICE = "tice1wehryftvx7hd6wgmx846x6u562f4gq6lzeupy0uxvnasz0rnkujqg27fry";
+  const BOB = "tice17x0z0jclrp5znws7xhsf032pxxqg00r8dgqamx6jnex38kgd4p3q4tq3v5";
+  const { transport } = indexerTransport(BASIC);
+  const indexer = await id.IdIndexer.connect(pinned(), BASE, { transport });
+  const session = indexer.session;
+
+  // All five new received kinds are accepted in requests, and future kinds pass through on decode.
+  const allNewKinds = ["asset_create", "time_lock_claim", "htlc_claim", "htlc_refund", "swap"];
+  const receivedCall = session.prepare("accountReceived", { address: ALICE, kinds: allNewKinds, page: { limit: 5 } });
+  const receivedReq = JSON.parse(receivedCall.request.body);
+  assert.deepEqual(receivedReq.kinds, allNewKinds);
+  assert.equal(receivedReq.offset, 0);
+  assert.equal(receivedReq.limit, 5);
+  const baseReceived = json("indexer-account-received.answer.json");
+  const templateRow = {
+    ...baseReceived.rows[0],
+    block_identifier: baseReceived.block_identifier,
+    timestamp: baseReceived.timestamp,
+  };
+  const knownAnswer = {
+    ...baseReceived,
+    rows: [
+      { ...templateRow, index: 1, kind: "swap", sender: BOB },
+      { ...templateRow, index: 0, kind: "asset_create", sender: BOB },
+    ],
+    total_count: 2,
+  };
+  assert.deepEqual(receivedCall.decode({ status: 200, body: JSON.stringify(knownAnswer) }).rows.map((r) => r.kind), ["swap", "asset_create"]);
+
+  const unfilteredCall = session.prepare("accountReceived", { address: ALICE });
+  const futureAnswer = {
+    ...baseReceived,
+    rows: [{ ...templateRow, kind: "future_credit" }],
+    total_count: 1,
+  };
+  assert.equal(unfilteredCall.decode({ status: 200, body: JSON.stringify(futureAnswer) }).rows[0].kind, "future_credit");
+
+  // Indexer status release stamp.
+  const statusWithRelease = { ...json("indexer-status.answer.json"), release: "v0.1.0-rc1" };
+  const acceptedStatus = session.acceptStatus({ status: 200, body: JSON.stringify(statusWithRelease) });
+  assert.equal(acceptedStatus.release, "v0.1.0-rc1");
+
+  // validatorRounds extended fields: within_cutoff, ranking_rank, consensus_key_id.
+  const roundsAnswer = json("indexer-validator-rounds.answer.json");
+  roundsAnswer.rounds[0].within_cutoff = true;
+  roundsAnswer.rounds[0].ranking_rank = 1;
+  roundsAnswer.rounds[0].consensus_key_id = "54ac0ee49966bc85a11d9ee2db27af5188b641448317a3ed0b851bae8b8e01d2";
+  const decodedRounds = session.prepare("validatorRounds", { validator: { name: "exampleval" } }).decode({ status: 200, body: JSON.stringify(roundsAnswer) });
+  assert.equal(decodedRounds.rounds[0].within_cutoff, true);
+  assert.equal(decodedRounds.rounds[0].ranking_rank, 1);
+  assert.equal(decodedRounds.rounds[0].consensus_key_id, roundsAnswer.rounds[0].consensus_key_id);
+
+  // validatorSnapshot resignation details.
+  const snapAnswer = json("indexer-validator-snapshot.answer.json");
+  snapAnswer.validators[0].status = "resigned_temporary";
+  snapAnswer.validators[0].seated = false;
+  delete snapAnswer.validators[0].rank;
+  snapAnswer.validators[0].resignation = {
+    reason: "inactivity",
+    height: 10,
+    last_inactive_round: 2,
+    earliest_revoke_height: null,
+  };
+  const decodedSnap = session.prepare("validatorSnapshot", {}).decode({ status: 200, body: JSON.stringify(snapAnswer) });
+  assert.deepEqual(decodedSnap.validators[0].resignation, snapAnswer.validators[0].resignation);
+
+  // Optional page defaults in indexer prepare and nextPage.
+  const p1 = JSON.parse(session.prepare("searchBlocks", { page: { offset: 10 } }).request.body);
+  assert.deepEqual([p1.offset, p1.limit], [10, 100]);
+  const p2 = JSON.parse(session.prepare("searchBlocks", { page: { limit: 7 } }).request.body);
+  assert.deepEqual([p2.offset, p2.limit], [0, 7]);
+  const p3 = JSON.parse(session.prepare("searchBlocks", { page: {} }).request.body);
+  assert.deepEqual([p3.offset, p3.limit], [0, 100]);
+  assert.throws(() => session.prepare("searchBlocks", { page: { limit: 0 } }), (error) => error.code === "InvalidRequest");
+
+  assert.deepEqual(id.nextPage({ total_count: 50, next_offset: 20 }, { offset: 10 }), { offset: 20, limit: 100 });
+  assert.deepEqual(id.nextPage({ total_count: 50, next_offset: 7 }, { limit: 7 }), { offset: 7, limit: 7 });
+  assert.deepEqual(id.nextPage({ total_count: 50, next_offset: 100 }, {}), { offset: 100, limit: 100 });
+  assert.throws(() => id.nextPage({ total_count: 50, next_offset: 10 }, { limit: 0 }), (error) => error.code === "InvalidRequest");
 });
