@@ -239,7 +239,8 @@ export class IdKey {
 
   /**
    * The key of a 32-byte seed. The array is overwritten with zeros once the key is made, whatever
-   * the outcome. A validator's keys are made this way and never from a phrase.
+   * the outcome, so each call needs an array of its own: one that an earlier call has wiped is
+   * refused as `InvalidSeed`. A validator's keys are made this way and never from a phrase.
    */
   static fromSeed(seed: Uint8Array): IdKey {
     try {

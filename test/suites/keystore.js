@@ -254,6 +254,18 @@ export default function suite(test, env) {
     assert.deepEqual(empty.details, { reason: "empty" });
     const long = await refusal(() => keystore.encrypt(PHRASE_24, "x".repeat(1025), LOW));
     assert.deepEqual(long.details, { reason: "too-long", bytes: 1025, maximum: 1024 });
+
+    // The array of an earlier call holds zeros: no keystore is written under it, whether that call
+    // was refused or not, and opening is as before.
+    const password = new TextEncoder().encode("right password");
+    assert.ok((await refusal(() => keystore.encrypt(PHRASE_24, password, { ...LOW, memoryKib: 1 }))) instanceof keystore.ParamsOutOfRange);
+    const again = await refusal(() => keystore.encrypt(PHRASE_24, password, LOW));
+    assert.ok(again instanceof keystore.InvalidPassword, String(again));
+    assert.deepEqual(again.details, { reason: "wiped" });
+    const kept = await keystore.encrypt(PHRASE_24, "right password", LOW);
+    assert.deepEqual((await refusal(() => keystore.changePassword(kept, "right password", password, LOW))).details, { reason: "wiped" });
+    assert.deepEqual((await refusal(() => keystore.reencrypt(kept, password, LOW))).details, { reason: "wiped" });
+    assert.ok((await refusal(() => keystore.decrypt(kept, password))) instanceof keystore.WrongPasswordOrCorrupt);
     assert.ok((await refusal(() => keystore.encrypt(PHRASE_24, new Uint8Array([0xff]), LOW))) instanceof sdk.InvalidArgument);
 
     const stored = await keystore.encrypt(PHRASE_24, "pw", LOW);

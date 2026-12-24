@@ -425,7 +425,7 @@ A validator's declaration is a memo of the form `iceroot:decl:v1 operator=... ho
 
 | Code | Class | Raised for |
 |---|---|---|
-| `InvalidSeed`, `DerivationFailed` | `InvalidSeed`, `DerivationFailed` | a seed that is not 32 bytes; a key that cannot be derived |
+| `InvalidSeed`, `DerivationFailed` | `InvalidSeed`, `DerivationFailed` | a seed that is not 32 bytes, or zero bytes only, as an array is once a call has wiped it; a key that cannot be derived |
 | `InvalidAsset`, `InvalidNetwork` | the same | an asset id; a network description |
 | `ChainMismatch`, `WrongChain` | the same | a network or profile that is not the chain; a relay or an indexer of another chain or ceremony |
 | `FeeBelowFloor`, `BuildRefused`, `NameListUnavailable` | the same | a fee below the floor; a transaction that cannot be put together (`details.problem`); a name list this release lacks |
