@@ -399,6 +399,134 @@ test("a relay of another chain is refused when it is connected", async () => {
   );
 });
 
+test("connect checks rateLimit.windowMs and timeoutMs and keeps the default budget", async () => {
+  const fastTransport = (routes) => {
+    let calls = 0;
+    const transport = async (url) => {
+      calls += 1;
+      const path = new URL(url).pathname.slice("/api".length);
+      const file = routes[path];
+      assert.ok(file, path);
+      const bytes = fixture(file);
+      return {
+        status: 200,
+        type: "basic",
+        headers: new Headers(),
+        arrayBuffer: () => Promise.resolve(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)),
+      };
+    };
+    return { transport, calls: () => calls };
+  };
+  const relayRoutes = {
+    "/network/list": "network-list.answer.json",
+    "/network/configuration": "network-configuration.answer.json",
+  };
+  const indexerRoutes = {
+    "/network/configuration": "network-configuration.answer.json",
+    "/indexer/status": "indexer-status.answer.json",
+    "/network/status": "network-status.answer.json",
+  };
+  const unused = () => {
+    throw new Error("transport must not be called for invalid connect options");
+  };
+
+  // Invalid rateLimit.windowMs values, including a missing windowMs from plain JavaScript.
+  const badWindows = [
+    { requests: 100, windowMs: 0.5 },
+    { requests: 100, windowMs: 0 },
+    { requests: 100, windowMs: -1 },
+    { requests: 100, windowMs: Number.NaN },
+    { requests: 100, windowMs: Number.POSITIVE_INFINITY },
+    { requests: 100, windowMs: "60000" },
+    { requests: 100 },
+    { requests: 100, windowMs: 2 ** 31 },
+  ];
+  for (const rateLimit of badWindows) {
+    await assert.rejects(
+      id.IdRelay.connect(pinned(), RELAY, { transport: unused, rateLimit }),
+      (error) => error.code === "InvalidArgument",
+      `relay rateLimit ${JSON.stringify(rateLimit)}`,
+    );
+    await assert.rejects(
+      id.IdIndexer.connect(pinned(), RELAY, { transport: unused, rateLimit }),
+      (error) => error.code === "InvalidArgument",
+      `indexer rateLimit ${JSON.stringify(rateLimit)}`,
+    );
+  }
+  // Anything else but `false` is not an allowance; null is read as left out, as before.
+  for (const rateLimit of [true, 100, "100", []]) {
+    await assert.rejects(
+      id.IdRelay.connect(pinned(), RELAY, { transport: unused, rateLimit }),
+      (error) => error.code === "InvalidArgument",
+      `relay rateLimit ${JSON.stringify(rateLimit)}`,
+    );
+  }
+  const left = await id.IdRelay.connect(pinned(), RELAY, { transport: fastTransport(relayRoutes).transport, rateLimit: null });
+  assert.equal(left.session.checked, true);
+
+  // Invalid timeoutMs values follow the same 1 to 2^31 - 1 millisecond rule.
+  for (const timeoutMs of [0.5, 0, -1, Number.NaN, Number.POSITIVE_INFINITY, "60000", null, 2 ** 31]) {
+    await assert.rejects(
+      id.IdRelay.connect(pinned(), RELAY, { transport: unused, timeoutMs }),
+      (error) => error.code === "InvalidArgument",
+      `timeoutMs ${String(timeoutMs)}`,
+    );
+  }
+
+  // 1 ms and 60,000 ms are accepted as a window.
+  for (const windowMs of [1, 60_000]) {
+    const relay = await id.IdRelay.connect(pinned(), RELAY, {
+      transport: fastTransport(relayRoutes).transport,
+      rateLimit: { requests: 100, windowMs },
+    });
+    assert.equal(relay.session.checked, true);
+    const indexer = await id.IdIndexer.connect(pinned(), RELAY, {
+      transport: fastTransport(indexerRoutes).transport,
+      network: "iceroot-devnet",
+      rateLimit: { requests: 100, windowMs },
+    });
+    assert.equal(indexer.session.checked, true);
+  }
+  // And as a timeout: a machine that is slower than 1 ms may answer Timeout, never InvalidArgument.
+  for (const timeoutMs of [1, 60_000, 2 ** 31 - 1]) {
+    const options = { transport: fastTransport(relayRoutes).transport, timeoutMs };
+    const code = await id.IdRelay.connect(pinned(), RELAY, options).then(() => undefined, (error) => error.code);
+    assert.notEqual(code, "InvalidArgument", `timeoutMs ${timeoutMs}`);
+  }
+
+  // Without rateLimit, the default remains 100 requests per 60 seconds.
+  const counted = fastTransport(indexerRoutes);
+  const indexer = await id.IdIndexer.connect(pinned(), RELAY, {
+    transport: counted.transport,
+    network: "iceroot-devnet",
+  });
+  // connect sent 2 calls (configuration and status); 98 more spend the 100-request window.
+  for (let i = 0; i < 98; i += 1) {
+    await indexer.request("networkStatus");
+  }
+  assert.equal(counted.calls(), 100);
+
+  // Request 101 waits for the rest of the 60-second window before reaching the transport.
+  const controller = new AbortController();
+  const waits = [];
+  const realSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = (fn, ms, ...args) => {
+    waits.push(ms);
+    queueMicrotask(() => controller.abort());
+    return realSetTimeout(fn, ms, ...args);
+  };
+  try {
+    const stream = indexer.events(undefined, { signal: controller.signal });
+    const step = await stream[Symbol.asyncIterator]().next();
+    assert.equal(step.done, true);
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+  }
+  assert.equal(counted.calls(), 100);
+  assert.equal(waits.length, 1);
+  assert.ok(waits[0] > 55_000 && waits[0] <= 60_000, `expected wait near 60s, got ${waits[0]}`);
+});
+
 test("a rate limit is waited out once and then returned as the typed value", async () => {
   const limited = { status: 429, file: "error-rate-limited-no-wait.answer.json", headers: { "retry-after": "1" } };
   // One 429, then the answer: the transport waits the node's one second and sends again.
