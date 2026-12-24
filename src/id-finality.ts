@@ -303,7 +303,7 @@ export interface IdWaitProgress {
   readonly block: BlockIdentifier | null;
   /** The last finalized height the wait was given; a status answer replaces it, so it can step back. */
   readonly finalizedHeight: number | null;
-  /** The last stall state given to the wait: the chain's own state, apart from the state of any connection. */
+  /** The last stall state given to the wait ({@link IdRelay.waitFinal} asks for it itself): the chain's own state, apart from the state of any connection. */
   readonly stall:
     | null
     | { readonly enforced: false }
@@ -460,6 +460,8 @@ const DEFAULT_INTERVAL_MS = 2_000;
 const MAX_TIMER_MS = 2_147_483_647;
 /** The longest wait a node's rate limit is honoured for, as the transports do for their own retries: one minute. */
 const MAX_RETRY_WAIT_MS = 60_000;
+/** The least time between two questions for the stall state: a level lasts for rounds. */
+const STALL_INTERVAL_MS = 60_000;
 
 function defaultSleep(milliseconds: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -572,6 +574,21 @@ export async function waitFinal(relay: IdFinalityRelay, transaction: Hex, option
     });
   const reading = options.events?.[Symbol.asyncIterator]();
 
+  // The chain's own stall state, asked beside the finalized height and one request at a time. The wait
+  // never waits for it, and a relay that does not serve it or fails ends nothing.
+  let stallAt = 0;
+  const askStall = async (): Promise<void> => {
+    stallAt = Number.POSITIVE_INFINITY;
+    try {
+      const call = relay.session.prepare("finalityStall");
+      wait.stall(call.decode(await relay.exchange(call.request)));
+    } catch {
+      // The progress keeps the last state it was given.
+    } finally {
+      stallAt = Date.now() + STALL_INTERVAL_MS;
+    }
+  };
+
   const end = (reason: IdWaitEnd): IdWaitFinalResult => ({ final: false, reason, progress: wait.progress });
   try {
     checkAborted(signal);
@@ -619,6 +636,9 @@ export async function waitFinal(relay: IdFinalityRelay, transaction: Hex, option
         pending = options.indexer.exchange(wait.requestLocate(options.indexer.session));
       } else {
         pending = relay.exchange(wait.request(relay.session));
+        if (step.want === "status" && Date.now() >= stallAt) {
+          void askStall();
+        }
       }
       // The deadline and the signal bind the request in flight too: a slow relay does not hold the
       // wait past either, and an answer that comes after the deadline is not taken as the result.
