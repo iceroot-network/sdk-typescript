@@ -79,6 +79,7 @@ import {
 } from "./id-activity.js";
 
 export * from "./id-errors.js";
+export { PreviewMismatch, WrongToken } from "./tauri/errors.js";
 export * from "./id-activity.js";
 export * from "./id-finality.js";
 export * from "./id-signers.js";
@@ -939,7 +940,8 @@ export class IdDraft {
   /**
    * What signing this draft commits to, read back from the unsigned bytes and written with the
    * prefix `hrp`. The first transaction of an account (nonce 1) is read back only with the key
-   * that will sign (`key`); without it that preview is made from the builder's own fields.
+   * that will sign (`key`); without it that preview is made from the builder's own fields. Refuses
+   * with `PreviewMismatch` when the draft cannot be read back from its unsigned bytes.
    */
   preview(hrp: Hrp, key?: IdKey): IdDraftPreview {
     const preview = parse<
@@ -2112,7 +2114,10 @@ export class IdSession {
     return new IdCall(idCall(() => this.#handle.configuration()));
   }
 
-  /** Reads the answer to {@link IdSession.configuration}; a relay of another chain is refused with `WrongChain`. */
+  /**
+   * Reads the answer to {@link IdSession.configuration}; a relay of another chain is refused with
+   * `WrongChain`, and one whose token is not ROOT with 18 decimals with `WrongToken`.
+   */
   acceptConfiguration(response: IdResponse): IdConfiguration {
     const body = bodyBytes(response.body);
     const status = uint(response.status, U16, "the status");

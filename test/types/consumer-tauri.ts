@@ -3,10 +3,16 @@
 // written this way runs on either entry. Nothing here runs; the compiler checks the public types.
 
 import {
+  AlreadyShown,
+  ChainNotPinned,
   IdWallet,
   IceRootError,
   KeyReleased,
   Mnemonic,
+  NonceExhausted,
+  NotSent,
+  PreviewMismatch,
+  WrongToken,
   bindingsVersion,
   capabilitiesOf,
   init,
@@ -101,6 +107,19 @@ export async function submitTransfer(signed: IdWalletSigned): Promise<string> {
   } catch (error) {
     if (error instanceof KeyReleased && error.details["maybeSent"] === true) {
       return "unknown-locked";
+    }
+    if (error instanceof NotSent || error instanceof WrongToken) {
+      const base: IceRootError = error;
+      return `${base.code}:${String(error.details["reason"] ?? error.details["maybeSent"] ?? "")}`;
+    }
+    if (
+      error instanceof ChainNotPinned ||
+      error instanceof PreviewMismatch ||
+      error instanceof NonceExhausted ||
+      error instanceof AlreadyShown
+    ) {
+      const code: ErrorCode = error.code;
+      return code;
     }
     if (
       error instanceof IceRootError &&

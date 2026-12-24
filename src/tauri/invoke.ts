@@ -7,10 +7,29 @@
 // command is `InvalidArgument`; any other call Tauri itself refuses (the plugin is not registered,
 // or the application's capabilities do not allow the command) is `SdkNotInitialized`.
 
-import { IceRootError, SdkNotInitialized } from "../errors.js";
+import { BadResponse, IceRootError, InvalidArgument, SdkNotInitialized, type ErrorDetails } from "../errors.js";
 import { errorFromCode } from "../internal/error-codes.js";
+import { MAX_TEXT, bounded, boundedDetails } from "../internal/error-text.js";
 import { fromHex, toHex } from "../internal/hex.js";
-import { BadResponse, InvalidArgument } from "../errors.js";
+import {
+  AlreadyShown,
+  ChainNotPinned,
+  NonceExhausted,
+  NotSent,
+  PreviewMismatch,
+  WrongToken,
+} from "./errors.js";
+
+type PluginErrorClass = new (message: string, details: ErrorDetails) => IceRootError;
+
+const PLUGIN_ERRORS: ReadonlyMap<string, PluginErrorClass> = new Map<string, PluginErrorClass>([
+  ["NotSent", NotSent],
+  ["WrongToken", WrongToken],
+  ["ChainNotPinned", ChainNotPinned],
+  ["PreviewMismatch", PreviewMismatch],
+  ["NonceExhausted", NonceExhausted],
+  ["AlreadyShown", AlreadyShown],
+]);
 
 interface TauriInternals {
   invoke(command: string, args?: Record<string, unknown>, options?: unknown): Promise<unknown>;
@@ -38,6 +57,10 @@ export function fromPluginError(error: unknown): unknown {
     const { code, message, details } = error as { code?: unknown; message?: unknown; details?: unknown };
     if (typeof code === "string" && typeof message === "string") {
       const fields = typeof details === "object" && details !== null ? (details as Record<string, unknown>) : {};
+      const Class = PLUGIN_ERRORS.get(code);
+      if (Class !== undefined) {
+        return new Class(bounded(message, MAX_TEXT), boundedDetails(fields));
+      }
       return errorFromCode(code, message, fields);
     }
   }
