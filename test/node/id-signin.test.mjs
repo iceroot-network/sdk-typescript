@@ -214,6 +214,25 @@ test("the plain path refuses sign-in text of version 2 and of version 1, and sig
     }
     // Bytes that are not UTF-8 text are no message: they could be a transaction's.
     assert.throws(() => id.IdMessages.sign(key, chain, new Uint8Array([0xff, 0x03, 0x5a, 0x01])), sdk.InvalidArgument);
+    // Neither is anything that is not text or a `Uint8Array`: an `ArrayBuffer` has no `length`, so the
+    // module would sign the empty message for it without a word.
+    const hello = new TextEncoder().encode("hello");
+    for (const [name, input] of Object.entries({
+      "an ArrayBuffer": hello.buffer,
+      "a DataView": new DataView(hello.buffer),
+      "a Uint16Array": Uint16Array.from(hello),
+      "an array of numbers": [...hello],
+      "a String object": new String("hello"),
+      "an object": {},
+      "a number": 7,
+      null: null,
+      undefined: undefined,
+    })) {
+      assert.throws(() => id.IdMessages.sign(key, chain, input), sdk.InvalidArgument, name);
+    }
+    for (const input of ["", hello, Buffer.from(hello), hello.subarray(1)]) {
+      assert.equal(id.IdMessages.sign(key, chain, input).signature.length, 2 * 3309);
+    }
   } finally {
     key.release();
     another.release();
