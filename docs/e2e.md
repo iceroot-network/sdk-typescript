@@ -19,6 +19,8 @@ Where the checkouts are: the native part needs sdk-rust (`SDK_RUST_DIR`, default
 
 ## The environment
 
+Make the devnet with `heartwood devnet init --donation-validators 51,52` (and your other options). Without it the milestones' donations go to `genesis-1` and `genesis-2`, the accounts that fund the Node and Chromium runs: each block then changes their balances, and case 3 fails.
+
 One file and/or variables; a variable set in the process wins over the file. `make e2e-env` lists every name.
 
 | Name (`ICEROOT_E2E_...`) | Meaning |
