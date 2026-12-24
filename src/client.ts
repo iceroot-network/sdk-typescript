@@ -44,9 +44,10 @@ export interface ConnectOptions {
    */
   readonly headers?: Readonly<Record<string, string>>;
   /**
-   * The request allowance to keep to. The default is the node's: 100 requests per 60 seconds per
-   * client address. `false` sends requests without a budget, for a node that
-   * allows more; HTTP 429 is still retried with backoff.
+   * The request allowance to keep to: 100 requests per 60 seconds by default. A node allows each
+   * client address 300 per 60 seconds unless its operator changed that. A request over the
+   * allowance waits for its turn. `false` sends requests without a budget; HTTP 429 is still
+   * retried with backoff.
    */
   readonly rateLimit?: RateLimit | false;
   /** Time allowed for one request, in milliseconds: a number from 1 to 2^31 - 1; 15,000 by default. */

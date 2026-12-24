@@ -299,7 +299,7 @@ key.release();
 
 ## The node API (version 2)
 
-The client is sans-IO: `IdSession` prepares each call and decodes each answer, and the host sends the request. An unchecked relay can only be asked for its configuration (`RelayNotChecked` otherwise), and a relay of another chain is refused with `WrongChain` before anything else of it is used. `IdRelay` sends the calls through a transport (`fetch` by default): it keeps to the node's request allowance, follows no redirect, and answers an HTTP 429 once. It waits the node's `Retry-After` (else 2 seconds, never more than a minute) and sends again; a second 429 or a longer wait is the typed `RateLimited` error with `details.retryAfterSeconds`.
+The client is sans-IO: `IdSession` prepares each call and decodes each answer, and the host sends the request. An unchecked relay can only be asked for its configuration (`RelayNotChecked` otherwise), and a relay of another chain is refused with `WrongChain` before anything else of it is used. `IdRelay` sends the calls through a transport (`fetch` by default): it keeps to 100 requests per 60 seconds unless `rateLimit` says otherwise (a node allows 300 by default), so a call beyond that waits without an error; it follows no redirect, and answers an HTTP 429 once. It waits the node's `Retry-After` (else 2 seconds, never more than a minute) and sends again; a second 429 or a longer wait is the typed `RateLimited` error with `details.retryAfterSeconds`.
 
 <!-- sample: verified 0.1.0 -->
 ```ts
@@ -316,6 +316,8 @@ console.log(facts.nonce, facts.carriesKey, facts.feeFloor);
 ```
 
 A node's own error is `NodeError` (code `Node`) with the table's `retriable` flag: a client reads the flag, and the node's wording is advice (for example `lock_not_found`, code `2006`, HTTP 404, not retriable, when `/lock` does not know an id). The operations are `networkStatus`, `networkOptions`, `networkConfiguration`, `networkFees`, `block`, `blockTransaction`, `mempool`, `mempoolTransaction`, `accountBalance`, `accountAllBalances`, `accountDetails`, `submit`, `validatorList`, `validator`, `validatorVoters`, `roundValidators`, `name`, `assetList`, `asset`, `assetExits`, `lock` and `accountLocks`.
+
+A node serves one heavy read at a time per client address: `accountAllBalances`, `accountLocks`, `asset`, `assetList` and `validatorVoters`. A second one that arrives while the first is being answered is refused at once with code `6001` (HTTP 503, retriable). The client does not queue them, so await one before you send the next: `Promise.all` over several accounts loses most of its answers.
 
 Paged calls take an optional `page` object `{ offset?, limit? }`: an omitted `offset` defaults to `0`, an omitted `limit` defaults to `100`, and an explicit `limit` of `0` is refused with `InvalidRequest`.
 
@@ -344,7 +346,7 @@ const result = await relay.waitFinal(transaction, {
   indexer,                    // asked where the transaction went once the pool lets go of it
   events: indexer.events(),   // dedicated stream for this wait alone; it polls if the stream ends
   intervalMs: 2000,
-  timeoutMs: 5 * 60_000,
+  timeoutMs: 20 * 60_000,     // finality takes about 10 to 15 minutes (see below)
 });
 if (result.final) {
   console.log("final in block", result.block.index);
@@ -352,6 +354,8 @@ if (result.final) {
   console.log("not final:", result.reason);   // "notEnforced", "blockUnknown" or "timeout"
 }
 ```
+
+With 53 validators and blocks of 8 seconds, a block is final 71 to about 108 blocks after it, 9.5 to 14.4 minutes, and later when validators miss their slots. A shorter `timeoutMs` ends the wait of a healthy payment with `timeout`.
 
 A network that does not enforce finality ends the wait with the reason `notEnforced`, never as "not final yet" and never as final. The pool does not say where a transaction went and the relay has no route from a transaction's id to its block, so once the pool lets go the wait asks the indexer's search; without an indexer, start from the block you know (`block` in the options) or the wait ends with `blockUnknown`. Give `events` a stream of its own (`indexer.events()`): the wait reads it and closes it when the wait ends, and refuses an `IdEventStream` that is already being read or was already read with `InvalidArgument` before sending any request; if the stream ends or fails during the wait, the wait carries on by polling. An error that repeating the request does not mend (another chain, a route the process does not serve, or a node error that contradicts its HTTP status) is thrown with its code; a transport failure is thrown as it is; an HTTP 429 that names a wait is waited out; a node that is syncing or unavailable is asked again, and so is a non-node-error HTTP 502, 503 or 504 page from a web server in front of the relay. `signal` ends the wait with its reason, and `timeoutMs` ends it with the reason `timeout`, each also while a request is in flight: an answer that arrives after the deadline is not used, and a request that is already on its way is not cancelled by the wait (give the transport its own timeout or signal to stop it). The flag is the relay's word: it is not a proof that a client who distrusts its relay can check.
 
