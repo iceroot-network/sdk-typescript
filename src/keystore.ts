@@ -27,7 +27,8 @@
 import "./init.js";
 import { InvalidArgument } from "./errors.js";
 import { call, parse } from "./internal/bindings.js";
-import { isBytes, memoryLimit, paramsWire } from "./internal/keystore-args.js";
+import { isBytes, wipe } from "./internal/bytes.js";
+import { memoryLimit, paramsWire } from "./internal/keystore-args.js";
 
 export * from "./keystore-errors.js";
 export { BOUNDS, MAX_PASSWORD_BYTES, PRESETS } from "./internal/keystore-args.js";
@@ -265,11 +266,11 @@ function withSecrets<const S extends readonly (string | Uint8Array)[], T>(
   } finally {
     for (const secret of secrets) {
       if (isBytes(secret)) {
-        secret.fill(0);
+        wipe(secret);
       }
     }
     for (const bytes of arrays) {
-      bytes.fill(0);
+      wipe(bytes);
     }
   }
 }

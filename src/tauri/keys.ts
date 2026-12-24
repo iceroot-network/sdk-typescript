@@ -8,7 +8,7 @@
  */
 
 import { InvalidArgument } from "../errors.js";
-import { isBytes } from "../internal/keystore-args.js";
+import { isBytes } from "../internal/bytes.js";
 import type { PhraseCheck } from "../keys.js";
 import type { KeystoreData } from "../keystore.js";
 import { hex, invoke, withSecrets } from "./invoke.js";

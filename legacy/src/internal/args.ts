@@ -1,6 +1,7 @@
 // The ownership proof format's constants and argument checks, shared by the WebAssembly entry
 // and the Tauri plugin's entry.
 
+import { isBytes } from "../../../src/internal/bytes.js";
 import { InvalidArgument } from "../errors.js";
 import type { OwnershipProof, ProofRequest } from "../index.js";
 
@@ -33,11 +34,6 @@ export function milliseconds(value: Date | number, what: string): number {
     throw new InvalidArgument(`${what} is a valid Date or a whole number of milliseconds`);
   }
   return ms;
-}
-
-/** Whether `value` is a `Uint8Array`, also one made in another realm (a frame, a worker's copy). */
-export function isBytes(value: unknown): value is Uint8Array {
-  return value instanceof Uint8Array || Object.prototype.toString.call(value) === "[object Uint8Array]";
 }
 
 /** The passphrase as a new array the SDK owns and wipes. */

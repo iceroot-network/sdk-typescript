@@ -27,6 +27,7 @@
  * @module
  */
 
+import { wipe } from "../../src/internal/bytes.js";
 import { InvalidArgument, KeyReleased } from "./errors.js";
 import { legacyCall as call, parse } from "./internal/bindings.js";
 import {
@@ -88,9 +89,9 @@ export class SolarKey {
         throw error;
       }
     } finally {
-      bytes.fill(0);
+      wipe(bytes);
       if (typeof passphrase !== "string") {
-        passphrase.fill(0);
+        wipe(passphrase);
       }
     }
   }

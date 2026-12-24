@@ -40,6 +40,7 @@ import type {
   IdSignedHandle,
   IdSignedOfferHandle,
 } from "./internal/id-bindings.js";
+import { isBytes, wipe } from "./internal/bytes.js";
 import { fromHex, messageBytes, toHex } from "./internal/hex.js";
 import { registerRelaySession, relaySessionHandle } from "./internal/id-handles.js";
 import { connectSettings, Relays, type Answer, type RequestJson } from "./internal/http.js";
@@ -99,14 +100,14 @@ function hexOf(value: Uint8Array | string, what: string): Hex {
   if (typeof value === "string") {
     return value;
   }
-  if (!(value instanceof Uint8Array)) {
+  if (!isBytes(value)) {
     throw new InvalidArgument(`${what} is hex text or a Uint8Array`);
   }
   return toHex(value);
 }
 
 function bytesOf(value: Uint8Array | string, what: string): Uint8Array {
-  if (value instanceof Uint8Array) {
+  if (isBytes(value)) {
     return value;
   }
   const bytes = typeof value === "string" ? fromHex(value) : undefined;
@@ -215,7 +216,7 @@ export class IdKey {
     let phraseBytes: Uint8Array | undefined;
     let passphraseBytes: Uint8Array | undefined;
     try {
-      if (typeof phrase !== "string" && !(phrase instanceof Uint8Array)) {
+      if (typeof phrase !== "string" && !isBytes(phrase)) {
         throw new InvalidArgument("a recovery phrase is a string or a Uint8Array of UTF-8");
       }
       const phraseArray = typeof phrase === "string" ? new TextEncoder().encode(phrase) : phrase;
@@ -233,8 +234,12 @@ export class IdKey {
         idCall((module) => module.IdKeyHandle.fromPhraseBytes(profile, phraseArray, account, index, passphraseArray)),
       );
     } finally {
-      phraseBytes?.fill(0);
-      passphraseBytes?.fill(0);
+      if (phraseBytes !== undefined) {
+        wipe(phraseBytes);
+      }
+      if (passphraseBytes !== undefined) {
+        wipe(passphraseBytes);
+      }
     }
   }
 
@@ -245,13 +250,13 @@ export class IdKey {
    */
   static fromSeed(seed: Uint8Array): IdKey {
     try {
-      if (!(seed instanceof Uint8Array)) {
+      if (!isBytes(seed)) {
         throw new InvalidArgument("a seed is a Uint8Array of 32 bytes");
       }
       return IdKey.of(idCall((module) => module.IdKeyHandle.fromSeed(seed)));
     } finally {
-      if (seed instanceof Uint8Array) {
-        seed.fill(0);
+      if (isBytes(seed)) {
+        wipe(seed);
       }
     }
   }
@@ -998,7 +1003,7 @@ export class IdTransaction {
    * session accepted the relay's configuration.
    */
   static decode(bytes: Uint8Array | string | IdTransactionView, session?: IdSession): IdTransaction {
-    if (typeof bytes === "object" && bytes !== null && !(bytes instanceof Uint8Array)) {
+    if (typeof bytes === "object" && bytes !== null && !isBytes(bytes)) {
       const metadata = bytes.metadata;
       if (metadata?.witness_status === "sealed") {
         throw new SealedTransaction();
