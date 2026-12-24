@@ -35,6 +35,7 @@ import type {
   IdValidatorResignation,
 } from "./id.js";
 import { parse } from "./internal/bindings.js";
+import { isBytes } from "./internal/bytes.js";
 import { errorFromCode } from "./internal/error-codes.js";
 import { idCall, type IdIndexerSessionHandle, type IdIndexerStreamHandle } from "./internal/id-bindings.js";
 import { registerIndexerSession } from "./internal/id-handles.js";
@@ -684,7 +685,7 @@ export class IdIndexerStream {
    * value, not thrown.
    */
   push(chunk: Uint8Array): IdStreamPushed {
-    if (!(chunk instanceof Uint8Array)) {
+    if (!isBytes(chunk)) {
       throw new InvalidArgument("a chunk of the event stream is a Uint8Array");
     }
     const pushed = parse<{ outputs: IdStreamOutput[]; error: StreamErrorValue | null }>(idCall(() => this.#handle.push(chunk)));

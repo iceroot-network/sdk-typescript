@@ -22,7 +22,8 @@ import type {
   KeystoreParams,
   Preset,
 } from "../keystore.js";
-import { bytesOf, hex, invoke, isBytes, withSecrets } from "./invoke.js";
+import { isBytes } from "../internal/bytes.js";
+import { bytesOf, hex, invoke, withSecrets } from "./invoke.js";
 import { keystoreHex } from "./keys.js";
 
 export * from "../keystore-errors.js";

@@ -8,6 +8,7 @@
 // command is `InvalidArgument`; any other call Tauri itself refuses (the plugin is not registered,
 // or the application's capabilities do not allow the command) is `SdkNotInitialized`.
 
+import { isBytes, wipe } from "../../../src/internal/bytes.js";
 import { BadResponse } from "../../../src/errors.js";
 import { fromHex, toHex } from "../../../src/internal/hex.js";
 import { IceRootError, InvalidArgument, SdkNotInitialized } from "../errors.js";
@@ -59,11 +60,6 @@ export async function invoke<T>(command: string, args: Record<string, unknown> =
   }
 }
 
-/** Whether `value` is a `Uint8Array`, also one made in another realm. */
-export function isBytes(value: unknown): value is Uint8Array {
-  return value instanceof Uint8Array || Object.prototype.toString.call(value) === "[object Uint8Array]";
-}
-
 /** `bytes` as the lowercase hex the plugin reads. */
 export function hex(bytes: Uint8Array, what: string): string {
   if (!isBytes(bytes)) {
@@ -113,11 +109,11 @@ export async function withSecrets<T>(
   } finally {
     for (const secret of secrets) {
       if (isBytes(secret)) {
-        secret.fill(0);
+        wipe(secret);
       }
     }
     for (const bytes of arrays) {
-      bytes.fill(0);
+      wipe(bytes);
     }
     for (const list of lists) {
       list.fill(0);
