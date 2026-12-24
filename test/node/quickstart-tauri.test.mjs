@@ -36,6 +36,7 @@ test("the Tauri quickstart and docs index reflect native IdWallet support", () =
   const docsIndex = readFileSync(join(root, "docs", "README.md"), "utf8");
   assert.doesNotMatch(tauriDoc, /not in the plugin yet|not available yet/i);
   assert.doesNotMatch(docsIndex, /not in the plugin yet/i);
+  assert.match(tauriDoc, /not-sent[\s\S]*draft is spent[\s\S]*new draft/i);
 });
 
 test("the Tauri quickstart sender counts broadcast: false as sent and guards double presses", async () => {
