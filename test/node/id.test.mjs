@@ -388,6 +388,22 @@ test("a relay is asked its network and its configuration, then serves the routes
   assert.ok(sent.every((request) => request.headers["Content-Type"] === "application/json" || request.headers["content-type"] === "application/json"));
 });
 
+test("a caller's header in another letter case does not join the request's own", async () => {
+  for (const name of ["Content-Type", "content-type", "CONTENT-TYPE"]) {
+    const { transport, sent } = relayTransport({
+      "/network/list": { file: "network-list.answer.json" },
+      "/network/configuration": { file: "network-configuration.answer.json" },
+    });
+    await id.IdRelay.connect(pinned(), RELAY, { transport, headers: { [name]: "text/plain", "x-proxy-token": "t" } });
+    assert.equal(sent.length, 2);
+    for (const { headers } of sent) {
+      // `Headers` joins the values of one name, as `fetch` does: "text/plain, application/json".
+      assert.equal(new Headers(headers).get("content-type"), "application/json", name);
+      assert.equal(new Headers(headers).get("x-proxy-token"), "t");
+    }
+  }
+});
+
 test("a relay of another chain is refused when it is connected", async () => {
   const { transport } = relayTransport({
     "/network/list": { file: "network-list.answer.json" },

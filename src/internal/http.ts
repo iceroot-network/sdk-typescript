@@ -500,8 +500,11 @@ export class Relays {
   }
 
   async #fetch(relay: string, request: RequestJson, stream?: { readonly signal: AbortSignal | undefined }): Promise<Received> {
-    const headers: Record<string, string> = { ...this.#headers };
-    for (const [name, value] of request.headers) {
+    // The names of headers have no case: a caller's `content-type` beside the request's own
+    // `Content-Type` would go out as one header with both values.
+    const own = new Set(request.headers.map(([name]) => name.toLowerCase()));
+    const headers: Record<string, string> = {};
+    for (const [name, value] of [...Object.entries(this.#headers).filter(([name]) => !own.has(name.toLowerCase())), ...request.headers]) {
       headers[name] = value;
     }
     const controller = typeof AbortController === "function" ? new AbortController() : undefined;
