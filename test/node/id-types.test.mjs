@@ -369,6 +369,46 @@ test("the history reader gives amounts, assets, counterparties and kinds of ever
   assert.equal(id.readActivity(views["multisig-register"]).detail.threshold, 2);
 });
 
+test("the history reader refuses amounts that cannot exist", () => {
+  const changed = (change) => {
+    const view = structuredClone(views["asset-create"]);
+    change(view.metadata.body, view);
+    return view;
+  };
+  const most = 2n ** 128n - 1n;
+  const recipient = views["asset-create"].metadata.body.distribution[0].recipient;
+
+  // The creator keeps what the distribution leaves, down to nothing.
+  for (const [supply, given] of [["1000", "400"], ["400", "400"], [String(most), String(most)], [String(most), "0"]]) {
+    const { detail } = id.readActivity(changed((body) => Object.assign(body, { supply, distribution: [{ recipient, amount: given }] })));
+    assert.equal(detail.supply, BigInt(supply));
+    assert.equal(detail.creatorRemainder, BigInt(supply) - BigInt(given));
+  }
+  const refused = [
+    ["more given than there is", (body) => Object.assign(body, { supply: "100", distribution: [{ recipient, amount: "400" }] })],
+    ["more given in parts", (body) => Object.assign(body, { supply: "100", distribution: [{ recipient, amount: "60" }, { recipient, amount: "41" }] })],
+    ["a supply of 2^128", (body) => Object.assign(body, { supply: String(most + 1n) })],
+    ["a share of 2^128", (body) => Object.assign(body, { supply: String(most), distribution: [{ recipient, amount: String(most + 1n) }] })],
+    ["a supply of 40 digits", (body) => Object.assign(body, { supply: "1".repeat(40) })],
+    ["a negative supply", (body) => Object.assign(body, { supply: "-1" })],
+    ["a change of 2^128", (_, view) => (view.operations[1].amount.value = String(most + 1n))],
+    ["a debit of 2^128", (_, view) => (view.operations[0].amount.value = `-${most + 1n}`)],
+    ["two signs", (_, view) => (view.operations[0].amount.value = "--1")],
+    ["a plus sign", (_, view) => (view.operations[0].amount.value = "+1")],
+  ];
+  for (const [what, change] of refused) {
+    assert.throws(() => id.readActivity(changed(change)), sdk.BadResponse, what);
+  }
+  const { changes } = id.readActivity(changed((_, view) => (view.operations[0].amount.value = `-${most}`)));
+  assert.equal(changes[0].amount, -most);
+
+  // The length is refused before the text becomes a number, so a huge text costs nothing.
+  const huge = changed((body) => (body.supply = "9".repeat(2_000_000)));
+  const start = performance.now();
+  assert.throws(() => id.readActivity(huge), sdk.BadResponse);
+  assert.ok(performance.now() - start < 1_000);
+});
+
 test("burnAsset('ROOT') is the ROOT burn, as the documentation says", () => {
   const amount = 10n ** 17n;
   const burn = builder().burn(amount);
