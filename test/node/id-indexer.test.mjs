@@ -722,7 +722,7 @@ async function rosterClients(api, profile, edit = () => {}) {
   });
   const indexer = await api.IdIndexer.connect(profile, BASE, { transport });
   const relay = await api.IdRelay.connect(profile, BASE, { transport });
-  return { indexer, relay, sent, tip };
+  return { indexer, relay, sent, tip, transport };
 }
 
 for (const [build, core, api, votes] of [["Node", sdk, id, vote], ["web", webSdk, webId, webVote]]) {
@@ -822,6 +822,68 @@ for (const [build, core, api, votes] of [["Node", sdk, id, vote], ["web", webSdk
     ]) {
       const { indexer: idx, relay: rel } = await rosterClients(api, profile, edit);
       await assert.rejects(idx.voteSnapshot(rel), (error) => error instanceof api.SnapshotPages, String(edit));
+    }
+  });
+
+  test(`${build} voteSnapshot reads at most 100 pages of the validator list and of the snapshot`, async () => {
+    const profile = await initProfile();
+    const base = json("validator.answer.json").validator;
+    // Both servers list the same `many` validators: one a page on the routes in `single`, else all on one page or two.
+    const read = async (many, single) => {
+      const lists = {};
+      const { transport } = await rosterClients(api, profile, ({ tip, leader, incumbent, first, listPages }) => {
+        const all = [leader, incumbent];
+        for (let at = 0; all.length < many; at++) {
+          all.push({
+            ...leader,
+            name: `v${[...String(at).padStart(3, "0")].map((digit) => "abcdefghij"[digit]).join("")}`,
+            address: api.IdAddress.text("tice", new Uint8Array(32).fill(at + 1)),
+            status: "resigned_permanent",
+            rank: undefined,
+            seated: false,
+          });
+        }
+        lists["/validator/snapshot"] = { ...first, validators: all.toSorted((a, b) => (a.name < b.name ? -1 : 1)) };
+        lists["/validator/list"] = {
+          ...listPages[0],
+          validators: all.map((one) => relayValidatorEntry(one, base, tip.metadata.round, undefined)),
+        };
+      });
+      const reads = { "/validator/list": 0, "/validator/snapshot": 0 };
+      const paged = async (url, init) => {
+        const path = new URL(url).pathname.slice("/api".length);
+        if (!(path in lists)) return transport(url, init);
+        reads[path]++;
+        const { offset = 0, limit = 100 } = JSON.parse(init.body);
+        const end = Math.min(many, offset + (single.includes(path) ? 1 : limit));
+        return new Response(JSON.stringify({
+          ...lists[path],
+          validators: lists[path].validators.slice(offset, end),
+          total_count: many,
+          next_offset: end < many ? end : undefined,
+        }));
+      };
+      const relay = await api.IdRelay.connect(profile, BASE, { transport: paged, rateLimit: false });
+      const indexer = await api.IdIndexer.connect(profile, BASE, { transport: paged, rateLimit: false });
+      return { reads, answer: indexer.voteSnapshot(relay) };
+    };
+
+    const whole = await read(100, ["/validator/list", "/validator/snapshot"]);
+    assert.equal(votes.VoteSnapshot.deserialize(await whole.answer).records.length, 100);
+    assert.deepEqual(whole.reads, { "/validator/list": 100, "/validator/snapshot": 100 });
+
+    // One page more is refused without asking for it.
+    for (const [path, reads] of [
+      ["/validator/list", { "/validator/list": 100, "/validator/snapshot": 0 }],
+      ["/validator/snapshot", { "/validator/list": 2, "/validator/snapshot": 100 }],
+    ]) {
+      const long = await read(101, [path]);
+      await assert.rejects(long.answer, (error) => {
+        assert.ok(error instanceof api.SnapshotPages, String(error));
+        assert.deepEqual({ ...error.details }, { problem: "incomplete", held: 100, total: 101 });
+        return true;
+      });
+      assert.deepEqual(long.reads, reads);
     }
   });
 
