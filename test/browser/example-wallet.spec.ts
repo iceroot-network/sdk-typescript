@@ -293,6 +293,182 @@ test("clear errors below HTTP 500, rate limits, excess and refusals leave the fo
   await expect(page.getByLabel("Amount (ROOT)")).toBeEnabled();
 });
 
+test("Lock, reload and unlock keep an open transfer without storing secrets, isolate accounts, and clear once settled", async ({ page }) => {
+  const recipient = addressOf(1);
+  let submitted = 0;
+  held.hook = async (path, body, answer) => {
+    if (path !== "/transaction/submit") return answer();
+    submitted += 1;
+    const hash = id.IdTransaction.decode(body.transactions[0].signed_transaction).id;
+    if (submitted === 1) {
+      // The node admits the first transfer, then the reply is lost (503).
+      await answer();
+      return { status: 503, text: JSON.stringify({ code: 6001, message: "unavailable", retriable: true }) };
+    }
+    const already = model.refusal(0, hash, "already_in_pool");
+    return { status: already.status, text: JSON.stringify(already.body) };
+  };
+
+  await open(page);
+  await page.getByLabel("To", { exact: true }).fill(recipient);
+  await page.getByLabel("Amount (ROOT)").fill("5");
+  await page.getByLabel("Memo").fill("rent");
+  await page.getByRole("button", { name: "Review" }).click();
+  await expect(page.locator(".notice", { hasText: "Sign and send" })).toContainText(`Send 5 ROOT to ${recipient}`);
+  await page.getByRole("button", { name: "Sign and send" }).click();
+  await expect(page.getByRole("status")).toContainText("may have received the transfer");
+  expect(submittedHex()).toHaveLength(1);
+  const firstHex = submittedHex()[0]!;
+
+  // Lock wipes the key; site storage holds only public data (chain pin and signed transaction hex).
+  await page.getByRole("button", { name: "Lock" }).click();
+  await expect(page.getByRole("heading", { name: "Restore" })).toBeVisible();
+  const stored = await page.evaluate(() => ({
+    local: Object.entries(localStorage),
+    session: Object.entries(sessionStorage),
+  }));
+  expect(stored.session).toHaveLength(0);
+  const openEntries = stored.local.filter(([key]) => key !== "iceroot.devnet.pin");
+  expect(openEntries).toHaveLength(1);
+  expect(openEntries[0]![1]).toBe(firstHex);
+  for (const [, value] of stored.local) {
+    expect(value).not.toContain(PHRASE);
+  }
+
+  // Reload the page and unlock another account first: it must not see the first account's open transfer.
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Restore" })).toBeVisible();
+  await page.getByRole("button", { name: "New 24-word phrase" }).click();
+  await page.getByRole("button", { name: "Open" }).click();
+  await expect(page.getByRole("heading", { name: "Account" })).toBeVisible();
+  await expect(page.getByLabel("To", { exact: true })).toBeEnabled();
+  await expect(page.getByLabel("Amount (ROOT)")).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Sign and send" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Lock" }).click();
+
+  // Unlock the original account: the open payment is shown immediately and blocks a new transfer.
+  await page.getByLabel("Recovery phrase").fill(PHRASE);
+  await page.getByRole("button", { name: "Open" }).click();
+  await expect(page.getByRole("heading", { name: "Account" })).toBeVisible();
+  await expect(page.getByRole("status")).toContainText("may have received the transfer");
+  await expect(page.getByLabel("To", { exact: true })).toBeDisabled();
+  await expect(page.getByLabel("To", { exact: true })).toHaveValue(recipient);
+  await expect(page.getByLabel("Amount (ROOT)")).toBeDisabled();
+  await expect(page.getByLabel("Amount (ROOT)")).toHaveValue("5");
+  await expect(page.getByLabel("Memo")).toBeDisabled();
+  await expect(page.getByLabel("Memo")).toHaveValue("rent");
+  await expect(page.getByRole("button", { name: "Review" })).toBeDisabled();
+  const confirmation = page.locator(".notice", { hasText: "Sign and send" });
+  await expect(confirmation).toContainText(`Send 5 ROOT to ${recipient}`);
+  await expect(confirmation).toContainText("rent");
+
+  // Pressing again resends the exact same signed transaction (no second payment at the next nonce).
+  await page.getByRole("button", { name: "Sign and send" }).click();
+  await expect(page.getByRole("status")).toContainText("Sent:");
+  await expect(page.getByRole("button", { name: "Sign and send" })).toHaveCount(0);
+  await expect(page.getByLabel("To", { exact: true })).toBeEnabled();
+  await expect(page.getByLabel("Amount (ROOT)")).toBeEnabled();
+  expect(submittedHex()).toHaveLength(2);
+  expect(submittedHex()[1]).toBe(firstHex);
+  expect(submittedIds()[1]).toBe(submittedIds()[0]);
+
+  // Once settled, Lock + reload + unlock no longer shows an open payment.
+  const remaining = await page.evaluate(() => Object.keys(localStorage).filter((key) => key !== "iceroot.devnet.pin"));
+  expect(remaining).toHaveLength(0);
+  await page.getByRole("button", { name: "Lock" }).click();
+  await page.reload();
+  await page.getByLabel("Recovery phrase").fill(PHRASE);
+  await page.getByRole("button", { name: "Open" }).click();
+  await expect(page.getByRole("heading", { name: "Account" })).toBeVisible();
+  await expect(page.getByLabel("To", { exact: true })).toBeEnabled();
+  await expect(page.getByLabel("Amount (ROOT)")).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Sign and send" })).toHaveCount(0);
+  await expect(page.getByRole("status")).toHaveCount(0);
+});
+
+test("Lock while a send is waiting keeps the in-flight transfer and clears it after a later refusal", async ({ page }) => {
+  let release = (): void => {};
+  let submitted = 0;
+  held.hook = async (path, body, answer) => {
+    if (path !== "/transaction/submit") return answer();
+    submitted += 1;
+    const hash = id.IdTransaction.decode(body.transactions[0].signed_transaction).id;
+    if (submitted === 1) {
+      await new Promise<void>((resolve) => (release = resolve));
+      return { status: 503, text: JSON.stringify({ code: 6001, message: "unavailable", retriable: true }) };
+    }
+    const refused = model.refusal(0, hash, "bad_nonce");
+    return { status: refused.status, text: JSON.stringify(refused.body) };
+  };
+
+  await open(page);
+  await prepareReview(page, "1");
+  await page.getByRole("button", { name: "Sign and send" }).click();
+  await expect.poll(() => held.submissions.length).toBe(1);
+
+  // Lock and unlock while the first submit is still waiting on the node.
+  await page.getByRole("button", { name: "Lock" }).click();
+  await page.getByLabel("Recovery phrase").fill(PHRASE);
+  await page.getByRole("button", { name: "Open" }).click();
+  await expect(page.getByRole("heading", { name: "Account" })).toBeVisible();
+  const press = page.getByRole("button", { name: "Sign and send" });
+  await expect(press).toBeDisabled();
+  await expect(page.getByLabel("Amount (ROOT)")).toBeDisabled();
+
+  release();
+  await expect(page.getByRole("status")).toContainText("may have received the transfer");
+  await expect(press).toBeEnabled();
+
+  await press.click();
+  await expect(page.getByRole("status")).toContainText("may have received it before");
+  await expect(press).toHaveCount(0);
+  await expect(page.getByLabel("Amount (ROOT)")).toBeEnabled();
+  expect(submittedHex()).toHaveLength(2);
+  expect(submittedHex()[1]).toBe(submittedHex()[0]);
+
+  const remaining = await page.evaluate(() => Object.keys(localStorage).filter((key) => key !== "iceroot.devnet.pin"));
+  expect(remaining).toHaveLength(0);
+});
+
+test("Lock still remembers an open transfer in memory when site storage is blocked", async ({ context, page }) => {
+  await context.addInitScript(() => {
+    Object.defineProperty(window, "localStorage", {
+      get() {
+        throw new DOMException("storage is blocked", "SecurityError");
+      },
+    });
+  });
+  let submitted = 0;
+  held.hook = async (path, body, answer) => {
+    if (path !== "/transaction/submit") return answer();
+    submitted += 1;
+    const hash = id.IdTransaction.decode(body.transactions[0].signed_transaction).id;
+    if (submitted === 1) {
+      return { status: 503, text: JSON.stringify({ code: 6001, message: "unavailable", retriable: true }) };
+    }
+    const confirmed = model.refusal(0, hash, "already_confirmed");
+    return { status: confirmed.status, text: JSON.stringify(confirmed.body) };
+  };
+
+  await open(page);
+  await prepareReview(page, "1");
+  const sendSection = page.locator("section", { hasText: "Send" });
+  await sendSection.getByRole("button", { name: "Sign and send" }).click();
+  await expect(sendSection.getByRole("status")).toContainText("may have received the transfer");
+
+  await page.getByRole("button", { name: "Lock" }).click();
+  await page.getByLabel("Recovery phrase").fill(PHRASE);
+  await page.getByRole("button", { name: "Open" }).click();
+  await expect(sendSection.getByRole("status")).toContainText("may have received the transfer");
+  await expect(page.getByLabel("Amount (ROOT)")).toBeDisabled();
+
+  await sendSection.getByRole("button", { name: "Sign and send" }).click();
+  await expect(sendSection.getByRole("status")).toContainText("Sent:");
+  await expect(page.getByLabel("Amount (ROOT)")).toBeEnabled();
+  expect(submittedHex()).toHaveLength(2);
+  expect(submittedHex()[1]).toBe(submittedHex()[0]);
+});
+
 test("an edit while Review waits on the node discards that confirmation", async ({ page }) => {
   let release = (): void => {};
   held.hook = async (path, _body, answer) => {

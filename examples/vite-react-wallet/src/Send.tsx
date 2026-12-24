@@ -1,10 +1,100 @@
 // src/Send.tsx
-import { useRef, useState } from "react";
-import { FeeSchedule, IdBuilder, Root, type Hrp, type IdDraft, type IdKey, type IdSubmitAnswer } from "@iceroot-network/sdk/id";
+import { useEffect, useRef, useState } from "react";
+import {
+  FeeSchedule,
+  IdBuilder,
+  IdTransaction,
+  Root,
+  type IdDraft,
+  type IdDraftPreview,
+  type IdKey,
+  type IdSubmitAnswer,
+  type IdTransactionSummary,
+} from "@iceroot-network/sdk/id";
 import type { Session } from "./chain";
 
 const UNKNOWN = "No clear answer: the node may have received the transfer. Press again to send the same one. It is applied only once.";
 const REFUSED_LATER = "The node refuses the transfer now, but it may have received it before. Look at the account's activity before you send again.";
+const OPEN_PREFIX = "iceroot.devnet.openTransfer.";
+
+type Summary = Pick<IdDraftPreview, "sender" | "memo" | "fee" | "detail">;
+
+interface HeldTransfer {
+  readonly id: string;
+  readonly hex: string;
+  readonly summary: IdTransactionSummary;
+}
+
+type SettledSubmit =
+  | { readonly kind: "sent"; readonly id: string }
+  | { readonly kind: "refused"; readonly again: boolean }
+  | { readonly kind: "not-taken"; readonly message: string }
+  | { readonly kind: "unknown" };
+
+interface ActiveSubmit {
+  readonly attempt: number;
+  readonly tx: HeldTransfer;
+  readonly done: Promise<SettledSubmit>;
+}
+
+// Public signed transactions whose outcome is still unknown, keyed by chain and sender so Lock and
+// reloads keep them without storing any key, recovery word or password. Kept in memory too so Lock
+// still remembers an open transfer when the browser blocks site storage.
+const openInMemory = new Map<string, string>();
+const slotAttempt = new Map<string, number>();
+const inFlight = new Map<string, ActiveSubmit>();
+
+function slotOf(session: Session, address: string): string {
+  const { chainId, genesisHash } = session.chain.summary;
+  return `${OPEN_PREFIX}${chainId}.${genesisHash ?? ""}.${address}`;
+}
+
+function saveOpen(slot: string, hex: string): void {
+  openInMemory.set(slot, hex);
+  try {
+    localStorage.setItem(slot, hex);
+  } catch {
+    // Blocked site storage still keeps the open transfer in memory until the page reloads.
+  }
+}
+
+function clearOpen(slot: string): void {
+  openInMemory.delete(slot);
+  try {
+    localStorage.removeItem(slot);
+  } catch {
+    // Nothing to remove when site storage is blocked.
+  }
+}
+
+function loadOpen(slot: string, session: Session, address: string): HeldTransfer | null {
+  let hex: string | null = null;
+  try {
+    hex = localStorage.getItem(slot);
+  } catch {
+    // Fall back to memory when site storage is blocked.
+  }
+  hex ??= openInMemory.get(slot) ?? null;
+  if (hex === null) return null;
+  try {
+    const tx = IdTransaction.decode(hex);
+    const summary = tx.summary(session.chain.hrp);
+    if (summary.sender !== address || summary.detail?.kind !== "transfer") {
+      clearOpen(slot);
+      return null;
+    }
+    return { id: tx.id, hex, summary };
+  } catch {
+    clearOpen(slot);
+    return null;
+  }
+}
+
+function fieldsOf(held: HeldTransfer | null): { readonly to: string; readonly amount: string; readonly memo: string } {
+  const output = held?.summary.detail?.kind === "transfer" ? held.summary.detail.outputs[0] : undefined;
+  if (held === null || output === undefined) return { to: "", amount: "", memo: "" };
+  return { to: output.address, amount: Root.format(output.amount), memo: held.summary.memo };
+}
 
 /** Whether the node clearly said it did not take the submission: a rate limit, or an error below HTTP 500. */
 function notTaken(error: unknown): boolean {
@@ -28,22 +118,135 @@ function submitOutcome(answer: IdSubmitAnswer, id: string): "sent" | "refused" |
   return hash === undefined || hash === id ? "refused" : "unknown";
 }
 
-export function Send({ session, keyOf }: { session: Session; keyOf: IdKey }) {
-  const [to, setTo] = useState("");
-  const [amount, setAmount] = useState("");
-  const [memo, setMemo] = useState("");
-  const [draft, setDraft] = useState<IdDraft | null>(null);
-  const [state, setState] = useState("");
-  // From the first press until a clear answer: the node may have the transfer, so only the same one can be sent.
-  const [open, setOpen] = useState(false);
-  const [sending, setSending] = useState(false);
-  const sendingRef = useRef(false);
-  // A real wallet stores the signed transaction durably before sending so closing or reloading cannot lose it.
-  const signedRef = useRef<{ readonly id: string; readonly hex: string } | null>(null);
-  const latest = useRef(0);
+/** Sends `tx` once per slot at a time, saving its public signed bytes before the request leaves. */
+function startSubmit(session: Session, slot: string, tx: HeldTransfer, again: boolean): ActiveSubmit {
+  const existing = inFlight.get(slot);
+  if (existing !== undefined && existing.tx.hex === tx.hex) return existing;
+  const attempt = (slotAttempt.get(slot) ?? 0) + 1;
+  slotAttempt.set(slot, attempt);
+  saveOpen(slot, tx.hex);
+  const done: Promise<SettledSubmit> = session.relay
+    .request("submit", { transactions: [tx.hex] })
+    .then(
+      (answer): SettledSubmit => {
+        const outcome = submitOutcome(answer, tx.id);
+        if (outcome === "unknown") return { kind: "unknown" };
+        if (slotAttempt.get(slot) === attempt) clearOpen(slot);
+        return outcome === "sent" ? { kind: "sent", id: tx.id } : { kind: "refused", again };
+      },
+      (error: unknown): SettledSubmit => {
+        const unknown = again || !notTaken(error);
+        if (!unknown && slotAttempt.get(slot) === attempt) clearOpen(slot);
+        return unknown
+          ? { kind: "unknown" }
+          : { kind: "not-taken", message: error instanceof Error ? error.message : "The transfer could not be sent." };
+      },
+    )
+    .finally(() => {
+      if (inFlight.get(slot)?.attempt === attempt) inFlight.delete(slot);
+    });
+  const active: ActiveSubmit = { attempt, tx, done };
+  inFlight.set(slot, active);
+  return active;
+}
 
+export function Send({ session, keyOf }: { session: Session; keyOf: IdKey }) {
   const { relay, chain } = session;
   const address = keyOf.address(chain.hrp);
+  const slot = slotOf(session, address);
+
+  const [initial] = useState(() => ({
+    held: loadOpen(slot, session, address),
+    active: inFlight.get(slot) ?? null,
+  }));
+  const initialFields = fieldsOf(initial.held);
+
+  const [to, setTo] = useState(initialFields.to);
+  const [amount, setAmount] = useState(initialFields.amount);
+  const [memo, setMemo] = useState(initialFields.memo);
+  const [draft, setDraft] = useState<IdDraft | null>(null);
+  const [held, setHeld] = useState<HeldTransfer | null>(initial.held);
+  const [state, setState] = useState(initial.held === null || initial.active !== null ? "" : UNKNOWN);
+  // From the first press until a clear answer: the node may have the transfer, so only the same one can be sent.
+  const [open, setOpen] = useState(initial.held !== null);
+  const [sending, setSending] = useState(initial.active !== null);
+  const sendingRef = useRef(initial.active !== null);
+  const signedRef = useRef<HeldTransfer | null>(initial.held);
+  const latest = useRef(0);
+  const mountedRef = useRef(true);
+  const slotRef = useRef(slot);
+  const handledActiveRef = useRef<ActiveSubmit | null>(null);
+
+  function applyOutcome(settled: SettledSubmit, tx: HeldTransfer) {
+    if (settled.kind === "unknown") {
+      setHeld(tx);
+      signedRef.current = tx;
+      setOpen(true);
+      setState(UNKNOWN);
+      return;
+    }
+    if (settled.kind === "not-taken") {
+      setHeld(null);
+      setOpen(false);
+      setState(settled.message);
+      return;
+    }
+    setState(settled.kind === "sent" ? `Sent: ${settled.id}` : settled.again ? REFUSED_LATER : "The node refused the transfer.");
+    setOpen(false);
+    setDraft(null);
+    setHeld(null);
+    signedRef.current = null;
+  }
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let live = true;
+    let active: ActiveSubmit | null;
+    if (slotRef.current !== slot) {
+      slotRef.current = slot;
+      latest.current += 1;
+      const saved = loadOpen(slot, session, address);
+      const fields = fieldsOf(saved);
+      active = inFlight.get(slot) ?? null;
+      setTo(fields.to);
+      setAmount(fields.amount);
+      setMemo(fields.memo);
+      setDraft(null);
+      setHeld(saved);
+      signedRef.current = saved;
+      setOpen(saved !== null);
+      setState(saved === null || active !== null ? "" : UNKNOWN);
+    } else {
+      active = inFlight.get(slot) ?? initial.active;
+    }
+    if (active === null || active === handledActiveRef.current) {
+      sendingRef.current = false;
+      setSending(false);
+      return () => {
+        live = false;
+      };
+    }
+    const waiting = active;
+    sendingRef.current = true;
+    setSending(true);
+    void waiting.done.then((settled) => {
+      if (!live || slotRef.current !== slot) return;
+      handledActiveRef.current = waiting;
+      sendingRef.current = false;
+      setSending(false);
+      applyOutcome(settled, waiting.tx);
+    });
+    return () => {
+      live = false;
+      sendingRef.current = false;
+    };
+  }, [slot, session, address, initial.active]);
 
   // Any edit after Review discards the held draft: what is on screen is then what was typed, and
   // the confirmation below is always of a draft built from exactly these fields.
@@ -52,6 +255,7 @@ export function Send({ session, keyOf }: { session: Session; keyOf: IdKey }) {
     latest.current += 1;
     change();
     setDraft(null);
+    setHeld(null);
     signedRef.current = null;
     setState("");
   }
@@ -61,52 +265,63 @@ export function Send({ session, keyOf }: { session: Session; keyOf: IdKey }) {
     if (sendingRef.current || open) return;
     const mine = ++latest.current;
     setDraft(null);
+    setHeld(null);
     signedRef.current = null;
     try {
       const details = await relay.request("accountDetails", { address });
       const fees = FeeSchedule.fromNextBlockFees(await relay.request("networkFees", {}));
-      if (mine !== latest.current || sendingRef.current || open) return;
+      if (!mountedRef.current || mine !== latest.current || sendingRef.current || open) return;
       const nonce = BigInt(details.mempool_nonce) + 1n;
       const builder = IdBuilder.create(chain, fees, address, nonce, { memo });
       setDraft(builder.transfer([{ address: to.trim(), amount: Root.parse(amount) }]));
       setState("");
     } catch (error) {
-      if (mine === latest.current) setState(error instanceof Error ? error.message : "The transfer could not be prepared.");
+      if (mountedRef.current && mine === latest.current) {
+        setState(error instanceof Error ? error.message : "The transfer could not be prepared.");
+      }
     }
   }
 
-  // Sign once and submit. A second press while the node answers does nothing, and an unclear outcome keeps the signed bytes for retry.
+  // Sign once, save the public signed bytes before sending, and submit. A second press while the
+  // node answers does nothing, and an unclear outcome keeps the signed bytes across Lock and reload.
   async function confirm() {
-    if (draft === null || sendingRef.current) return;
+    const current = held ?? signedRef.current;
+    if (sendingRef.current || (current === null && draft === null)) return;
     sendingRef.current = true;
     setSending(true);
     latest.current += 1;
     const again = open;
-    let asked = false;
+    let tx: HeldTransfer;
     try {
-      const tx = signedRef.current ?? { id: draft.id, hex: draft.sign(keyOf).hex };
-      signedRef.current = tx;
-      asked = true;
-      setOpen(true);
-      const answer = await relay.request("submit", { transactions: [tx.hex] });
-      const outcome = submitOutcome(answer, tx.id);
-      if (outcome === "unknown") {
-        setState(UNKNOWN);
+      if (current !== null) {
+        tx = current;
+      } else if (draft !== null) {
+        const signed = draft.sign(keyOf);
+        tx = { id: signed.id, hex: signed.hex, summary: signed.summary(chain.hrp) };
+      } else {
+        sendingRef.current = false;
+        setSending(false);
         return;
       }
-      setState(outcome === "sent" ? `Sent: ${tx.id}` : again ? REFUSED_LATER : "The node refused the transfer.");
-      setOpen(false);
-      setDraft(null);
-      signedRef.current = null;
     } catch (error) {
-      const unknown = again || (asked && !notTaken(error));
-      setOpen(unknown);
-      setState(unknown ? UNKNOWN : error instanceof Error ? error.message : "The transfer could not be sent.");
-    } finally {
       sendingRef.current = false;
       setSending(false);
+      setState(error instanceof Error ? error.message : "The transfer could not be sent.");
+      return;
     }
+    signedRef.current = tx;
+    setHeld(tx);
+    setOpen(true);
+    const active = startSubmit(session, slot, tx, again);
+    const settled = await active.done;
+    if (!mountedRef.current || slotRef.current !== slot) return;
+    handledActiveRef.current = active;
+    sendingRef.current = false;
+    setSending(false);
+    applyOutcome(settled, tx);
   }
+
+  const preview: Summary | null = held !== null ? held.summary : draft !== null ? draft.preview(chain.hrp) : null;
 
   return (
     <section>
@@ -124,18 +339,17 @@ export function Send({ session, keyOf }: { session: Session; keyOf: IdKey }) {
         <input type="text" value={memo} disabled={open} onChange={(event) => edit(() => setMemo(event.target.value))} />
       </label>
       <button onClick={() => void review()} disabled={open || to.trim() === "" || amount === ""}>Review</button>
-      {draft !== null && <Confirmation draft={draft} hrp={chain.hrp} disabled={sending} onConfirm={() => void confirm()} />}
+      {preview !== null && <Confirmation preview={preview} disabled={sending} onConfirm={() => void confirm()} />}
       {state !== "" && <p role="status">{state}</p>}
     </section>
   );
 }
 
 /**
- * The confirmation shows what the draft holds, read back from its unsigned bytes: the recipients,
- * the amounts, the memo and the fee that signing commits to. It never shows the form's fields.
+ * The confirmation shows what the draft or signed transaction holds, read back from its bytes: the
+ * recipients, the amounts, the memo and the fee that signing commits to. It never shows the form's fields.
  */
-function Confirmation({ draft, hrp, disabled, onConfirm }: { draft: IdDraft; hrp: Hrp; disabled: boolean; onConfirm: () => void }) {
-  const preview = draft.preview(hrp);
+function Confirmation({ preview, disabled, onConfirm }: { preview: Summary; disabled: boolean; onConfirm: () => void }) {
   const outputs = preview.detail?.kind === "transfer" ? preview.detail.outputs : [];
   return (
     <div className="notice">
