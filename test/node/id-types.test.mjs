@@ -261,6 +261,84 @@ test("planSigners finds the keys that sign for each state of an account", () => 
   assert.throws(() => id.planSigners({ address: B }, HRP, []), (error) => error.code === "InvalidArgument");
 });
 
+test("planSigners refuses malformed multisig records and invalid account details", () => {
+  const multisig = accounts.multisig.authentication;
+  const fake = (keyId) => ({ keyId, address: () => "x" });
+  const keys = multisig.members.map((entry) => fake(entry.key_id));
+  const record = (authentication) => ({ ...accounts.multisig, authentication });
+
+  for (const threshold of [0, 1.5, Number.NaN, "2", null]) {
+    assert.throws(
+      () => id.planSigners(record({ ...multisig, threshold }), HRP, keys),
+      (error) => error.code === "InvalidArgument" && error.message === "the authentication has no threshold",
+      `threshold ${String(threshold)}`,
+    );
+  }
+  assert.throws(
+    () => id.planSigners(record({ ...multisig, threshold: multisig.members.length + 1 }), HRP, keys),
+    (error) => error.code === "BuildRefused" && error.details.problem === "missing-signers",
+  );
+  for (const members of [null, 2]) {
+    assert.throws(
+      () => id.planSigners(record({ ...multisig, members }), HRP, keys),
+      (error) => error.code === "InvalidArgument" && error.message === "the authentication has no members",
+      `members ${String(members)}`,
+    );
+  }
+
+  // Every bad member entry refuses the plan even when enough other keys are held.
+  const validTwo = multisig.members.slice(0, 2);
+  const badNumberEntries = [
+    null,
+    2,
+    { member: -1, key_id: multisig.members[2].key_id },
+    { member: 1.5, key_id: multisig.members[2].key_id },
+    { member: 256, key_id: multisig.members[2].key_id },
+    { member: "0", key_id: multisig.members[2].key_id },
+  ];
+  for (const bad of badNumberEntries) {
+    assert.throws(
+      () => id.planSigners(record({ ...multisig, threshold: 2, members: [...validTwo, bad] }), HRP, keys),
+      (error) => error.code === "InvalidArgument" && error.message === "a member has no number",
+      `entry ${JSON.stringify(bad)}`,
+    );
+  }
+  assert.throws(
+    () => id.planSigners(record({ ...multisig, threshold: 2, members: [...validTwo, { member: 2 }] }), HRP, keys),
+    (error) => error.code === "InvalidArgument" && error.message === "a member has no key id",
+  );
+
+  // Other record and state checks match the Rust side.
+  assert.throws(() => id.planSigners("not json", HRP, keys), (error) => error.code === "InvalidArgument");
+  assert.throws(() => id.planSigners(null, HRP, keys), (error) => error.code === "InvalidArgument");
+  assert.throws(() => id.planSigners([], HRP, keys), (error) => error.code === "InvalidArgument");
+  assert.throws(
+    () => id.planSigners({ ...accounts.multisig, address: "tice1x" }, HRP, keys),
+    (error) => error.code === "InvalidAddress",
+  );
+  assert.throws(
+    () => id.planSigners(accounts.multisig, "ice", keys),
+    (error) => error.code === "InvalidAddress",
+  );
+  assert.throws(() => id.planSigners(record([]), HRP, keys), (error) => error.code === "InvalidArgument");
+  assert.throws(() => id.planSigners(record({ state: 1 }), HRP, keys), (error) => error.code === "InvalidArgument");
+  assert.throws(() => id.planSigners(record({ state: "key", key_id: 1 }), HRP, keys), (error) => error.code === "InvalidArgument");
+  assert.throws(
+    () => id.planSigners(record({ state: "key_and_second", key_id: multisig.members[0].key_id, second_key_id: null }), HRP, []),
+    (error) => error.code === "InvalidArgument",
+  );
+
+  // A right record (as object or JSON text) gives the same plan as before.
+  const expected = id.planSigners(accounts.multisig, HRP, [...keys].reverse());
+  assert.equal(expected.address, accounts.multisig.address);
+  assert.equal(expected.state, "multisig");
+  assert.equal(expected.signers.length, multisig.threshold);
+  assert.deepEqual(expected.signers.map(([member]) => member), [0, 1]);
+  assert.deepEqual(expected.options, { signers: [0, 1] });
+  const fromJson = id.planSigners(JSON.stringify(accounts.multisig), HRP, [...keys].reverse());
+  assert.deepEqual(fromJson, expected);
+});
+
 test("the history reader gives amounts, assets, counterparties and kinds of every type", () => {
   const expected = Object.keys(views).sort();
   assert.ok(expected.length >= 18);
