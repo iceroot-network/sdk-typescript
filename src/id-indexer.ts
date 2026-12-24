@@ -863,6 +863,9 @@ export function voteSnapshotFromIndexer(pages: readonly object[] | string): stri
 
 // ---- the transport ---------------------------------------------------------------------------
 
+/** The most pages {@link IdIndexer.voteSnapshot} reads of each list: 10,000 validators at the node's 100 a page. */
+const MAX_VOTE_PAGES = 100;
+
 /** Options of {@link IdIndexer.connect}. */
 export interface IdIndexerOptions extends Pick<ConnectOptions, "headers" | "rateLimit" | "timeoutMs" | "transport"> {
   /** The network to ask for when the indexer serves several; otherwise its only one. */
@@ -984,7 +987,8 @@ export class IdIndexer {
    * the relay's `/validator/list` when the relay reports `vote_offline`, and omitted when it does
    * not. If the tip moves between reads, the roster or validator list is incomplete or disagrees,
    * or a page is unavailable, withhold seat-based recommendations and retry the read. Window
-   * statistics still come from the indexer.
+   * statistics still come from the indexer. At most 100 pages of each list are read (10,000
+   * validators); a longer one is refused as `SnapshotPages` with the problem `incomplete`.
    */
   async voteSnapshot(relay: IdRelay): Promise<string> {
     for (const [key, problem] of [
@@ -1023,7 +1027,7 @@ export class IdIndexer {
     const relayValidators = new Map<string, { readonly name: string; readonly voteOffline?: boolean }>();
     let relayTotal: number | undefined;
     let asked: IdPage | undefined;
-    for (;;) {
+    for (let read = 1; ; read++) {
       const listPage = await relay.request("validatorList", asked === undefined ? {} : { page: asked });
       if (
         listPage.block_identifier.index !== block.index ||
@@ -1049,6 +1053,13 @@ export class IdIndexer {
       const next = nextPage(listPage, asked);
       if (next === null) {
         break;
+      }
+      if (read === MAX_VOTE_PAGES) {
+        throw new SnapshotPages("the validator list has too many pages", {
+          problem: "incomplete",
+          held: relayValidators.size,
+          total: relayTotal,
+        });
       }
       asked = next;
     }
@@ -1084,6 +1095,13 @@ export class IdIndexer {
         return { ...validator, seated: remaining.delete(address) };
       });
       pages.push({ ...page, validators });
+      if (pages.length === MAX_VOTE_PAGES && page.next_offset !== undefined) {
+        throw new SnapshotPages("the snapshot has too many pages", {
+          problem: "incomplete",
+          held: seen.size,
+          total: page.total_count,
+        });
+      }
     }
     if (remaining.size !== 0) {
       throw new SnapshotPages("the snapshot is missing a seated validator", { problem: "roster" });
