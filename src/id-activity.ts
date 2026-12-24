@@ -238,11 +238,13 @@ function whole(value: unknown, what: string): number {
   return typeof value === "number" && Number.isInteger(value) ? value : fail(what);
 }
 
+/** The largest amount: the node writes amounts as unsigned 128-bit decimal strings. */
+const MAX_UNITS = 2n ** 128n - 1n;
+
+/** An amount of a view. Its length is bounded before it becomes a number: the text is a node's. */
 function units(value: unknown, what: string): bigint {
-  if (typeof value === "string" && /^(0|[1-9][0-9]*)$/.test(value)) {
-    return BigInt(value);
-  }
-  return typeof value === "bigint" ? value : fail(what);
+  const amount = typeof value === "string" && /^(0|[1-9][0-9]{0,38})$/.test(value) ? BigInt(value) : value;
+  return typeof amount === "bigint" && amount >= 0n && amount <= MAX_UNITS ? amount : fail(what);
 }
 
 function pointer(value: unknown, what: string): IdAssetMetadata | null {
@@ -490,6 +492,9 @@ export function detailOfView(typeName: string, bodyValue: unknown): IdOperationD
       const supply = units(b["supply"], what);
       const distribution = amountsTo(b["distribution"], "recipient", what);
       const given = distribution.reduce((sum, entry) => sum + entry.amount, 0n);
+      if (given > supply) {
+        fail(what);
+      }
       return {
         kind,
         name: text(b["name"], what),
@@ -670,16 +675,15 @@ function changesOf(operations: unknown): IdBalanceChange[] {
     const metadata = currency["metadata"] === undefined ? undefined : record(currency["metadata"], "a currency");
     const extra = o["metadata"] === undefined || o["metadata"] === null ? undefined : record(o["metadata"], "an operation");
     const value = text(a["value"], "an amount");
-    if (!/^-?(0|[1-9][0-9]*)$/.test(value)) {
-      fail("an amount");
-    }
+    const debit = value.startsWith("-");
+    const size = units(debit ? value.slice(1) : value, "an amount");
     const change: IdBalanceChange = {
       type: text(o["type"], "an operation"),
       address: text(record(o["account"], "an account")["address"], "an account"),
       asset: metadata === undefined ? ROOT_ASSET_ID : text(metadata["asset_id"], "a currency"),
       symbol: text(currency["symbol"], "a currency"),
       decimals: whole(currency["decimals"], "a currency"),
-      amount: BigInt(value),
+      amount: debit ? -size : size,
       ...(extra !== undefined && typeof extra["lock_id"] === "string" ? { lockId: extra["lock_id"] } : {}),
     };
     changes.push(change);
