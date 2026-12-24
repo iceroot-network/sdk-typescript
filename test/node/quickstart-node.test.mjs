@@ -170,6 +170,10 @@ test("the Node quickstart treats ambiguous verdicts and server errors as unknown
     serverError.errors.some((line) => /unknown/i.test(line)),
     `expected unknown-outcome warning in stderr, got: ${JSON.stringify(serverError.errors)}`,
   );
+  // The signed bytes are printed, so that the same transaction can be sent once more.
+  const sent = serverError.submissions.at(-1)?.hex;
+  assert.ok(typeof sent === "string" && sent.length > 0, "the script sent one transaction");
+  assert.ok(serverError.errors.some((line) => line.includes(sent) && /Do not run this script again/.test(line)), "the signed transaction is printed with the warning");
 
   const clientError = await runQuickstart(() =>
     json({ code: 1000, message: "invalid_request", retriable: false }, 400),
