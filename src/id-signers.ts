@@ -20,6 +20,7 @@
 import { InvalidArgument } from "./errors.js";
 import { BuildRefused } from "./id-errors.js";
 import type { Hrp, IdAccountDetails, IdBuilderOptions, IdKey, IdSigner } from "./id.js";
+import { idCall } from "./internal/id-bindings.js";
 
 /** The sender and the signers of an account's next transaction. */
 export interface IdSignerPlan {
@@ -55,19 +56,45 @@ function missing(needed: string, state: string): BuildRefused {
  *   member numbers first.
  */
 export function planSigners(details: IdAccountDetails | string, hrp: Hrp, keys: readonly IdKey[]): IdSignerPlan {
-  const record = (typeof details === "string" ? JSON.parse(details) : details) as Partial<IdAccountDetails> | null;
-  if (typeof record !== "object" || record === null || typeof record.address !== "string") {
-    throw new InvalidArgument("the account details are an accountDetails answer with an address");
+  let parsed: unknown;
+  if (typeof details === "string") {
+    try {
+      parsed = JSON.parse(details);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      throw new InvalidArgument(`the account details are not JSON: ${detail}`);
+    }
+  } else {
+    parsed = details;
   }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw new InvalidArgument("the account details have no address");
+  }
+  const record = parsed as Partial<IdAccountDetails>;
+  const rawAddress = record.address;
+  if (typeof rawAddress !== "string") {
+    throw new InvalidArgument("the account details have no address");
+  }
+  if (typeof hrp !== "string") {
+    throw new InvalidArgument('an address prefix is "tice" or "ice"');
+  }
+  const address = idCall((module) => module.idAddressText(hrp, module.idAddressBytes(hrp, rawAddress)));
   const authentication = record.authentication;
-  if (typeof authentication !== "object" || authentication === null || typeof authentication.state !== "string") {
+  if (typeof authentication !== "object" || authentication === null || Array.isArray(authentication)) {
     throw new InvalidArgument("the account details have no authentication");
   }
-  const address = record.address.toLowerCase();
+  if (typeof authentication.state !== "string") {
+    throw new InvalidArgument("the authentication has no state");
+  }
+  if (!Array.isArray(keys)) {
+    throw new InvalidArgument("keys is an array of keys");
+  }
   const state = authentication.state;
-  const held = (id: string | undefined): IdKey | undefined =>
-    id === undefined ? undefined : keys.find((key) => key.keyId.toLowerCase() === id.toLowerCase());
-  const need = (id: string | undefined, what: string): string => {
+  const held = (id: string): IdKey | undefined => {
+    const wanted = id.toLowerCase();
+    return keys.find((key) => key.keyId.toLowerCase() === wanted);
+  };
+  const need = (id: unknown, what: string): string => {
     if (typeof id !== "string") {
       throw new InvalidArgument(`the authentication of this state has no ${what}`);
     }
@@ -105,9 +132,9 @@ export function planSigners(details: IdAccountDetails | string, hrp: Hrp, keys: 
       break;
     }
     case "multisig": {
-      const threshold = authentication.threshold;
-      const members = authentication.members;
-      if (typeof threshold !== "number" || threshold < 1) {
+      const threshold: unknown = authentication.threshold;
+      const members: unknown = authentication.members;
+      if (typeof threshold !== "number" || !Number.isSafeInteger(threshold) || threshold < 1) {
         throw new InvalidArgument("the authentication has no threshold");
       }
       if (!Array.isArray(members)) {
@@ -115,9 +142,21 @@ export function planSigners(details: IdAccountDetails | string, hrp: Hrp, keys: 
       }
       const found = new Map<number, IdKey>();
       for (const entry of members) {
-        const key = held(entry.key_id);
-        if (key !== undefined && !found.has(entry.member)) {
-          found.set(entry.member, key);
+        if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
+          throw new InvalidArgument("a member has no number");
+        }
+        const item = entry as { readonly member?: unknown; readonly key_id?: unknown };
+        const member = item.member;
+        if (typeof member !== "number" || !Number.isInteger(member) || member < 0 || member > 255) {
+          throw new InvalidArgument("a member has no number");
+        }
+        const keyId = item.key_id;
+        if (typeof keyId !== "string") {
+          throw new InvalidArgument("a member has no key id");
+        }
+        const key = held(keyId);
+        if (key !== undefined && !found.has(member)) {
+          found.set(member, key);
         }
       }
       if (found.size < threshold) {

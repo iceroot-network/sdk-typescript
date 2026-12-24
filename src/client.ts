@@ -17,7 +17,7 @@ export type Transport = (input: string | URL | Request, init?: RequestInit) => P
 export interface RateLimit {
   /** Requests allowed per window: a whole number from 1 to 2^32 - 1. */
   readonly requests: number;
-  /** The window in milliseconds, at most 2^31 - 1 (about 24.8 days). */
+  /** The window in milliseconds: a number from 1 to 2^31 - 1 (about 24.8 days). */
   readonly windowMs: number;
 }
 
@@ -49,6 +49,6 @@ export interface ConnectOptions {
    * allows more; HTTP 429 is still retried with backoff.
    */
   readonly rateLimit?: RateLimit | false;
-  /** Time allowed for one request, in milliseconds, at most 2^31 - 1; 15,000 by default. */
+  /** Time allowed for one request, in milliseconds: a number from 1 to 2^31 - 1; 15,000 by default. */
   readonly timeoutMs?: number;
 }
