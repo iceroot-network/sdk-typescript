@@ -50,20 +50,39 @@ function slotOf(session: Session, address: string): string {
 }
 
 function saveOpen(slot: string, hex: string): void {
-  openInMemory.set(slot, hex);
   try {
     localStorage.setItem(slot, hex);
+    openInMemory.delete(slot);
   } catch {
     // Blocked site storage still keeps the open transfer in memory until the page reloads.
+    openInMemory.set(slot, hex);
   }
 }
 
-function clearOpen(slot: string): void {
-  openInMemory.delete(slot);
+function clearOpen(slot: string, hex: string): void {
+  if (openInMemory.get(slot) === hex) openInMemory.delete(slot);
   try {
-    localStorage.removeItem(slot);
+    // Another tab may have stored a different open transfer for this account: remove only this one.
+    if (localStorage.getItem(slot) === hex) localStorage.removeItem(slot);
   } catch {
     // Nothing to remove when site storage is blocked.
+  }
+}
+
+/** Runs `work` exclusively for `slot` across tabs when Web Locks is available, or directly when not. */
+async function withSlotLock<T>(slot: string, work: () => T | Promise<T>): Promise<T> {
+  const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
+  if (locks === undefined) return work();
+  let entered = false;
+  try {
+    return await locks.request(slot, () => {
+      entered = true;
+      return work();
+    });
+  } catch (error) {
+    if (entered) throw error;
+    // Blocked storage or an insecure context can refuse Web Locks; fall back to an unlocked check.
+    return work();
   }
 }
 
@@ -80,12 +99,12 @@ function loadOpen(slot: string, session: Session, address: string): HeldTransfer
     const tx = IdTransaction.decode(hex);
     const summary = tx.summary(session.chain.hrp);
     if (summary.sender !== address || summary.detail?.kind !== "transfer") {
-      clearOpen(slot);
+      clearOpen(slot, hex);
       return null;
     }
     return { id: tx.id, hex, summary };
   } catch {
-    clearOpen(slot);
+    clearOpen(slot, hex);
     return null;
   }
 }
@@ -128,15 +147,23 @@ function startSubmit(session: Session, slot: string, tx: HeldTransfer, again: bo
   const done: Promise<SettledSubmit> = session.relay
     .request("submit", { transactions: [tx.hex] })
     .then(
-      (answer): SettledSubmit => {
+      async (answer): Promise<SettledSubmit> => {
         const outcome = submitOutcome(answer, tx.id);
         if (outcome === "unknown") return { kind: "unknown" };
-        if (slotAttempt.get(slot) === attempt) clearOpen(slot);
+        if (slotAttempt.get(slot) === attempt) {
+          await withSlotLock(slot, () => {
+            if (slotAttempt.get(slot) === attempt) clearOpen(slot, tx.hex);
+          });
+        }
         return outcome === "sent" ? { kind: "sent", id: tx.id } : { kind: "refused", again };
       },
-      (error: unknown): SettledSubmit => {
+      async (error: unknown): Promise<SettledSubmit> => {
         const unknown = again || !notTaken(error);
-        if (!unknown && slotAttempt.get(slot) === attempt) clearOpen(slot);
+        if (!unknown && slotAttempt.get(slot) === attempt) {
+          await withSlotLock(slot, () => {
+            if (slotAttempt.get(slot) === attempt) clearOpen(slot, tx.hex);
+          });
+        }
         return unknown
           ? { kind: "unknown" }
           : { kind: "not-taken", message: error instanceof Error ? error.message : "The transfer could not be sent." };
@@ -260,9 +287,31 @@ export function Send({ session, keyOf }: { session: Session; keyOf: IdKey }) {
     setState("");
   }
 
+  /** Displays an open transfer stored for this account and drops any local draft. */
+  function showOpenTransfer(saved: HeldTransfer) {
+    latest.current += 1;
+    const fields = fieldsOf(saved);
+    setTo(fields.to);
+    setAmount(fields.amount);
+    setMemo(fields.memo);
+    setDraft(null);
+    setHeld(saved);
+    signedRef.current = saved;
+    setOpen(true);
+    setState(UNKNOWN);
+  }
+
+  /** Shows an open transfer left by another tab since this page opened, if one exists. */
+  function showOpen(): boolean {
+    const saved = loadOpen(slot, session, address);
+    if (saved === null) return false;
+    showOpenTransfer(saved);
+    return true;
+  }
+
   // Build: the nonce and the fee floor come from the node, and nothing is signed yet.
   async function review() {
-    if (sendingRef.current || open) return;
+    if (sendingRef.current || open || showOpen()) return;
     const mine = ++latest.current;
     setDraft(null);
     setHeld(null);
@@ -271,19 +320,22 @@ export function Send({ session, keyOf }: { session: Session; keyOf: IdKey }) {
       const details = await relay.request("accountDetails", { address });
       const fees = FeeSchedule.fromNextBlockFees(await relay.request("networkFees", {}));
       if (!mountedRef.current || mine !== latest.current || sendingRef.current || open) return;
+      if (showOpen()) return;
       const nonce = BigInt(details.mempool_nonce) + 1n;
       const builder = IdBuilder.create(chain, fees, address, nonce, { memo });
       setDraft(builder.transfer([{ address: to.trim(), amount: Root.parse(amount) }]));
       setState("");
     } catch (error) {
       if (mountedRef.current && mine === latest.current) {
+        if (showOpen()) return;
         setState(error instanceof Error ? error.message : "The transfer could not be prepared.");
       }
     }
   }
 
-  // Sign once, save the public signed bytes before sending, and submit. A second press while the
-  // node answers does nothing, and an unclear outcome keeps the signed bytes across Lock and reload.
+  // Sign once, save the public signed bytes before sending, and submit. A per-account Web Lock
+  // coordinates tabs that press at the same moment; a second press while the node answers does
+  // nothing, and an unclear outcome keeps the signed bytes across Lock, reload and open tabs.
   async function confirm() {
     const current = held ?? signedRef.current;
     if (sendingRef.current || (current === null && draft === null)) return;
@@ -291,34 +343,57 @@ export function Send({ session, keyOf }: { session: Session; keyOf: IdKey }) {
     setSending(true);
     latest.current += 1;
     const again = open;
-    let tx: HeldTransfer;
+    let started:
+      | { readonly kind: "other"; readonly tx: HeldTransfer }
+      | { readonly kind: "cancelled" }
+      | { readonly kind: "sent"; readonly active: ActiveSubmit };
     try {
-      if (current !== null) {
-        tx = current;
-      } else if (draft !== null) {
-        const signed = draft.sign(keyOf);
-        tx = { id: signed.id, hex: signed.hex, summary: signed.summary(chain.hrp) };
-      } else {
-        sendingRef.current = false;
-        setSending(false);
-        return;
-      }
+      started = await withSlotLock(slot, () => {
+        if (!mountedRef.current || slotRef.current !== slot) return { kind: "cancelled" as const };
+        const saved = loadOpen(slot, session, address);
+        if (saved !== null && (!again || current === null || saved.hex !== current.hex)) {
+          return { kind: "other" as const, tx: saved };
+        }
+        let tx: HeldTransfer;
+        if (current !== null) {
+          tx = current;
+        } else if (draft !== null) {
+          const signed = draft.sign(keyOf);
+          tx = { id: signed.id, hex: signed.hex, summary: signed.summary(chain.hrp) };
+        } else {
+          return { kind: "cancelled" as const };
+        }
+        return { kind: "sent" as const, active: startSubmit(session, slot, tx, again) };
+      });
     } catch (error) {
+      if (!mountedRef.current || slotRef.current !== slot) return;
       sendingRef.current = false;
       setSending(false);
       setState(error instanceof Error ? error.message : "The transfer could not be sent.");
       return;
     }
-    signedRef.current = tx;
-    setHeld(tx);
+    if (!mountedRef.current || slotRef.current !== slot) return;
+    if (started.kind === "cancelled") {
+      sendingRef.current = false;
+      setSending(false);
+      return;
+    }
+    if (started.kind === "other") {
+      sendingRef.current = false;
+      setSending(false);
+      showOpenTransfer(started.tx);
+      return;
+    }
+    const { active } = started;
+    signedRef.current = active.tx;
+    setHeld(active.tx);
     setOpen(true);
-    const active = startSubmit(session, slot, tx, again);
     const settled = await active.done;
     if (!mountedRef.current || slotRef.current !== slot) return;
     handledActiveRef.current = active;
     sendingRef.current = false;
     setSending(false);
-    applyOutcome(settled, tx);
+    applyOutcome(settled, active.tx);
   }
 
   const preview: Summary | null = held !== null ? held.summary : draft !== null ? draft.preview(chain.hrp) : null;
