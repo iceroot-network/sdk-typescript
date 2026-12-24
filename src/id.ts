@@ -2229,7 +2229,7 @@ export class IdRelay {
   readonly #relays: Relays;
   readonly #url: string;
   readonly #session: IdSession;
-  /** The relay's configuration, as accepted. */
+  /** The relay's configuration, as accepted when {@link IdRelay.connect} ran. */
   readonly configuration: IdConfiguration;
 
   readonly #source: ProfileSource;
@@ -2332,17 +2332,19 @@ export class IdRelay {
 
   /**
    * The capabilities of the network as this relay shows them: the profile's, with `assets`,
-   * `migration-exit`, `time-locks`, `htlc` and `swaps` on exactly when the milestone of the relay's
+   * `migration-exit`, `time-locks`, `htlc` and `swaps` on exactly when the relay's current
    * configuration switches each on, and `finality` on exactly when
    * {@link IdRelay.finalityConfiguration} says the milestone values enforce finality.
-   * It is off in the shadow mode and on a network that does not lift the finality fields, and it
-   * is never assumed from anything else. Read from the relay's own answer for now; the answer of a
-   * relay can only hide the capability or show `finalized`, which a client believes the relay about
-   * in any case.
+   * Each call reads `/finality/configuration` and `/network/configuration` again so the switches
+   * follow a milestone without changing {@link IdRelay.configuration}.
+   * `finality` is off in the shadow mode and on a network that does not lift the finality fields,
+   * and it is never assumed from anything else. Read from the relay's own answer for now; the
+   * answer of a relay can only hide the capability or show `finalized`, which a client believes the
+   * relay about in any case.
    */
   async capabilities(): Promise<Capabilities> {
     const finality = wire(await this.finalityConfiguration());
-    const milestone = wire(this.configuration);
+    const milestone = wire(await this.request("networkConfiguration"));
     const profile = idProfileHandle(this.#source);
     const names = idCall((module) =>
       module.idProfileWithFinality(module.idProfileWithMilestone(profile, milestone), finality).capabilities(),
