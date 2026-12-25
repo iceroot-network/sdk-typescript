@@ -319,6 +319,31 @@ test("a wait of a node's rate limit is capped at a minute, whatever the node ask
   assert.deepEqual(asked, [60_000]);
 });
 
+test("events do not cut short the wait that a rate limit named, only what is left of the interval", async () => {
+  const limited = { status: 429, file: "rate-limited.answer.json" };
+  const { relay, sent } = await connect({ "/block/transaction": [limited, { file: "block-transaction.enforced.answer.json" }] });
+  // Each sleep ends only when the test ends it, and an event comes every few milliseconds meanwhile.
+  const sleeping = [];
+  const sleep = (ms) => new Promise((resolve) => {
+    sleeping.push({ ms, resolve });
+  });
+  async function* events() {
+    for (let n = 1; ; n += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 2));
+      yield { kind: "event", id: String(n), name: "block.finalized", data: { network_identifier: { blockchain: "iceroot", network: "iceroot-devnet" }, block_identifier: genesis }, cursor: { lastId: String(n), epoch: null } };
+    }
+  }
+  // The interval is a second longer than the 60 seconds the node names.
+  const waiting = relay.waitFinal(GENESIS_TX, { block: genesis, sleep, intervalMs: 61_000, timeoutMs: 600_000, events: events() });
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.deepEqual(sleeping.map(({ ms }) => ms), [60_000]);
+  assert.equal(requested(sent, "/block/transaction"), 1);
+  sleeping[0].resolve();
+  const result = await waiting;
+  assert.equal(result.final, true);
+  assert.equal(requested(sent, "/block/transaction"), 2);
+});
+
 test("a signal that is aborted before the call sends no request", async () => {
   const { relay, sent } = await connect({ "/block/transaction": { file: "block-transaction.pending.answer.json" } });
   const controller = new AbortController();
