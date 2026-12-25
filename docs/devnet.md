@@ -69,7 +69,7 @@ The answer names the network (`iceroot-devnet`); the next call, `/network/config
 
 ## Reading and writing
 
-Reads go to the relay (`IdRelay`) and, for history and measurements, to the indexer (`IdIndexer`). A transaction is built with `IdBuilder`, signed, and sent with the relay's `submit` operation; it is in a block when the account's confirmed nonce has passed its nonce. The pages [The IceRoot chain's formats](id.md) and the [Node quickstart](quickstart/node.md) show each step.
+Reads go to the relay (`IdRelay`) and, for history and measurements, to the indexer (`IdIndexer`). A transaction is built with `IdBuilder`, signed, and sent with the relay's `submit` operation; once the account's confirmed nonce has passed its nonce, a block holds this transaction or another one of the account with the same nonce, so look for its id in the blocks. The pages [The IceRoot chain's formats](id.md) and the [Node quickstart](quickstart/node.md) show each step.
 
 ## The asset release on a local devnet
 
@@ -91,7 +91,7 @@ heartwood devnet --dir devnet start
 
 <!-- sample: plain -->
 ```sh
-ICEROOT_LIVE_RELAY=http://127.28.113.11:27669/api ICEROOT_LIVE_GENESIS_HASH=<the genesis hash init printed> \
+ICEROOT_LIVE_RELAY=http://127.28.113.11:27669/api ICEROOT_LIVE_GENESIS_HASH=<genesis_hash of /network/configuration, asked after the start> \
   node test/live/asset-release.mjs
 ```
 

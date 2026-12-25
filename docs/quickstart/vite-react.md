@@ -790,4 +790,4 @@ export function SignIn({ session, keyOf }: { session: Session; keyOf: IdKey }) {
 - The two components in which the holder confirms something are the example's own files, word for word; `npm run check:docs` compares them.
 - Text from the chain (a memo, a name) is untrusted: show it escaped, never as markup.
 - The nonce comes from the node and the fee floor from the next block's fees, so a review shows what the chain will charge.
-- A transaction is in a block when the account's confirmed nonce has passed its nonce; poll `accountDetails`, as the [Node quickstart](node.md) does.
+- Once the account's confirmed nonce has passed the nonce of a transaction, a block holds this transaction or another one of the account with the same nonce; poll `accountDetails` and then look for the id in the blocks, as the [Node quickstart](node.md) does.
