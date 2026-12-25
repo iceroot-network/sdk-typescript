@@ -691,6 +691,13 @@ function changesOf(operations: unknown): IdBalanceChange[] {
   return changes;
 }
 
+/** The accounts the node's operations are on, also of an operation without an amount (`EVIDENCE`: the accused validator). */
+function accountsOf(operations: unknown): string[] {
+  return list(operations, "the operations of a transaction").map((operation) =>
+    text(record(record(operation, "an operation")["account"], "an account")["address"], "an account"),
+  );
+}
+
 /**
  * Reads a transaction as the node shows it: an element of a block's `transactions`, the
  * `transaction` of a `blockTransaction` or `mempoolTransaction` answer, or the `transaction` of a
@@ -719,7 +726,7 @@ export function readActivity(view: unknown): IdActivity {
   const detail = detailOfView(typeName, metadata["body"]);
   const changes = changesOf(v["operations"]);
   const named: string[] = [];
-  for (const address of [...addressesOf(detail), ...changes.map((change) => change.address)]) {
+  for (const address of [...addressesOf(detail), ...accountsOf(v["operations"])]) {
     if (address !== sender && !named.includes(address)) {
       named.push(address);
     }
