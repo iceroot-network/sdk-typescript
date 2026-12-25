@@ -154,6 +154,7 @@ export type IdOperationDetail =
   | { readonly kind: "multisig-register"; readonly threshold: number; readonly members: readonly Hex[] }
   | {
       readonly kind: "validator-register";
+      /** The name registered with it, or `""` when the account already holds one. */
       readonly name: string;
       readonly consensusKeyId: Hex;
       readonly nodeKeyId: Hex;
@@ -330,7 +331,8 @@ export function detailOfSummary(kind: string, operation: unknown): IdOperationDe
     case "validator-register":
       return {
         kind,
-        name: text(f["name"], what),
+        // `null` when the account already holds a name: the same empty name as in the node's view.
+        name: f["name"] === null ? "" : text(f["name"], what),
         consensusKeyId: text(f["consensusKeyId"], what),
         nodeKeyId: text(f["nodeKeyId"], what),
       };
