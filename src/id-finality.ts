@@ -19,6 +19,7 @@
  * @module
  */
 
+import { now } from "./internal/http.js";
 import { InvalidArgument } from "./errors.js";
 import type { IdRequest, IdResponse } from "./id-call.js";
 import { bodyBytes, pairsJson } from "./id-call.js";
@@ -491,7 +492,7 @@ function abortReason(signal: AbortSignal | undefined): unknown {
 }
 
 /**
- * The answer of `pending`, or `undefined` when `deadline` (a `Date.now()` value) comes first; the
+ * The answer of `pending`, or `undefined` when `deadline` (a `now()` value) comes first; the
  * signal's reason is thrown when it aborts first. An answer or a failure of `pending` that comes
  * later is dropped, and its failure is not reported as unhandled.
  */
@@ -520,7 +521,7 @@ function untilDeadlineOrAbort(pending: Promise<IdResponse>, deadline: number, si
     if (deadline !== Number.POSITIVE_INFINITY) {
       // A timer holds at most 2^31 - 1 ms; a longer deadline checks again when it fires.
       const arm = (): void => {
-        const left = deadline - Date.now();
+        const left = deadline - now();
         if (left <= 0) {
           done();
           resolve(undefined);
@@ -561,7 +562,7 @@ export async function waitFinal(relay: IdFinalityRelay, transaction: Hex, option
   const signal = options.signal;
   const sleep = options.sleep ?? defaultSleep;
   const wait = options.block === undefined ? IdFinalityWait.start(transaction) : IdFinalityWait.inBlock(transaction, options.block);
-  const deadline = timeout === undefined ? Number.POSITIVE_INFINITY : Date.now() + timeout;
+  const deadline = timeout === undefined ? Number.POSITIVE_INFINITY : now() + timeout;
 
   // The events wake the sleep and are handed to the wait between two requests.
   const notices: unknown[] = [];
@@ -608,7 +609,7 @@ export async function waitFinal(relay: IdFinalityRelay, transaction: Hex, option
         }
         throw errorFromCode(step.error.code, step.error.message, { ...step.error.details });
       }
-      if (Date.now() >= deadline) {
+      if (now() >= deadline) {
         return end("timeout");
       }
       let pending: Promise<IdResponse>;
@@ -623,7 +624,7 @@ export async function waitFinal(relay: IdFinalityRelay, transaction: Hex, option
       // The deadline and the signal bind the request in flight too: a slow relay does not hold the
       // wait past either, and an answer that comes after the deadline is not taken as the result.
       const response = await untilDeadlineOrAbort(pending, deadline, signal);
-      if (response === undefined || Date.now() >= deadline) {
+      if (response === undefined || now() >= deadline) {
         return end("timeout");
       }
       step = wait.feed(response);
@@ -635,7 +636,7 @@ export async function waitFinal(relay: IdFinalityRelay, transaction: Hex, option
       }
       // A first request goes at once; after each answer the host's pace applies, or the node's when it asked for more (up to a minute).
       const pause = Math.max(interval, Math.min((step.retryAfterSeconds ?? 0) * 1_000, MAX_RETRY_WAIT_MS));
-      const remaining = deadline - Date.now();
+      const remaining = deadline - now();
       if (notices.length === 0 && pause > 0) {
         await Promise.race([sleep(Math.min(pause, Math.max(remaining, 0)), signal), woken()]);
       }

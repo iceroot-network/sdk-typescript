@@ -549,11 +549,13 @@ test("the wait ends on a timeout and on an abort, and refuses bad options", asyn
   // Advance the deadline only between polls so both replies reach the progress tracker
   // even on a busy host. The next test exercises real deadlines during an outstanding call.
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  const monotonic = t.mock.method(performance, "now", () => Date.now());
   const result = await relay.waitFinal(TX, {
     block: tip, intervalMs: 5, timeoutMs: 40,
     sleep: async (ms) => t.mock.timers.tick(ms),
   });
   t.mock.timers.reset();
+  monotonic.mock.restore();
   assert.deepEqual([result.final, result.reason], [false, "timeout"]);
   assert.equal(result.progress.finalizedHeight, 1);
 
@@ -572,6 +574,31 @@ test("the wait ends on a timeout and on an abort, and refuses bad options", asyn
   }
   await assert.rejects(relay.waitFinal("abc"), (error) => error.code === "InvalidArgument");
   await assert.rejects(relay.waitFinal(TX, { block: { index: 2 } }), (error) => error.code === "InvalidArgument");
+});
+
+test("a step of the computer's clock neither shortens nor lengthens the limit of a wait", async (t) => {
+  const { relay } = await connect({
+    "/block/transaction": { file: "block-transaction.pending.answer.json" },
+    "/network/status": { file: "network-status.enforced.answer.json" },
+  });
+  for (const step of [-3_600_000, -1_000, 0, 1_000, 3_600_000]) {
+    // Both clocks move only while the wait sleeps; the wall clock is set by `step` in the third sleep.
+    let elapsed = 0;
+    let wall = Date.now();
+    let sleeps = 0;
+    const clocks = [t.mock.method(performance, "now", () => elapsed), t.mock.method(Date, "now", () => wall)];
+    const result = await relay.waitFinal(TX, {
+      block: tip, intervalMs: 10, timeoutMs: 100,
+      sleep: async (ms) => {
+        sleeps += 1;
+        assert.ok(sleeps <= 20, `still waiting after ${elapsed} ms (step ${step})`);
+        elapsed += ms;
+        wall += ms + (sleeps === 3 ? step : 0);
+      },
+    });
+    for (const clock of clocks) clock.mock.restore();
+    assert.deepEqual([result.final, result.reason, elapsed], [false, "timeout", 100], `step ${step}`);
+  }
 });
 
 test("the overall deadline and an abort bind a request in flight, and a late answer is not the result", async () => {
