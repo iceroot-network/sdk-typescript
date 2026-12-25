@@ -634,10 +634,15 @@ export async function waitFinal(relay: IdFinalityRelay, transaction: Hex, option
         continue;
       }
       // A first request goes at once; after each answer the host's pace applies, or the node's when it asked for more (up to a minute).
-      const pause = Math.max(interval, Math.min((step.retryAfterSeconds ?? 0) * 1_000, MAX_RETRY_WAIT_MS));
-      const remaining = deadline - Date.now();
+      const left = (): number => Math.max(deadline - Date.now(), 0);
+      const named = Math.min((step.retryAfterSeconds ?? 0) * 1_000, MAX_RETRY_WAIT_MS);
+      if (named > 0) {
+        // The node refuses requests until then, so an event does not cut this part short.
+        await sleep(Math.min(named, left()), signal);
+      }
+      const pause = Math.max(interval - named, 0);
       if (notices.length === 0 && pause > 0) {
-        await Promise.race([sleep(Math.min(pause, Math.max(remaining, 0)), signal), woken()]);
+        await Promise.race([sleep(Math.min(pause, left()), signal), woken()]);
       }
     }
   } finally {
