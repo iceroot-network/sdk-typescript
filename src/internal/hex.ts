@@ -1,5 +1,7 @@
 // Hexadecimal text and bytes, and the bytes of messages.
 
+import { InvalidArgument } from "../errors.js";
+
 const DIGITS = "0123456789abcdef";
 
 /** Lowercase hex of `bytes`. */
@@ -27,5 +29,11 @@ const encoder = new TextEncoder();
 
 /** The UTF-8 bytes of a message given as text or bytes. */
 export function messageBytes(message: string | Uint8Array): Uint8Array {
-  return typeof message === "string" ? encoder.encode(message) : message;
+  if (typeof message === "string") {
+    return encoder.encode(message);
+  }
+  if (message instanceof Uint8Array) {
+    return message;
+  }
+  throw new InvalidArgument("a message is a string or a Uint8Array");
 }
