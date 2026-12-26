@@ -155,6 +155,7 @@ function checkedHeaders(headers: Readonly<Record<string, string>>): Readonly<Rec
     throw new InvalidArgument("headers is an object of header names and their values");
   }
   const checked: Record<string, string> = {};
+  const seen = new Map<string, string>();
   for (const [name, value] of Object.entries(headers)) {
     if (!HEADER_NAME.test(name)) {
       throw new InvalidArgument(`${JSON.stringify(name)} is not an HTTP header name`, { header: name });
@@ -165,6 +166,14 @@ function checkedHeaders(headers: Readonly<Record<string, string>>): Readonly<Rec
         { header: name },
       );
     }
+    const lower = name.toLowerCase();
+    const previous = seen.get(lower);
+    if (previous !== undefined) {
+      throw new InvalidArgument(`duplicate HTTP header ${JSON.stringify(name)} (conflicts with ${JSON.stringify(previous)})`, {
+        header: name,
+      });
+    }
+    seen.set(lower, name);
     checked[name] = value;
   }
   return checked;
@@ -500,9 +509,22 @@ export class Relays {
   }
 
   async #fetch(relay: string, request: RequestJson, stream?: { readonly signal: AbortSignal | undefined }): Promise<Received> {
-    const headers: Record<string, string> = { ...this.#headers };
-    for (const [name, value] of request.headers) {
+    const headers: Record<string, string> = {};
+    const names = new Map<string, string>();
+    const setHeader = (name: string, value: string): void => {
+      const lower = name.toLowerCase();
+      const previous = names.get(lower);
+      if (previous !== undefined && previous !== name) {
+        delete headers[previous];
+      }
+      names.set(lower, name);
       headers[name] = value;
+    };
+    for (const [name, value] of Object.entries(this.#headers)) {
+      setHeader(name, value);
+    }
+    for (const [name, value] of request.headers) {
+      setHeader(name, value);
     }
     const controller = typeof AbortController === "function" ? new AbortController() : undefined;
     if (stream?.signal !== undefined) {
