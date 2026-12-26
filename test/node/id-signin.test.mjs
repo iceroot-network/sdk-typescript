@@ -214,6 +214,8 @@ test("the plain path refuses sign-in text of version 2 and of version 1, and sig
     }
     // Bytes that are not UTF-8 text are no message: they could be a transaction's.
     assert.throws(() => id.IdMessages.sign(key, chain, new Uint8Array([0xff, 0x03, 0x5a, 0x01])), sdk.InvalidArgument);
+    // Non-Uint8Array byte containers such as ArrayBuffer must be rejected rather than passed as empty bytes.
+    assert.throws(() => id.IdMessages.sign(key, chain, new ArrayBuffer(8)), sdk.InvalidArgument);
   } finally {
     key.release();
     another.release();

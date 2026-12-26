@@ -787,3 +787,43 @@ test("node answers keep sync stages, lock_not_found, extended validator/round/bl
   );
   assert.throws(() => session.prepare("mempool", { page: { limit: 0 } }), (error) => error.code === "InvalidRequest");
 });
+
+test("connect rejects duplicate case-variant headers and merges request headers case-insensitively", async () => {
+  await assert.rejects(
+    id.IdRelay.connect(pinned(), "https://relay.example.com/api", {
+      transport: async () => {
+        throw new Error("transport should not be called");
+      },
+      headers: { Accept: "application/json", accept: "text/plain" },
+    }),
+    (error) => error instanceof sdk.InvalidArgument,
+  );
+
+  const seenHeaders = [];
+  const routes = {
+    "/network/list": "network-list.answer.json",
+    "/network/configuration": "network-configuration.answer.json",
+  };
+  const relay = await id.IdRelay.connect(pinned(), "https://relay.example.com/api", {
+    headers: { "content-type": "text/plain", accept: "text/plain", "X-Custom": "1" },
+    transport: async (url, init) => {
+      seenHeaders.push(init.headers);
+      const path = new URL(url).pathname.slice("/api".length);
+      const bytes = fixture(routes[path]);
+      return {
+        status: 200,
+        type: "basic",
+        headers: new Headers(),
+        arrayBuffer: () => Promise.resolve(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)),
+      };
+    },
+  });
+  assert.equal(relay.session.checked, true);
+  assert.ok(seenHeaders.length >= 1);
+  for (const headers of seenHeaders) {
+    const contentTypeKeys = Object.keys(headers).filter((name) => name.toLowerCase() === "content-type");
+    assert.equal(contentTypeKeys.length, 1);
+    assert.equal(headers[contentTypeKeys[0]], "application/json");
+    assert.equal(headers["X-Custom"], "1");
+  }
+});
