@@ -202,7 +202,8 @@ function nodeText(details: Record<string, unknown>): Record<string, unknown> {
  *
  * Text a node chose never becomes the message, which apps show as it is: a refusal's message
  * names its HTTP status and the node's own text is in `details.message`, bounded to 200
- * characters; an answer that could not be read says so, with what was wrong in `details.reason`.
+ * characters; an answer that could not be read says so, with what was wrong in `details.detail`
+ * (`details.reason` outside the IceRoot chain's client).
  * Every message and every text of the details is at most 500 characters, with control,
  * separator and invisible characters escaped.
  */
@@ -217,8 +218,11 @@ export function errorFromCode(code: string, rawMessage: string, rawDetails: Erro
     }
     case "NotFound":
       return new NotFound("the node has no such record", nodeText(details));
-    case "BadResponse":
-      return new BadResponse("the answer does not have the expected shape; details.reason says why", details);
+    case "BadResponse": {
+      // The IceRoot chain's client says why in `detail`, the other one in `reason`.
+      const field = typeof details["detail"] === "string" ? "detail" : "reason";
+      return new BadResponse(`the answer does not have the expected shape; details.${field} says why`, details);
+    }
     case "InvalidAddress": {
       const reason = details["reason"];
       const position = details["position"];

@@ -353,6 +353,15 @@ function relayTransport(routes) {
 
 const RELAY = "http://127.0.0.1:4003/api";
 
+test("the message of an answer that cannot be read names the detail that says why", async () => {
+  const { transport } = relayTransport({ "/network/list": { body: "[]" } });
+  const refused = await id.IdRelay.connect(pinned(), RELAY, { transport }).then(() => undefined, (error) => error);
+  assert.equal(refused?.code, "BadResponse");
+  const field = /details\.(\w+) says why/.exec(refused.message)?.[1];
+  assert.equal(field, "detail");
+  assert.equal(typeof refused.details[field], "string", JSON.stringify(refused.details));
+});
+
 test("the fee schedule is read from the configuration and from the next block's fees, and serializes", () => {
   const expected = 40562500000000000n;
   const fromConfiguration = id.FeeSchedule.fromConfiguration(json("network-configuration.full-milestone.answer.json"));
