@@ -8,6 +8,15 @@
       "created_at": "2026-12-24T09:10:25Z",
       "pull_request": "https://github.com/iceroot-network/sdk-typescript/pull/55",
       "sha256": "63d9ff14f4710f5e44eea1180c6a977779df8bbdbff95322c35e30a253f3a1f5"
+    },
+    {
+      "login": "KingLucifer21",
+      "id": 196783728,
+      "comment": "I have read the CLA Document and I hereby sign the CLA",
+      "url": "https://github.com/iceroot-network/sdk-typescript/pull/76#issuecomment-8089644325",
+      "created_at": "2026-12-26T09:23:52Z",
+      "pull_request": "https://github.com/iceroot-network/sdk-typescript/pull/76",
+      "sha256": "63d9ff14f4710f5e44eea1180c6a977779df8bbdbff95322c35e30a253f3a1f5"
     }
   ]
 }
