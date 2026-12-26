@@ -238,6 +238,16 @@ function whole(value: unknown, what: string): number {
   return typeof value === "number" && Number.isInteger(value) ? value : fail(what);
 }
 
+/** A count the node reports: a whole number of at least `min`, never a fraction or a negative. */
+function count(value: unknown, min: number, what: string): number {
+  return typeof value === "number" && Number.isInteger(value) && value >= min ? value : fail(what);
+}
+
+/** A count that may be absent, but is refused when present and impossible. */
+function optionalCount(value: unknown, min: number, what: string): number | undefined {
+  return value === undefined ? undefined : count(value, min, what);
+}
+
 /** The largest amount: the node writes amounts as unsigned 128-bit decimal strings. */
 const MAX_UNITS = 2n ** 128n - 1n;
 
@@ -682,7 +692,7 @@ function changesOf(operations: unknown): IdBalanceChange[] {
       address: text(record(o["account"], "an account")["address"], "an account"),
       asset: metadata === undefined ? ROOT_ASSET_ID : text(metadata["asset_id"], "a currency"),
       symbol: text(currency["symbol"], "a currency"),
-      decimals: whole(currency["decimals"], "a currency"),
+      decimals: count(currency["decimals"], 0, "a currency"),
       amount: debit ? -size : size,
       ...(extra !== undefined && typeof extra["lock_id"] === "string" ? { lockId: extra["lock_id"] } : {}),
     };
@@ -724,22 +734,24 @@ export function readActivity(view: unknown): IdActivity {
       named.push(address);
     }
   }
+  const position = optionalCount(metadata["position"], 0, "a transaction");
+  const confirmations = optionalCount(metadata["confirmations"], 1, "a transaction");
   const activity: IdActivity = {
     id: text(identifier["hash"], "a transaction"),
     kind: kindOfTypeName(typeName),
     typeName,
-    ...(typeof metadata["position"] === "number" ? { position: metadata["position"] } : {}),
+    ...(position === undefined ? {} : { position }),
     sender,
     nonce: units(metadata["nonce"], "a transaction"),
     fee: units(metadata["fee"], "a transaction"),
     memo: text(metadata["memo"], "a transaction"),
-    size: witnessStatus === "sealed" && metadata["size"] === undefined ? null : whole(metadata["size"], "a transaction"),
+    size: witnessStatus === "sealed" && metadata["size"] === undefined ? null : count(metadata["size"], 0, "a transaction"),
     ...(witnessStatus === undefined ? {} : {
       witnessStatus,
       witnessDigest: text(metadata["witness_digest"], "a witness digest"),
       ...(metadata["carried_key"] === undefined ? {} : { carriedKey: text(metadata["carried_key"], "a carried key") }),
     }),
-    ...(typeof metadata["confirmations"] === "number" ? { confirmations: metadata["confirmations"] } : {}),
+    ...(confirmations === undefined ? {} : { confirmations }),
     ...(typeof metadata["finalized"] === "boolean" ? { finalized: metadata["finalized"] } : {}),
     detail,
     changes: Object.freeze(changes),

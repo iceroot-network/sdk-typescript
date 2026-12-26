@@ -94,3 +94,22 @@ test("history retains the block credit and every account effect, including the f
   delete invalid.metadata.size;
   assert.throws(() => id.readActivity(invalid), { code: "BadResponse" });
 });
+
+test("impossible counts in a transaction's metadata are a BadResponse, not read as given", () => {
+  const row = page.transactions.find((entry) => !id.isBlockLevel(entry.transaction));
+  const view = () => structuredClone(row.transaction);
+  const control = view();
+  control.metadata.position = 0;
+  control.metadata.confirmations = 1;
+  assert.equal(id.readActivity(control).position, 0);
+  assert.equal(id.readActivity(control).confirmations, 1);
+  for (const [field, value] of [
+    ["position", -1], ["position", 1.5], ["position", "0"],
+    ["confirmations", 0], ["confirmations", -1], ["confirmations", 0.5], ["confirmations", "1"],
+    ["size", -1], ["size", 1.5],
+  ]) {
+    const broken = view();
+    broken.metadata[field] = value;
+    assert.throws(() => id.readActivity(broken), { code: "BadResponse" }, `${field} ${value}`);
+  }
+});
