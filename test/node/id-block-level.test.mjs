@@ -45,6 +45,32 @@ test("a loop that skips the block's own entries, as the documentation shows, rea
   assert.ok(read.some((activity) => activity.kind === "transfer" || activity.typeName === "TRANSFER"));
 });
 
+test("an amount whose currency does not name its asset is refused, not read as ROOT", () => {
+  const { views } = JSON.parse(readFileSync(join(root, "test", "fixtures", "alltx", "views.json"), "utf8"));
+  const ROOT = "0".repeat(64);
+  const seen = new Set();
+  for (const row of Object.values(views)) {
+    const view = row.transaction ?? row;
+    if (id.isBlockLevel(view)) continue;
+    id.readActivity(view);
+    view.operations.forEach((operation, index) => {
+      if (!operation.amount) return;
+      seen.add(operation.amount.currency.metadata.asset_id === ROOT ? "ROOT" : "another asset");
+      for (const change of [
+        (currency) => delete currency.metadata,
+        (currency) => (currency.metadata = null),
+        (currency) => delete currency.metadata.asset_id,
+        (currency) => (currency.metadata.asset_id = 7),
+      ]) {
+        const broken = structuredClone(view);
+        change(broken.operations[index].amount.currency);
+        assert.throws(() => id.readActivity(broken), { code: "BadResponse" });
+      }
+    });
+  }
+  assert.deepEqual([...seen].sort(), ["ROOT", "another asset"]);
+});
+
 const history = (name) => JSON.parse(readFileSync(join(root, "test", "fixtures", "v2", "sealed-v1", name + ".json"), "utf8"));
 
 function compareActivities(view, original) {
