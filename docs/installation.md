@@ -106,7 +106,7 @@ iceroot-sdk = { git = "https://github.com/iceroot-network/sdk-rust.git", tag = "
 ```
 
 - **Rust version.** The SDK needs Rust 1.98 or later (the same as Heartwood). Raise `rust-version` and any pinned toolchain or Docker image to match.
-- **heartwood-core access.** The Rust SDK fetches `heartwood-crypto` from the public `https://github.com/iceroot-network/heartwood-core.git` repository without a key or token. Once fetched, builds work offline.
+- **heartwood-core access.** Not needed: the Rust SDK carries the crates of Heartwood Core that it uses (`vendor/heartwood`). Once the other crates are fetched, builds work offline.
 - **Docker builds.** Build with `RUN cargo build --release --locked`; no dependency credentials are needed.
 - **Features.** `http` adds an async HTTP client (reqwest). Without it the crate is sans-IO: it builds requests and parses responses, and your code performs the HTTP calls. `serde` adds `Serialize` and `Deserialize` to the client's request values and answers, in the same JSON form the TypeScript package reads (camel-case fields, 64-bit and wider integers as decimal strings), for a backend that passes the records on to a web page.
 

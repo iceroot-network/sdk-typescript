@@ -45,7 +45,7 @@ const devnet = profiles.idDevnet({ relays: [relay] });   // relays include the A
 capabilitiesOf(devnet).has("transfer");                   // true: what the network offers, by name
 ```
 
-`profiles.idDevnet({ relays, chainId?, genesisHash? })` is the one built-in profile. The chain id and genesis hash are pinned at first contact unless given; a relay that serves another chain is refused. `testnet` and `mainnet` get compiled-in identities in the releases made when their geneses are fixed.
+`profiles.idTestnet()` is the public testnet, `profiles.idDevnet()` the public development network, and `profiles.idDevnet({ relays, chainId?, genesisHash? })` a network of your own, whose chain id and genesis hash are pinned at first contact unless given. A relay that serves another chain is refused. `profiles.idMainnet()` throws `InvalidProfile` until mainnet is live.
 
 ## Recovery phrases
 

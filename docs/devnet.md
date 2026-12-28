@@ -1,6 +1,6 @@
 # Devnet
 
-A devnet is a private chain of the IceRoot network's own formats, started to develop against. The SDK has one profile, `id-devnet`. See the public [run-a-node guide](https://docs.iceroot.com/network/run-a-node/) for how a devnet is started; this page says what an application sees of one.
+A devnet is a private chain of the IceRoot network's own formats, started to develop against. The SDK's profile for one is `id-devnet`. See the public [run-a-node guide](https://docs.iceroot.com/network/run-a-node/) for how a devnet is started; this page says what an application sees of one.
 
 ## The public devnet
 
@@ -11,7 +11,7 @@ The IceRoot network runs a public devnet that `profiles.idDevnet()` (without opt
 | Node API (relay) | `https://api-devnet.iceroot.com/api` |
 | Indexer | `https://api-devnet.iceroot.com/indexer/api` (the event stream is `GET /indexer/api/events`) |
 
-The edge answers CORS for any origin and passes only `POST` and, for `api.json` and the event stream, `GET`; every other path is a 404. Public testnet (`api-testnet.iceroot.com`, `chain_id: 17668`) uses the same HTTPS layout with sealed genesis (`v0.1.0-testnet.1`) and bootstrap nodes live at height 1 ahead of block production on Friday, 11 December 2026 at 18:00 UTC. Mainnet (`api-mainnet.iceroot.com`) is planned for Friday, 5 February 2027 (subject to public testnet results and independent security audits). The older plain-HTTP addresses of the devnet, on ports 27669 and 27670, work for now and will be closed: switch to the HTTPS addresses.
+The edge answers CORS for any origin and passes only `POST` and, for `api.json` and the event stream, `GET`; every other path is a 404. The public testnet (`api-testnet.iceroot.com`, `chain_id: 17668`) is live with the same HTTPS layout; `profiles.idTestnet()` reaches it. Mainnet (`api-mainnet.iceroot.com`) is planned for Friday, 5 February 2027 (subject to public testnet results and independent security audits). The older plain-HTTP addresses of the devnet, on ports 27669 and 27670, work for now and will be closed: switch to the HTTPS addresses.
 
 ## What a devnet is
 

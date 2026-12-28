@@ -1,6 +1,6 @@
 # Vote selection
 
-A vote names validators with a share of the account's vote weight each: on IceRoot at least 20 validators at no more than 500 basis points each, on today's devnet 1 to 53 entries. Few holders want to pick 20 validators by hand, so wallets offer to fill a vote in one of four modes, show why each validator was picked, and let the holder review and sign it. `@iceroot-network/sdk/vote` is that selection, computed by the SDK's Rust core: the same functions, results and error codes as the Rust crate `iceroot_sdk::vote`.
+A vote names validators with a share of the account's vote weight each: on IceRoot at least 20 validators at no more than 500 basis points each, and at most 53. Few holders want to pick 20 validators by hand, so wallets offer to fill a vote in one of four modes, show why each validator was picked, and let the holder review and sign it. `@iceroot-network/sdk/vote` is that selection, computed by the SDK's Rust core: the same functions, results and error codes as the Rust crate `iceroot_sdk::vote`.
 
 Every function is a pure function of its arguments: no I/O, no clock, no floating point. Anyone with the same snapshot, account, mode, number of picks, vote rules, draw number and library version (`iceroot-vote/1`) gets the same selection. The library never recasts a vote: it reports picks that no longer meet their criteria, and any new selection is the holder's to review and sign.
 
