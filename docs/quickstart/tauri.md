@@ -68,6 +68,14 @@ export function createTransferSender() {
   let held: IdWalletSigned | null = null;
   let open = false;
   let sending = false;
+  // A signed draft is spent. Its final answer is kept: signing it again would only say that it is gone.
+  let signed: number | null = null;
+  const settled = new Map<number, SendOutcome>();
+  const settle = (outcome: SendOutcome): SendOutcome => {
+    if (signed !== null) settled.set(signed, outcome);
+    signed = null;
+    return outcome;
+  };
 
   async function releaseHeld(): Promise<void> {
     if (held === null) return;
@@ -81,27 +89,32 @@ export function createTransferSender() {
 
     async confirm(draft: number): Promise<SendOutcome> {
       if (sending) return { kind: "busy" };
+      const before = settled.get(draft);
+      if (before !== undefined) return before;
       sending = true;
       const again = open;
       let asked = false;
       try {
-        held ??= await IdWallet.sign(draft);
+        if (held === null) {
+          held = await IdWallet.sign(draft);
+          signed = draft;
+        }
         asked = true;
         open = true;
         const result = await IdWallet.submit(held.signed);
         // The plugin spent the signed handle; broadcast: false still counts as sent.
         held = null;
         open = false;
-        return { kind: "sent", id: result.id, broadcast: result.broadcast };
+        return settle({ kind: "sent", id: result.id, broadcast: result.broadcast });
       } catch (error) {
         if (error instanceof KeyReleased) {
           const id = held?.id ?? "";
           held = null;
           open = false;
           if (error.details["maybeSent"] === true || again) {
-            return { kind: "check-activity", id, message: CHECK_ACTIVITY };
+            return settle({ kind: "check-activity", id, message: CHECK_ACTIVITY });
           }
-          return { kind: "not-sent", message: error.message };
+          return settle({ kind: "not-sent", message: error.message });
         }
         if (
           error instanceof IceRootError &&
@@ -113,7 +126,7 @@ export function createTransferSender() {
           const id = held?.id ?? "";
           open = false;
           await releaseHeld();
-          return { kind: "check-activity", id, message: CHECK_ACTIVITY };
+          return settle({ kind: "check-activity", id, message: CHECK_ACTIVITY });
         }
         const unknown = again || (asked && !notTaken(error));
         open = unknown;
@@ -121,10 +134,10 @@ export function createTransferSender() {
           return { kind: "unknown", id: held?.id ?? "", message: UNKNOWN };
         }
         await releaseHeld();
-        return {
+        return settle({
           kind: "not-sent",
           message: error instanceof Error ? error.message : "The transfer could not be sent.",
-        };
+        });
       } finally {
         sending = false;
       }
