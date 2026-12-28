@@ -148,7 +148,7 @@ declare const recipient: string;
 const sender = key.address(chain.hrp);
 const details = await relay.request("accountDetails", { address: sender });
 const fees = FeeSchedule.fromNextBlockFees(await relay.request("networkFees", {}));
-const builder = IdBuilder.create(chain, fees, sender, BigInt(details.nonce) + 1n).withRelayMilestone(relay.session);
+const builder = IdBuilder.create(chain, fees, sender, BigInt(details.mempool_nonce) + 1n).withRelayMilestone(relay.session);
 
 const create = builder.assetCreate({ name: "Test Coin", symbol: "TSTX", decimals: 6, supply: 1_000_000_000n });
 console.log(create.createdAsset, create.preview(chain.hrp, key).detail);   // show it, then:
@@ -164,7 +164,7 @@ if (!sent) throw new Error(`submission did not confirm admission for ${signed.id
 
 // A hash lock: keep the secret until the other side has locked too.
 const secret = IdHtlc.newSecret();
-const lock = IdBuilder.create(chain, fees, sender, BigInt(details.nonce) + 2n)
+const lock = IdBuilder.create(chain, fees, sender, BigInt(details.mempool_nonce) + 2n)
   .withRelayMilestone(relay.session)
   .htlcLock(create.createdAsset ?? "", { recipient, amount: 1_000_000n, hashLock: IdHtlc.hashLock(secret), expiryHeight: 100_000 });
 console.log(lock.escrowIds);
@@ -205,7 +205,7 @@ declare const address: string;
 const details = await relay.request("accountDetails", { address });
 const plan = planSigners(details, chain.hrp, keys);
 const fees = FeeSchedule.fromNextBlockFees(await relay.request("networkFees", {}));
-const builder = IdBuilder.create(chain, fees, plan.address, BigInt(details.nonce) + 1n, plan.options);
+const builder = IdBuilder.create(chain, fees, plan.address, BigInt(details.mempool_nonce) + 1n, plan.options);
 const signed = builder.transfer([{ address: plan.address, amount: 1n }]).sign(plan.signers);
 console.log(signed.hex.length);
 ```
