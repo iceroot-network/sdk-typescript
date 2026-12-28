@@ -69,7 +69,7 @@ The answer names the network (`iceroot-devnet`); the next call, `/network/config
 
 ## Reading and writing
 
-Reads go to the relay (`IdRelay`) and, for history and measurements, to the indexer (`IdIndexer`). A transaction is built with `IdBuilder`, signed, and sent with the relay's `submit` operation; once the account's confirmed nonce has passed its nonce, a block holds this transaction or another one of the account with the same nonce, so look for its id in the blocks. The pages [The IceRoot chain's formats](id.md) and the [Node quickstart](quickstart/node.md) show each step.
+Reads go to the relay (`IdRelay`) and, for history and measurements, to the indexer (`IdIndexer`). A transaction is built with `IdBuilder`, signed, and sent with the relay's `submit` operation; once the account's confirmed nonce has reached its nonce, something in a block has used that nonce: this transaction, another one of the account, a swap with an offer the account signed, or a name claim for it. So look for its id in the blocks. The pages [The IceRoot chain's formats](id.md) and the [Node quickstart](quickstart/node.md) show each step.
 
 ## The asset release on a local devnet
 

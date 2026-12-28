@@ -31,8 +31,11 @@ function scriptBody() {
     .join("\n");
 }
 
-/** Runs `docs/quickstart/node.md` against `modelChain`, letting `onSubmit` override `/transaction/submit`. */
-async function runQuickstart(onSubmit) {
+/**
+ * Runs `docs/quickstart/node.md` against `modelChain`, letting `onSubmit` override `/transaction/submit` and
+ * `onRead` every other request. `clock` is the script's `Date`.
+ */
+async function runQuickstart(onSubmit, { onRead, clock = Date } = {}) {
   const model = modelChain({ id, phrase: PHRASE, fixtures: join(root, "test", "fixtures", "v2"), seeds: SEEDS, genesisHash: GENESIS });
   const logs = [];
   const errors = [];
@@ -55,6 +58,8 @@ async function runQuickstart(onSubmit) {
     const url = String(input?.url ?? input);
     const path = new URL(url).pathname.replace(/^\/api/, "");
     if (path !== "/transaction/submit") {
+      const override = await onRead?.({ path, sent: submissions.length, submissions });
+      if (override !== undefined) return override;
       return model.transport(url, init);
     }
     const hex = JSON.parse(init.body).transactions[0].signed_transaction;
@@ -81,6 +86,7 @@ async function runQuickstart(onSubmit) {
     "console",
     "process",
     "setTimeout",
+    "Date",
     scriptBody(),
   );
   try {
@@ -97,6 +103,7 @@ async function runQuickstart(onSubmit) {
       fakeConsole,
       fakeProcess,
       fastTimeout,
+      clock,
     );
     return { ok: true, logs, errors, submissions };
   } catch (error) {
@@ -184,4 +191,38 @@ test("the Node quickstart treats ambiguous verdicts and server errors as unknown
     false,
     `HTTP 400 is a clear refusal, not an unknown outcome: ${JSON.stringify(clientError.errors)}`,
   );
+});
+
+test("the Node quickstart keeps asking when a read fails after the node took the transfer", async () => {
+  for (const [what, failure] of [
+    ["no answer", () => Promise.reject(new TypeError("fetch failed"))],
+    ["a proxy's page", () => new Response("<html>502</html>", { status: 502 })],
+  ]) {
+    const seen = new Set();
+    // The first look at the account and the first at a block fail once, after the first payment.
+    const result = await runQuickstart(undefined, {
+      onRead: ({ path, sent }) => {
+        if (sent !== 1 || !["/account/details", "/block"].includes(path) || seen.has(path)) return undefined;
+        seen.add(path);
+        return failure();
+      },
+    });
+    assert.equal(seen.size, 2, `${what}: ${[...seen]}`);
+    assert.equal(result.ok, true, `${what}: ${String(result.error)}`);
+    assert.equal(result.submissions.length, 2, what);
+  }
+});
+
+test("the Node quickstart stops waiting, and prints the signed transaction, when the outcome stays open", async () => {
+  // Every look at the clock is a minute later.
+  let now = 0;
+  const clock = { now: () => (now += 60_000) };
+  const result = await runQuickstart(undefined, {
+    clock,
+    onRead: ({ sent }) => (sent === 1 ? Promise.reject(new TypeError("fetch failed")) : undefined),
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.submissions.length, 1);
+  assert.match(result.error.message, /Outcome unknown[\s\S]*Do not run this script again/);
+  assert.ok(result.error.message.includes(result.submissions[0].hex));
 });
