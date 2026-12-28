@@ -55,6 +55,8 @@ import { init } from "@iceroot-network/sdk";
 export interface Session {
   readonly relay: IdRelay;
   readonly chain: IdChain;
+  /** Whether the browser kept the chain's identity for the next visit. False when it blocks site storage. */
+  readonly pinSaved: boolean;
 }
 
 const PIN_KEY = "iceroot.devnet.pin";   // the public identity of the chain, not a secret
@@ -64,6 +66,15 @@ function savedPin(): { chainId?: string; genesisHash?: string } {
     return JSON.parse(localStorage.getItem(PIN_KEY) ?? "{}") as { chainId?: string; genesisHash?: string };
   } catch {
     return {};
+  }
+}
+
+function savePin(pin: { chainId: string; genesisHash: string }): boolean {
+  try {
+    localStorage.setItem(PIN_KEY, JSON.stringify(pin));
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -86,8 +97,10 @@ export async function openSession(): Promise<Session> {
     token: live.token,
     slip44: 1,
   });
-  localStorage.setItem(PIN_KEY, JSON.stringify({ chainId: String(live.chain_id), genesisHash: live.genesis_hash }));
-  return { relay, chain };
+  // A browser that blocks site storage still gets a session held to the chain it met first; only
+  // the next visit starts again from what the relay says. The page tells the holder (App.tsx).
+  const pinSaved = savePin({ chainId: String(live.chain_id), genesisHash: live.genesis_hash });
+  return { relay, chain, pinSaved };
 }
 
 /** The ROOT balance of an address, in base units. */
@@ -162,11 +175,20 @@ export function App({ session }: { session: Session }) {
     setKey(null);
   }
 
+  const storage = session.pinSaved ? null : (
+    <p className="notice" role="status">
+      This browser blocks site storage, so the chain's identity (a public value) and any open transfer without a clear
+      answer are not kept across reloads. This visit is held to the chain it connected to; allow storage for this site
+      to keep them across visits.
+    </p>
+  );
+
   if (key === null) {
     return (
       <main>
         <h1>IceRoot example wallet</h1>
         <p className="notice">Devnet only. This wallet keeps the key in memory while it is open and stores no key, recovery phrase or password.</p>
+        {storage}
         <section>
           <h2>Create</h2>
           <button onClick={() => setText(Mnemonic.generate())}>New 24-word phrase</button>
@@ -186,6 +208,7 @@ export function App({ session }: { session: Session }) {
   return (
     <main>
       <h1>IceRoot example wallet</h1>
+      {storage}
       <Overview session={session} address={key.address(session.chain.hrp)} />
       <Send session={session} keyOf={key} />
       <SignIn session={session} keyOf={key} />
@@ -210,11 +233,25 @@ export function Overview({ session, address }: { session: Session; address: stri
 
   useEffect(() => {
     let live = true;
-    const read = () =>
-      balanceOf(session, address).then(
-        (value) => live && (setBalance(value), setFailed(false)),
-        () => live && setFailed(true),
+    // Reads can overlap and come back in any order. A read that comes back after a later read has
+    // already been shown is dropped, so the screen keeps the newest answer it has had.
+    let issued = 0;
+    let shown = 0;
+    const read = () => {
+      const mine = ++issued;
+      return balanceOf(session, address).then(
+        (value) => {
+          if (live && mine > shown) {
+            shown = mine;
+            setBalance(value);
+            setFailed(false);
+          }
+        },
+        () => {
+          if (live && mine > shown) setFailed(true);
+        },
       );
+    };
     void read();
     const timer = setInterval(read, 8000);
     return () => {
@@ -787,7 +824,7 @@ export function SignIn({ session, keyOf }: { session: Session; keyOf: IdKey }) {
 ## What to notice
 
 - What a holder confirms comes from the draft, and a website's name comes from the browser. A form field or a message only says what somebody typed or sent.
-- The two components in which the holder confirms something are the example's own files, word for word; `npm run check:docs` compares them.
+- The files under `src` on this page are the example's own, word for word; `npm run check:docs` compares them.
 - Text from the chain (a memo, a name) is untrusted: show it escaped, never as markup.
 - The nonce comes from the node and the fee floor from the next block's fees, so a review shows what the chain will charge.
 - A transaction is in a block when the account's confirmed nonce has passed its nonce; poll `accountDetails`, as the [Node quickstart](node.md) does.
