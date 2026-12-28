@@ -5,6 +5,7 @@ import { InvalidArgument } from "../errors.js";
 import type { Transport } from "../client.js";
 import { profileOf, type NetworkProfile, type ProfileSource } from "../profiles.js";
 import { idCall, type IdProfileHandle } from "./id-bindings.js";
+import { jsonText } from "./json-text.js";
 
 // ---- profiles in the ID module's memory ----------------------------------------------------
 
@@ -29,7 +30,7 @@ export function idProfileHandle(source: ProfileSource): IdProfileHandle {
 
 /** JSON text of `value` with `bigint`s as decimal strings, as the module reads it. */
 export function wire(value: unknown): string {
-  return JSON.stringify(value, (_key, item: unknown) => (typeof item === "bigint" ? item.toString() : item));
+  return jsonText(value);
 }
 
 /** A whole number as the decimal string of the wire, refusing a negative or fractional one. */

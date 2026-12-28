@@ -67,6 +67,53 @@ test("the indexer checks pass in the Node build", async () => {
   assert.deepEqual(rest, EXPECTED_TALLY);
 });
 
+test("a height or a page that is not a finite number is refused, not left out", () => {
+  const address = JSON.parse(fixtureText("account-details.request.json")).account_identifier.address;
+  const configuration = { status: 200, headers: [], body: fixtureText("network-configuration.answer.json") };
+  const relay = new id.IdSession(pinned(), "iceroot-devnet");
+  relay.acceptConfiguration(configuration);
+  const indexer = new id.IdIndexerSession(pinned(), "iceroot-devnet");
+  indexer.acceptConfiguration(configuration);
+  indexer.acceptStatus({ status: 200, headers: [], body: fixtureText("indexer-status.answer.json") });
+  indexer.accept();
+  const calls = {
+    "a balance at a height": (n) => relay.prepare("accountBalance", { address, block: { index: n } }),
+    "a block": (n) => relay.prepare("block", { block: { index: n } }),
+    "the offset of a page": (n) => relay.prepare("mempool", { page: { offset: n, limit: 50 } }),
+    "the limit of a page": (n) => relay.prepare("mempool", { page: { offset: 0, limit: n } }),
+    "a balance of the indexer": (n) => indexer.prepare("accountBalance", { address, block: { index: n } }),
+    "the first block of a search": (n) => indexer.prepare("searchBlocks", { minBlock: n }),
+    "the last block of a search": (n) => indexer.prepare("searchTransactions", { address, maxBlock: n }),
+  };
+  for (const [what, call] of Object.entries(calls)) {
+    for (const value of [Number("1,000"), Infinity, -Infinity]) {
+      assert.throws(() => call(value), (error) => error instanceof sdk.InvalidArgument, `${what}: ${value}`);
+    }
+    assert.match(String(call(5).request.body), /:5\b/, what);
+  }
+});
+
+test("a number in a list that is not finite is named by its place", () => {
+  const { network } = JSON.parse(readFileSync(join(root, "test", "vectors", "wasm-native-id.json"), "utf8"));
+  const chain = id.IdChain.load(sdk.profiles.idDevnet(), network);
+  const sender = JSON.parse(fixtureText("account-details.request.json")).account_identifier.address;
+  const create = (signers) => id.IdBuilder.create(chain, id.FeeSchedule.firstMilestone(), sender, 2n, { signers });
+  assert.throws(() => create([0, NaN]), (error) => error instanceof sdk.InvalidArgument && /item 2 of a list is not a finite number/.test(error.message));
+  create([0, 1]);
+});
+
+test("a number of a vote snapshot that is not finite is refused, not read as not known", () => {
+  const letters = (i) => `v${[...String(i).padStart(3, "0")].map((digit) => "abcdefghij"[digit]).join("")}`;
+  const record = (i) => ({ name: letters(i), address: `account${i}`, rank: i + 1, seated: true, status: "active", registeredHeight: 5n, seatedDaysInWindow: 30, voteWeight: 10n ** 20n, voters: 5, production: { forged: 100, assigned: 100 }, penalties: null, declarations: null, payouts: null, selfFundedWeightBp: 5 });
+  const snapshot = (over) => ({ height: 100000n, windowDays: 30, seats: 53, blockTimeSeconds: 8, source: "indexer", records: Array.from({ length: 24 }, (_, i) => ({ ...record(i), ...(i === 0 ? over : {}) })) });
+  assert.equal(vote.evaluate(snapshot({ rank: null }), "reliability").length, 24);
+  for (const field of ["rank", "seatedDaysInWindow", "selfFundedWeightBp"]) {
+    for (const value of [NaN, Infinity]) {
+      assert.throws(() => vote.evaluate(snapshot({ [field]: value }), "reliability"), (error) => error instanceof sdk.InvalidArgument && error.message.includes(field), `${field}: ${value}`);
+    }
+  }
+});
+
 test("the same checks in the browser build run as a second module instance", async () => {
   await webId.initId(readFileSync(join(dist, "web", "iceroot_sdk_id_bg.wasm")));
   const report = await globalThis.IceRootIndexerChecks.run({ id: webId, files: files() });
