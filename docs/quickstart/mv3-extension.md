@@ -235,6 +235,9 @@ Replace `https://api-devnet.iceroot.com` with your devnet's origin; the relay mu
     prepared = null;
     signed = null;
     $("confirm").hidden = true;
+    // The last transfer's text and result: they must not stand beside the next one.
+    $("review").textContent = "";
+    $("status").textContent = "";
     try {
       const phrase = $("phrase").value;
       const key = Id.IdKey.fromPhrase(phrase, chain.profile);   // only to find the sender's address; released at once

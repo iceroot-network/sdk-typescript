@@ -286,3 +286,20 @@ test("a late Review in the extension wallet does not replace an open transfer", 
   assert.equal(page.submitted.length, 2);
   assert.equal(page.submitted[1].hex, page.submitted[0].hex);
 });
+
+test("the extension wallet's status belongs to the transfer that is shown", async () => {
+  for (const first of ["accepted", "insufficient_balance", 429]) {
+    const page = await walletPage((count) => (count === 1 ? first : "accepted"));
+    await page.review();
+    await page.press();
+    assert.notEqual(page.status(), "");
+    page.element("amount").value = "2.5";
+    await page.review();
+    assert.match(page.element("review").textContent, /Send 2\.5 ROOT/);
+    assert.equal(page.status(), "", `after ${first}`);
+    page.element("amount").value = "not a number";
+    await page.review();
+    assert.match(page.status(), /could not be prepared/);
+    assert.equal(page.element("review").textContent, "");
+  }
+});
