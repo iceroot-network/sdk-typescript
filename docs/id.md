@@ -392,6 +392,8 @@ console.log(snapshotText.length, typeof nameFacts);
 
 The event stream is a `GET` that the transport reads as it arrives. `indexer.events(cursor)` returns an async iterable of events, each exactly once and in order; a first connection takes no cursor, and a connection that was cut resumes from the cursor of the one before it, with the header `Last-Event-ID` (a browser's `EventSource` cannot send it with the epoch, so the SDK reads the stream with `fetch`). The client never waits or reconnects by itself: when the connection ends or fails, `reconnect()` says where to resume (`cursor`) and how long the indexer advised to wait (`delayMs`), and the application decides. An HTTP 429 on opening is waited out once, as for any other call. The stream's own errors (an event missing or repeated, an event of another chain, a stream that does not begin with `hello`) are thrown as `EventStreamError` after the events that came before them, and the cursor still names the last event delivered. That holds when you stop reading partway through a batch of events too (a `break`, `close()` or an aborted signal): `stream.cursor` and `reconnect().cursor` name the last event you were handed, and each piece of the stream carries the `cursor` right after it, so a resumption from there delivers the rest with no gap and no duplicate.
 
+One gap the stream cannot close, and it says so with an event named `reset` (its `id` is `null`): the cursor means nothing to the indexer any more, because the index was built again or the events after the cursor are no longer kept. The stream then goes on after the newest event. The cursor moves there with the `reset` itself, so a later connection does not say it again. Read the blocks since the last event you handled with `eventsBlocks` or a search.
+
 <!-- sample: verified 0.1.0 -->
 ```ts
 import { IdIndexer, type IdStreamCursor } from "@iceroot-network/sdk/id";
@@ -404,7 +406,10 @@ for (;;) {
   const stream = indexer.events(cursor);
   try {
     for await (const output of stream) {
-      if (output.kind === "event" && output.id !== null) {
+      if (output.kind !== "event") continue;
+      if (output.name === "reset") {          // said once: note the last block you handled before going on
+        console.warn("events were missed: read the blocks since the last one you handled");
+      } else if (output.id !== null) {
         console.log(output.id, output.name, output.data);
       }
     }
