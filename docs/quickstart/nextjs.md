@@ -187,15 +187,19 @@ import { issueChallenge } from "../../../../lib/signin.server";
 export const runtime = "nodejs";
 
 export async function POST(request: Request) {
-  const { publicKey } = (await request.json().catch(() => ({}))) as { publicKey?: unknown };
-  if (typeof publicKey !== "string") return Response.json({ error: "Send a public key." }, { status: 400 });
+  const body = (await request.json().catch(() => null)) as { publicKey?: unknown } | null;
+  const publicKey = body?.publicKey;
+  if (typeof publicKey !== "string" || !/^(?:[0-9a-f]{2})+$/i.test(publicKey)) {
+    return Response.json({ error: "Send a public key as hexadecimal text." }, { status: 400 });
+  }
   try {
     return Response.json(await issueChallenge(publicKey), { headers: { "cache-control": "no-store" } });
   } catch (error) {
-    if (error instanceof IceRootError && error.code === "InvalidSignIn") {
+    if (error instanceof IceRootError && error.code === "InvalidPublicKey") {
       return Response.json({ error: "This public key cannot sign in here." }, { status: 400 });
     }
-    return Response.json({ error: "The network is unavailable. Please try again." }, { status: 503 });
+    // The network does not answer, or this server's own settings (PUBLIC_ORIGIN, the pinned chain) are wrong.
+    return Response.json({ error: "Sign-in is not available. Please try again." }, { status: 503 });
   }
 }
 ```
