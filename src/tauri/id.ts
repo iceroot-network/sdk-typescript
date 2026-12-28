@@ -305,7 +305,7 @@ export const IdWallet = {
     return invoke("id_check_htlc_expiry", { link, key, expiryHeight: uint(expiryHeight, U32, "an expiry height") });
   },
 
-  /** Whether a swap's offer is still open at the next block's height the relay states; `BuildRefused` when it has expired. */
+  /** Whether a swap's offer has not expired at the next block's height the relay states; `BuildRefused` when it has. An offer that was taken or cancelled passes: compare the maker's confirmed nonce with the offer's. */
   checkOfferExpiry(link: number, key: number, expiryHeight: number): Promise<void> {
     return invoke("id_check_offer_expiry", { link, key, expiryHeight: uint(expiryHeight, U32, "an expiry height") });
   },
