@@ -2,7 +2,7 @@
 
 Rust backends can use the Rust SDK natively: no WebAssembly, the same types and rules as the TypeScript package. The node API client is sans-IO: `Api` builds each call (the request and the decoder of its answer) and `HttpClient`, behind the `http` feature, sends it. The keys, the builders and the sign-in check are the crate `iceroot-sdk-id`. This page reads the validators of a devnet and checks a wallet's sign-in; the crates' own documentation (rustdoc) in [sdk-rust](https://github.com/iceroot-network/sdk-rust) is the reference for exact signatures.
 
-Requirements: Rust 1.98 or later, HTTPS access to the public `heartwood-core` repository (see [Installation](../installation.md#rust)), and a devnet (see [Devnet](../devnet.md)).
+Requirements: Rust 1.98 or later, HTTPS access to the public `sdk-rust` repository (see [Installation](../installation.md#rust)), and a devnet (see [Devnet](../devnet.md)).
 
 ## 1. Dependencies
 
