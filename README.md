@@ -12,7 +12,11 @@ Built by compiling the [IceRoot Rust SDK](https://github.com/iceroot-network/sdk
 
 > **Status:** The API may change before 1.0. The package is not published to npm yet. A verified tarball will accompany the first GitHub release.
 >
-> The public testnet is live. See the [current block height](https://scan.iceroot.com/?net=testnet) and the latest [Heartwood Core release, v0.2.1-testnet.1](https://github.com/iceroot-network/heartwood-core/releases/tag/v0.2.1-testnet.1). Use `profiles.idDevnet(...)` to connect to testnet (`chain_id: 17668`, `tice`, `genesis_hash: 355df584875be7a1f2d5c581afc3e6cb161e70fc9ea114922336139c16a9f454`) at `https://api-testnet.iceroot.com/api` or to public devnet at `https://api-devnet.iceroot.com/api`. Mainnet remains inactive until launch.
+> The public testnet is live. See the [current block height](https://scan.iceroot.com/?net=testnet) and the latest [Heartwood Core release, v0.2.3-testnet.1](https://github.com/iceroot-network/heartwood-core/releases/tag/v0.2.3-testnet.1).
+>
+> Use `profiles.idTestnet()` for testnet (`chain_id: 17668`, `tice`) at `https://api-testnet.iceroot.com/api` or `profiles.idDevnet()` for public devnet (`chain_id: 27668`, `tice`) at `https://api-devnet.iceroot.com/api`. Mainnet remains inactive until launch.
+>
+> Presets do not pin a genesis hash. To pin the testnet hash explicitly, pass `genesisHash: "355df584875be7a1f2d5c581afc3e6cb161e70fc9ea114922336139c16a9f454"` alongside `relays: ["https://api-testnet.iceroot.com/api"]` and `chainId: "17668"` to `profiles.idDevnet(...)`.
 
 ---
 
