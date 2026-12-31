@@ -20,6 +20,7 @@
 import { InvalidArgument } from "./errors.js";
 import { BuildRefused } from "./id-errors.js";
 import type { Hrp, IdAccountDetails, IdBuilderOptions, IdKey, IdSigner } from "./id.js";
+import { boundedDetails } from "./internal/error-text.js";
 import { idCall } from "./internal/id-bindings.js";
 
 /** The sender and the signers of an account's next transaction. */
@@ -62,7 +63,7 @@ export function planSigners(details: IdAccountDetails | string, hrp: Hrp, keys: 
       parsed = JSON.parse(details);
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
-      throw new InvalidArgument(`the account details are not JSON: ${detail}`);
+      throw new InvalidArgument("the account details are not JSON", boundedDetails({ detail }));
     }
   } else {
     parsed = details;
@@ -169,7 +170,7 @@ export function planSigners(details: IdAccountDetails | string, hrp: Hrp, keys: 
       break;
     }
     default:
-      throw new InvalidArgument(`the authentication state ${JSON.stringify(state)} is not one this release knows`);
+      throw new InvalidArgument("the authentication state is not one this release knows", boundedDetails({ state }));
   }
   const members = signers.map(([member]) => member);
   const alone = members.length === 1 && members[0] === 0;

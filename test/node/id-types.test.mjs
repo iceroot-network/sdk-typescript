@@ -339,6 +339,18 @@ test("planSigners refuses malformed multisig records and invalid account details
   assert.deepEqual(fromJson, expected);
 });
 
+test("planSigners keeps the reason for unreadable account details out of the message", () => {
+  const state = "other-state";
+  assert.throws(
+    () => id.planSigners({ ...accounts.multisig, authentication: { state } }, HRP, []),
+    (error) => error.code === "InvalidArgument" && !error.message.includes(state) && error.details.state === state,
+  );
+  assert.throws(
+    () => id.planSigners("unreadable", HRP, []),
+    (error) => error.code === "InvalidArgument" && error.message === "the account details are not JSON" && !!error.details.detail,
+  );
+});
+
 test("the history reader gives amounts, assets, counterparties and kinds of every type", () => {
   const expected = Object.keys(views).sort();
   assert.ok(expected.length >= 18);
@@ -367,6 +379,16 @@ test("the history reader gives amounts, assets, counterparties and kinds of ever
   assert.equal(id.readActivity(views["htlc-claim"]).detail.secret.length, 64);
   assert.equal(id.readActivity(views.swap).detail.offer.want.asset, ROOT);
   assert.equal(id.readActivity(views["multisig-register"]).detail.threshold, 2);
+});
+
+test("the history reader keeps the type of an unreadable body in the details", () => {
+  const view = structuredClone(views.transfer);
+  view.metadata.type_name = "OTHER_OPERATION";
+  view.metadata.body = [];
+  assert.throws(
+    () => id.readActivity(view),
+    (error) => error.code === "BadResponse" && !error.message.includes("OTHER_OPERATION") && error.details.detail.includes("OTHER_OPERATION"),
+  );
 });
 
 test("the history reader refuses amounts that cannot exist", () => {

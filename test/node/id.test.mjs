@@ -372,6 +372,16 @@ test("the fee schedule is read from the configuration and from the next block's 
   assert.throws(() => id.FeeSchedule.fromConfiguration(json("network-configuration.answer.json")), (error) => error.code === "FeeUnavailable");
 });
 
+test("fee schedules keep the decoder's reason in the details", () => {
+  const text = JSON.stringify("unexpected-value");
+  for (const read of [id.FeeSchedule.fromConfiguration, id.FeeSchedule.fromNextBlockFees]) {
+    assert.throws(
+      () => read(text),
+      (error) => error.code === "InvalidArgument" && !error.message.includes("unexpected-value") && error.details.detail.includes("unexpected-value"),
+    );
+  }
+});
+
 test("a relay is asked its network and its configuration, then serves the routes", async () => {
   const { transport, sent } = relayTransport({
     "/network/list": { file: "network-list.answer.json" },
