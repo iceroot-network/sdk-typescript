@@ -381,16 +381,6 @@ test("the history reader gives amounts, assets, counterparties and kinds of ever
   assert.equal(id.readActivity(views["multisig-register"]).detail.threshold, 2);
 });
 
-test("the history reader keeps the type of an unreadable body in the details", () => {
-  const view = structuredClone(views.transfer);
-  view.metadata.type_name = "OTHER_OPERATION";
-  view.metadata.body = [];
-  assert.throws(
-    () => id.readActivity(view),
-    (error) => error.code === "BadResponse" && !error.message.includes("OTHER_OPERATION") && error.details.detail.includes("OTHER_OPERATION"),
-  );
-});
-
 test("the history reader refuses amounts that cannot exist", () => {
   const changed = (change) => {
     const view = structuredClone(views["asset-create"]);
@@ -429,6 +419,16 @@ test("the history reader refuses amounts that cannot exist", () => {
   const start = performance.now();
   assert.throws(() => id.readActivity(huge), sdk.BadResponse);
   assert.ok(performance.now() - start < 1_000);
+});
+
+test("the history reader keeps the type of an unreadable body in the details", () => {
+  const view = structuredClone(views.transfer);
+  view.metadata.type_name = "OTHER_OPERATION";
+  view.metadata.body = [];
+  assert.throws(
+    () => id.readActivity(view),
+    (error) => error.code === "BadResponse" && !error.message.includes("OTHER_OPERATION") && error.details.detail.includes("OTHER_OPERATION"),
+  );
 });
 
 test("burnAsset('ROOT') is the ROOT burn, as the documentation says", () => {
