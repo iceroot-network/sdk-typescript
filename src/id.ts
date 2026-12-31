@@ -45,7 +45,7 @@ import { fromHex, messageBytes, toHex } from "./internal/hex.js";
 import { registerRelaySession, relaySessionHandle } from "./internal/id-handles.js";
 import { connectSettings, Relays, type Answer, type RequestJson } from "./internal/http.js";
 import { defaultTransport, decimal, idProfileHandle, uint, ROOT_ASSET, U16, U32, U8, wire } from "./internal/id-wire.js";
-import { pathNumber } from "./internal/key-args.js";
+import { checkText, pathNumber } from "./internal/key-args.js";
 import { expectedWire, fieldsFromWire, requestWire, signingWire } from "./internal/signin-args.js";
 import { profileFromText, profileOf, type Capabilities, type NetworkProfile, type ProfileSource } from "./profiles.js";
 import type { MessageSignature } from "./messages.js";
@@ -219,6 +219,7 @@ export class IdKey {
       if (typeof phrase !== "string" && !isBytes(phrase)) {
         throw new InvalidArgument("a recovery phrase is a string or a Uint8Array of UTF-8");
       }
+      checkText(phrase, "phrase");
       const phraseArray = typeof phrase === "string" ? new TextEncoder().encode(phrase) : phrase;
       phraseBytes = phraseArray;
       const account = pathNumber(options.account, "account");
@@ -227,6 +228,7 @@ export class IdKey {
       if (typeof passphrase !== "string") {
         throw new InvalidArgument("a passphrase is a string");
       }
+      checkText(passphrase, "passphrase");
       const passphraseArray = new TextEncoder().encode(passphrase);
       passphraseBytes = passphraseArray;
       const profile = idProfileHandle(source);
@@ -480,6 +482,7 @@ export const IdMessages = {
    */
   sign(key: IdKey, chain: IdChain, message: string | Uint8Array): MessageSignature {
     const handle = keyOf(key);
+    checkText(message, "message");
     const bytes = messageBytes(message);
     return Object.freeze(parse<MessageSignature>(idCall(() => handle.signMessage(chain.handle, bytes))));
   },
@@ -521,6 +524,7 @@ export const IdSignIn = {
    */
   sign(key: IdKey, chain: IdChain, message: string, signing: SignInSigning): MessageSignature {
     const handle = keyOf(key);
+    checkText(message, "message");
     const args = signingWire(message, signing);
     return Object.freeze(
       parse<MessageSignature>(
