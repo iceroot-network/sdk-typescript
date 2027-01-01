@@ -6,7 +6,9 @@ This package compiles the SDK's Rust crates to WebAssembly with a typed wrapper.
 
 ## Status of these pages
 
-The package is pre-release and speaks the IceRoot network's own chain: the one profile is `id-devnet`. The earlier, classical devnet formats and the Solar-compatible backend are gone; the ownership proofs of Solar addresses are the separate package `@iceroot-network/sdk-legacy`. Samples keep their verification markers (see [Sample status](#sample-status)). `verified 0.1.0` names the package version used for checking, not a published release.
+The package is pre-release. Use `profiles.idDevnet()` for devnet or `profiles.idTestnet()` for the live public testnet. `profiles.idMainnet()` throws `InvalidProfile` until mainnet launches.
+
+The earlier, classical devnet formats and the Solar-compatible backend are gone; the ownership proofs of Solar addresses are the separate package `@iceroot-network/sdk-legacy`. Samples keep their verification markers (see [Sample status](#sample-status)). `verified 0.1.0` names the package version used for checking, not a published release.
 
 ## Reading order
 
