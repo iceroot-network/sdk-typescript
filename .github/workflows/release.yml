@@ -20,10 +20,11 @@ env:
   CC_wasm32_unknown_unknown: clang-18
   AR_wasm32_unknown_unknown: llvm-ar-18
 
+# Tests never share a machine with the package or with the token that publishes: `test` runs first and
+# can only read, `build` packs from a fresh checkout, and `publish` runs nothing but the release script.
+# That script reads the packages, dist/ (the list of profiles) and the Rust version for the notes.
 jobs:
-  release:
-    permissions:
-      contents: write
+  test:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     defaults:
@@ -68,7 +69,7 @@ jobs:
         run: npm run check:rust
       - name: Bindings unit tests
         run: npm run test:rust
-      - name: Build the packages and pack the release assets
+      - name: Build the packages as the release does
         run: npm run pack && npm run pack:legacy
       - name: Build the test variants
         run: npm run build:test && npm run build:legacy:test
@@ -78,6 +79,87 @@ jobs:
         run: npm run test:node && npm --prefix legacy run test:node
       - name: Browser tests (Chromium, Vite and React, Manifest V3)
         run: npm run test:browser && npm --prefix legacy run test:browser
+
+  build:
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: sdk-typescript
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: sdk-typescript
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: iceroot-network/sdk-rust
+          ref: ${{ github.ref_name }}
+          path: sdk-rust
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master
+        with:
+          toolchain: '1.98.0'
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22.21.1'
+      - name: Install clang and llvm-ar for the WebAssembly build
+        run: |
+          command -v clang-18 >/dev/null && command -v llvm-ar-18 >/dev/null ||
+            (sudo apt-get update && sudo apt-get install -y --no-install-recommends clang-18 llvm-18)
+      - name: Install the wasm-bindgen CLI at the version of wasm/Cargo.lock
+        run: |
+          set -euo pipefail
+          version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p}' wasm/Cargo.lock)
+          test -n "$version"
+          cargo install wasm-bindgen-cli --version "$version" --locked
+      - run: npm ci --no-audit --no-fund
+      - name: Build the packages and pack the release assets
+        run: npm run pack && npm run pack:legacy
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-packages
+          path: |
+            sdk-typescript/build/pack/
+            sdk-typescript/dist/
+            sdk-typescript/legacy/build/pack/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: sdk-typescript
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: sdk-typescript
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: iceroot-network/sdk-rust
+          ref: ${{ github.ref_name }}
+          path: sdk-rust
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master
+        with:
+          toolchain: '1.98.0'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22.21.1'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release-packages
+          path: sdk-typescript
       - name: Publish the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
