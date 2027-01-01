@@ -225,6 +225,22 @@ test("the DNS presets pin network identities and require a live service", () => 
   );
 });
 
+test("profile handle cache does not cache profiles whose api.relays array is mutable", () => {
+  const base = sdk.profiles.idDevnet();
+  const mutable = Object.freeze({
+    ...base,
+    api: Object.freeze({ ...base.api, relays: [...base.api.relays] }),
+    chain: Object.freeze({ ...base.chain }),
+  });
+  assert.equal(Object.isFrozen(mutable), true);
+  assert.equal(Object.isFrozen(mutable.api), true);
+  assert.equal(Object.isFrozen(mutable.api.relays), false);
+  const first = sdk.capabilitiesOf(mutable).list();
+  mutable.api.relays[0] = "not a url";
+  assert.throws(() => sdk.capabilitiesOf(mutable), sdk.InvalidProfile);
+  assert.ok(first.length > 0);
+});
+
 // ---- the node API client ------------------------------------------------------------------
 
 const profile = (chain) =>

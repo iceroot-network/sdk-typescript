@@ -19,7 +19,12 @@ export function idProfileHandle(source: ProfileSource): IdProfileHandle {
     return cached;
   }
   const handle = idCall((module) => module.ProfileHandle.fromJson(JSON.stringify(profile)));
-  if (Object.isFrozen(profile) && Object.isFrozen(profile.chain) && Object.isFrozen(profile.api)) {
+  if (
+    Object.isFrozen(profile) &&
+    Object.isFrozen(profile.chain) &&
+    Object.isFrozen(profile.api) &&
+    Object.isFrozen(profile.api.relays)
+  ) {
     profileHandles.set(profile, handle);
   }
   return handle;

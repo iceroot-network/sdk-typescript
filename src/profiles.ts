@@ -267,7 +267,12 @@ export function profileHandleOf(source: ProfileSource): ProfileHandle {
     return cached;
   }
   const handle = call((module) => module.ProfileHandle.fromJson(JSON.stringify(profile)));
-  if (Object.isFrozen(profile) && Object.isFrozen(profile.chain) && Object.isFrozen(profile.api)) {
+  if (
+    Object.isFrozen(profile) &&
+    Object.isFrozen(profile.chain) &&
+    Object.isFrozen(profile.api) &&
+    Object.isFrozen(profile.api.relays)
+  ) {
     handles.set(profile, handle);
   }
   return handle;
