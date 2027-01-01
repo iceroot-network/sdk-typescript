@@ -225,6 +225,22 @@ test("the DNS presets pin network identities and require a live service", () => 
   );
 });
 
+test("profiles.idDevnet rejects chainId '0' and out-of-range chainIds", () => {
+  const { profiles } = sdk;
+  for (const bad of ["0", "007", "-1", "", "18446744073709551616"]) {
+    assert.throws(
+      () => profiles.idDevnet({ relays: ["http://127.0.0.1:4003/api"], chainId: bad }),
+      sdk.InvalidProfile,
+      `chainId: ${JSON.stringify(bad)}`,
+    );
+  }
+  assert.equal(profiles.idDevnet({ relays: ["http://127.0.0.1:4003/api"], chainId: "1" }).chain.chainId, "1");
+  assert.equal(
+    profiles.idDevnet({ relays: ["http://127.0.0.1:4003/api"], chainId: "18446744073709551615" }).chain.chainId,
+    "18446744073709551615",
+  );
+});
+
 // ---- the node API client ------------------------------------------------------------------
 
 const profile = (chain) =>
