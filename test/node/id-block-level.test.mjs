@@ -94,3 +94,34 @@ test("history retains the block credit and every account effect, including the f
   delete invalid.metadata.size;
   assert.throws(() => id.readActivity(invalid), { code: "BadResponse" });
 });
+
+test("readActivity rejects missing or invalid key-rotate target and validator-update role", () => {
+  const keyId = "eda089da5b6968e8497626d217aebadd999f85db3e67e42ae6f2ef03078b5dd2";
+  const txView = (typeName, body) => ({
+    transaction_identifier: { hash: "ab".repeat(32) },
+    operations: [],
+    metadata: {
+      kind: "transaction",
+      position: 0,
+      type_name: typeName,
+      nonce: "1",
+      sender: "tice1a6tx5cs3yja4fnf2tya27kkkrn65f0yy6a3gjq9rxve2y2uvyzzs4j38de",
+      fee: "1000",
+      memo: "",
+      size: 256,
+      body,
+    },
+  });
+
+  assert.equal(id.readActivity(txView("KEY_ROTATE", { target: "account", scheme: 2, key_id: keyId })).detail.target, "account");
+  assert.equal(id.readActivity(txView("KEY_ROTATE", { target: "second", scheme: 2, key_id: keyId })).detail.target, "second");
+  for (const bad of [{ scheme: 2, key_id: keyId }, { target: "third", scheme: 2, key_id: keyId }, { target: null, scheme: 2, key_id: keyId }, { target: 2, scheme: 2, key_id: keyId }]) {
+    assert.throws(() => id.readActivity(txView("KEY_ROTATE", bad)), { code: "BadResponse" });
+  }
+
+  assert.equal(id.readActivity(txView("VALIDATOR_UPDATE", { role: 2, scheme: 2, key_id: keyId })).detail.slot, "consensus");
+  assert.equal(id.readActivity(txView("VALIDATOR_UPDATE", { role: 3, scheme: 2, key_id: keyId })).detail.slot, "node");
+  for (const bad of [{ scheme: 2, key_id: keyId }, { role: 0, scheme: 2, key_id: keyId }, { role: 99, scheme: 2, key_id: keyId }, { role: "3", scheme: 2, key_id: keyId }, { role: null, scheme: 2, key_id: keyId }]) {
+    assert.throws(() => id.readActivity(txView("VALIDATOR_UPDATE", bad)), { code: "BadResponse" });
+  }
+});

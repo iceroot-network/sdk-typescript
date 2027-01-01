@@ -470,8 +470,13 @@ export function detailOfView(typeName: string, bodyValue: unknown): IdOperationD
       };
     case "second-key-register":
       return { kind, keyId: text(b["key_id"], what) };
-    case "key-rotate":
-      return { kind, target: b["target"] === "second" ? "second" : "account", keyId: text(b["key_id"], what) };
+    case "key-rotate": {
+      const target = b["target"];
+      if (target !== "account" && target !== "second") {
+        fail(what);
+      }
+      return { kind, target, keyId: text(b["key_id"], what) };
+    }
     case "multisig-register":
       return {
         kind,
@@ -486,8 +491,13 @@ export function detailOfView(typeName: string, bodyValue: unknown): IdOperationD
       };
       return { kind, name: text(b["name"], what), consensusKeyId: keyOf(2), nodeKeyId: keyOf(3) };
     }
-    case "validator-update":
-      return { kind, slot: b["role"] === 3 ? "node" : "consensus", keyId: text(b["key_id"], what) };
+    case "validator-update": {
+      const role = b["role"];
+      if (role !== 2 && role !== 3) {
+        fail(what);
+      }
+      return { kind, slot: role === 3 ? "node" : "consensus", keyId: text(b["key_id"], what) };
+    }
     case "validator-resign":
       return { kind, resign: resignKind(b["kind"], what) };
     case "asset-create": {
