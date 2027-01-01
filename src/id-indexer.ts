@@ -35,6 +35,7 @@ import type {
   IdValidatorResignation,
 } from "./id.js";
 import { parse } from "./internal/bindings.js";
+import { isBytes } from "./internal/bytes.js";
 import { errorFromCode } from "./internal/error-codes.js";
 import { idCall, type IdIndexerSessionHandle, type IdIndexerStreamHandle } from "./internal/id-bindings.js";
 import { registerIndexerSession } from "./internal/id-handles.js";
@@ -684,7 +685,7 @@ export class IdIndexerStream {
    * value, not thrown.
    */
   push(chunk: Uint8Array): IdStreamPushed {
-    if (!(chunk instanceof Uint8Array)) {
+    if (!isBytes(chunk)) {
       throw new InvalidArgument("a chunk of the event stream is a Uint8Array");
     }
     const pushed = parse<{ outputs: IdStreamOutput[]; error: StreamErrorValue | null }>(idCall(() => this.#handle.push(chunk)));
@@ -863,6 +864,9 @@ export function voteSnapshotFromIndexer(pages: readonly object[] | string): stri
 
 // ---- the transport ---------------------------------------------------------------------------
 
+/** The most pages {@link IdIndexer.voteSnapshot} reads of each list: 10,000 validators at the node's 100 a page. */
+const MAX_VOTE_PAGES = 100;
+
 /** Options of {@link IdIndexer.connect}. */
 export interface IdIndexerOptions extends Pick<ConnectOptions, "headers" | "rateLimit" | "timeoutMs" | "transport"> {
   /** The network to ask for when the indexer serves several; otherwise its only one. */
@@ -984,7 +988,8 @@ export class IdIndexer {
    * the relay's `/validator/list` when the relay reports `vote_offline`, and omitted when it does
    * not. If the tip moves between reads, the roster or validator list is incomplete or disagrees,
    * or a page is unavailable, withhold seat-based recommendations and retry the read. Window
-   * statistics still come from the indexer.
+   * statistics still come from the indexer. At most 100 pages of each list are read (10,000
+   * validators); a longer one is refused as `SnapshotPages` with the problem `incomplete`.
    */
   async voteSnapshot(relay: IdRelay): Promise<string> {
     for (const [key, problem] of [
@@ -1023,7 +1028,7 @@ export class IdIndexer {
     const relayValidators = new Map<string, { readonly name: string; readonly voteOffline?: boolean }>();
     let relayTotal: number | undefined;
     let asked: IdPage | undefined;
-    for (;;) {
+    for (let read = 1; ; read++) {
       const listPage = await relay.request("validatorList", asked === undefined ? {} : { page: asked });
       if (
         listPage.block_identifier.index !== block.index ||
@@ -1049,6 +1054,13 @@ export class IdIndexer {
       const next = nextPage(listPage, asked);
       if (next === null) {
         break;
+      }
+      if (read === MAX_VOTE_PAGES) {
+        throw new SnapshotPages("the validator list has too many pages", {
+          problem: "incomplete",
+          held: relayValidators.size,
+          total: relayTotal,
+        });
       }
       asked = next;
     }
@@ -1084,6 +1096,13 @@ export class IdIndexer {
         return { ...validator, seated: remaining.delete(address) };
       });
       pages.push({ ...page, validators });
+      if (pages.length === MAX_VOTE_PAGES && page.next_offset !== undefined) {
+        throw new SnapshotPages("the snapshot has too many pages", {
+          problem: "incomplete",
+          held: seen.size,
+          total: page.total_count,
+        });
+      }
     }
     if (remaining.size !== 0) {
       throw new SnapshotPages("the snapshot is missing a seated validator", { problem: "roster" });
@@ -1115,14 +1134,33 @@ export class IdIndexer {
    * Every page of a paged `operation`, one request at a time as the iteration goes, starting at the
    * `page` of `args` (the first page without one). A list that ends is the end of the iteration;
    * the paging of the node that cannot reach the rest is the `InvalidRequest` of {@link nextPage}.
+   * Later pages stay at the first answer's block or an earlier bound. Only `validatorRounds`
+   * takes no block bound, so its rows can repeat as new rounds arrive.
    */
   async *pages<K extends IndexerPagedOperation>(
     operation: K,
     args?: IndexerOperations[K]["args"],
   ): AsyncGenerator<IndexerOperations[K]["answer"], void, undefined> {
     let current: IndexerOperations[K]["args"] = args ?? ({} as IndexerOperations[K]["args"]);
+    let answer = await this.request(operation, current);
+    if (answer.next_offset !== undefined && operation !== "validatorRounds") {
+      const { index, hash } = answer.block_identifier;
+      if (
+        operation === "validatorTerms" || operation === "validatorSharing" ||
+        operation === "validatorDeclarations" || operation === "validatorSnapshot"
+      ) {
+        const block = "block" in current ? current.block : undefined;
+        if (block?.index === undefined && block?.hash === undefined) {
+          current = { ...current, block: { index, hash } };
+        }
+      } else {
+        const max = "maxBlock" in current ? current.maxBlock : undefined;
+        if (max === undefined || max === null || BigInt(max) > index) {
+          current = { ...current, maxBlock: index };
+        }
+      }
+    }
     for (;;) {
-      const answer = await this.request(operation, current);
       yield answer;
       const asked = (current as IdPageArgument).page;
       const next = nextPage(answer, asked);
@@ -1130,6 +1168,7 @@ export class IdIndexer {
         return;
       }
       current = { ...current, page: next };
+      answer = await this.request(operation, current);
     }
   }
 

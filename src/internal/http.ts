@@ -119,35 +119,33 @@ export interface ConnectSettings {
 
 /**
  * Checks the options of `connect`: `InvalidArgument` for a header HTTP does not allow (naming the
- * header, never showing its value), an allowance of more than 2^32 - 1 requests, or a window or
- * timeout that is not a positive number of milliseconds up to 2^31 - 1.
+ * header, never showing its value), an allowance whose requests are not a whole number from 1 to
+ * 2^32 - 1, or a window or timeout that is not a number of milliseconds from 1 to 2^31 - 1.
  */
 export function connectSettings(options: ConnectOptions): ConnectSettings {
-  const rateLimit = options.rateLimit ?? DEFAULT_RATE_LIMIT;
-  if (rateLimit !== false) {
-    const { requests } = rateLimit;
-    if (!Number.isInteger(requests) || requests < 1 || requests > MAX_REQUESTS) {
+  const given: unknown = options.rateLimit ?? DEFAULT_RATE_LIMIT;
+  let rateLimit: RateLimit | false = false;
+  if (given !== false) {
+    if (typeof given !== "object" || given === null || Array.isArray(given)) {
+      throw new InvalidArgument("rateLimit is false or an object with requests and windowMs");
+    }
+    const { requests, windowMs } = given as { readonly requests?: unknown; readonly windowMs?: unknown };
+    if (typeof requests !== "number" || !Number.isInteger(requests) || requests < 1 || requests > MAX_REQUESTS) {
       throw new InvalidArgument(`rateLimit.requests is a whole number from 1 to ${MAX_REQUESTS}`, { requests });
     }
-    delay(rateLimit.windowMs, "windowMs", 1);
+    rateLimit = { requests, windowMs: delay(windowMs, "windowMs") };
   }
   return {
     headers: checkedHeaders(options.headers ?? {}),
     rateLimit,
-    timeoutMs: delay(options.timeoutMs, "timeoutMs", DEFAULT_TIMEOUT_MS),
+    timeoutMs: options.timeoutMs === undefined ? DEFAULT_TIMEOUT_MS : delay(options.timeoutMs, "timeoutMs"),
   };
 }
 
-/** A positive number of milliseconds a timer can wait, or `fallback` when absent. */
-function delay(value: number | undefined, name: string, fallback: number): number {
-  if (value === undefined) {
-    return fallback;
-  }
-  if (!Number.isFinite(value) || value <= 0) {
-    throw new InvalidArgument(`${name} is a positive number of milliseconds`, { [name]: value });
-  }
-  if (value > MAX_DELAY_MS) {
-    throw new InvalidArgument(`${name} is at most ${MAX_DELAY_MS} milliseconds`, { [name]: value });
+/** A number of milliseconds from 1 to 2^31 - 1. */
+function delay(value: unknown, name: string): number {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 1 || value > MAX_DELAY_MS) {
+    throw new InvalidArgument(`${name} is a number from 1 to ${MAX_DELAY_MS} milliseconds`, { [name]: value });
   }
   return value;
 }

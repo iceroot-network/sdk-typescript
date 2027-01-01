@@ -78,7 +78,10 @@ export class InvalidPayload extends IceRootError {
   }
 }
 
-/** The password cannot be used: `details.reason` is `empty`, or `too-long` with `bytes` and `maximum`. */
+/**
+ * The password cannot be used: `details.reason` is `empty`, `too-long` with `bytes` and `maximum`,
+ * or `wiped` for a new password of zero bytes only, as an array is once a call has wiped it.
+ */
 export class InvalidPassword extends IceRootError {
   constructor(message: string, details: ErrorDetails = {}) {
     super("InvalidPassword", message, details);

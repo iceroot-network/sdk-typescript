@@ -13,9 +13,10 @@
  *
  * Secrets are passed as `string` or as UTF-8 bytes. Bytes are overwritten with zeros once used,
  * whatever the outcome, so an app that holds a password or phrase in a `Uint8Array` leaves no copy
- * behind; the copies the SDK makes, in JavaScript and in WebAssembly memory (its stack included),
- * are wiped too. A JavaScript `string` cannot be wiped, so prefer bytes where the app can keep
- * them.
+ * behind. Each call therefore needs an array of its own (`password.slice()`): a keystore is not
+ * written under an array that an earlier call has wiped (`InvalidPassword`). The copies the SDK
+ * makes, in JavaScript and in WebAssembly memory (its stack included), are wiped too. A JavaScript
+ * `string` cannot be wiped, so prefer bytes where the app can keep them.
  *
  * Argon2id is deliberately slow (about 0.5 to 1.5 seconds with a platform's preset) and blocks the
  * thread it runs on: run these functions in a Web Worker to keep a page responsive.
@@ -26,7 +27,9 @@
 import "./init.js";
 import { InvalidArgument } from "./errors.js";
 import { call, parse } from "./internal/bindings.js";
-import { isBytes, memoryLimit, paramsWire } from "./internal/keystore-args.js";
+import { isBytes, wipe } from "./internal/bytes.js";
+import { checkText } from "./internal/key-args.js";
+import { memoryLimit, paramsWire } from "./internal/keystore-args.js";
 
 export * from "./keystore-errors.js";
 export { BOUNDS, MAX_PASSWORD_BYTES, PRESETS } from "./internal/keystore-args.js";
@@ -116,6 +119,8 @@ export interface DecryptOptions {
  */
 export function encrypt(phrase: string | Uint8Array, password: string | Uint8Array, params: Preset | KeystoreParams): Uint8Array {
   return withSecrets([phrase, password], ([phraseBytes, passwordBytes]) => {
+    checkText(phrase, "phrase");
+    checkText(password, "password");
     const wire = paramsWire(params);
     return call((module) => module.keystoreEncrypt(phraseBytes, passwordBytes, wire));
   });
@@ -164,6 +169,7 @@ export function changePassword(
   options: DecryptOptions = {},
 ): Uint8Array {
   return withSecrets([oldPassword, newPassword], ([oldBytes, newBytes]) => {
+    checkText(newPassword, "password");
     const bytes = keystoreBytes(keystore);
     const wire = paramsWire(params);
     const limit = memoryLimit(options);
@@ -264,11 +270,11 @@ function withSecrets<const S extends readonly (string | Uint8Array)[], T>(
   } finally {
     for (const secret of secrets) {
       if (isBytes(secret)) {
-        secret.fill(0);
+        wipe(secret);
       }
     }
     for (const bytes of arrays) {
-      bytes.fill(0);
+      wipe(bytes);
     }
   }
 }

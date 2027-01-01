@@ -13,6 +13,7 @@
  */
 
 import { InvalidArgument } from "../errors.js";
+import { checkText } from "../internal/key-args.js";
 import { memoryLimit, paramsWire } from "../internal/keystore-args.js";
 import type {
   DecryptOptions,
@@ -22,7 +23,8 @@ import type {
   KeystoreParams,
   Preset,
 } from "../keystore.js";
-import { bytesOf, hex, invoke, isBytes, withSecrets } from "./invoke.js";
+import { isBytes } from "../internal/bytes.js";
+import { bytesOf, hex, invoke, withSecrets } from "./invoke.js";
 import { keystoreHex } from "./keys.js";
 
 export * from "../keystore-errors.js";
@@ -44,6 +46,8 @@ export async function encrypt(
   params: Preset | KeystoreParams,
 ): Promise<Uint8Array> {
   return withSecrets([phrase, password], "a phrase or password", async ([phraseBytes, passwordBytes]) => {
+    checkText(phrase, "phrase");
+    checkText(password, "password");
     const wire = paramsWire(params);
     return bytesOf(await invoke<string>("keystore_encrypt", { phrase: phraseBytes, password: passwordBytes, params: wire }));
   });
@@ -95,6 +99,7 @@ export async function changePassword(
   options: DecryptOptions = {},
 ): Promise<Uint8Array> {
   return withSecrets([oldPassword, newPassword], "a password", async ([oldBytes, newBytes]) => {
+    checkText(newPassword, "password");
     const stored = await keystoreHex(keystore);
     const wire = paramsWire(params);
     const limit = memoryLimit(options);

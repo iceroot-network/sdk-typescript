@@ -2,16 +2,22 @@
  * Errors of the SDK.
  *
  * Every error the SDK throws is an {@link IceRootError} with a stable string `code`, a human
- * `message` and structured `details`. Each code has a subclass for `instanceof` checks. The codes
- * are part of the API: apps may branch on them, and they never change meaning. They are the codes
- * of the SDK's Rust crates, which the TypeScript, Rust and Go SDKs share, plus the two that only the
- * TypeScript wrapper raises (`InvalidArgument`, `WasmLoadFailed`). A code two crates give has the
- * same meaning and details in both.
+ * `message` and structured `details`. Every code this package raises has a subclass for
+ * `instanceof` checks. The codes are part of the API: apps may branch on them, and they never
+ * change meaning. They are the codes of the SDK's Rust crates, which the TypeScript, Rust and Go
+ * SDKs share, plus the two that only the TypeScript wrapper raises (`InvalidArgument`,
+ * `WasmLoadFailed`). A code two crates give has the same meaning and details in both.
  *
  * The classes of the vote library's codes are exported by `@iceroot-network/sdk/vote`, those of
  * the keystore's codes by `@iceroot-network/sdk/keystore`, with the functions that raise them,
- * and the classes of the IceRoot chain's own codes (`InvalidSeed`, `ChainMismatch`, `BuildRefused`, `Node` as `NodeError`
- * ...) by `@iceroot-network/sdk/id`. `InvalidLink` is exported with `Link`, which raises it.
+ * the classes of the IceRoot chain's own codes (`InvalidSeed`, `ChainMismatch`, `BuildRefused`,
+ * `Node` as `NodeError`, ...) by `@iceroot-network/sdk/id`, and the classes of the Tauri plugin's
+ * wallet codes (`NotSent`, `WrongToken`, `ChainNotPinned`, `PreviewMismatch`, `NonceExhausted`,
+ * `AlreadyShown`) by `@iceroot-network/sdk/tauri` (`WrongToken` and `PreviewMismatch` are also
+ * exported by `@iceroot-network/sdk/id`, whose relay session and draft preview raise them).
+ * `InvalidProof` is raised by the separate package for ownership proofs, which exports its class;
+ * `InvalidLink` is kept in the union for compatibility after account links were removed and has no
+ * class.
  *
  * @module
  */
@@ -39,6 +45,7 @@ export type ErrorCode =
   | "InvalidSignIn"
   // Raised by the separate package for ownership proofs, which carries its own class.
   | "InvalidProof"
+  // Kept for compatibility after account links were removed; no longer raised and has no class.
   | "InvalidLink"
   | "InvalidRequest"
   | "InvalidProfile"
@@ -102,7 +109,7 @@ export type ErrorCode =
   | "InvalidDeclaration"
   | "SnapshotPages"
   | "EventStream"
-  // Tauri plugin wallet (`@iceroot-network/sdk/tauri`)
+  // Tauri plugin wallet (`@iceroot-network/sdk/tauri`; `WrongToken` and `PreviewMismatch` also in `@iceroot-network/sdk/id`)
   | "NotSent"
   | "WrongToken"
   | "ChainNotPinned"

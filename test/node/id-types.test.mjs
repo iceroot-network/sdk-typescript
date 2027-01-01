@@ -261,6 +261,96 @@ test("planSigners finds the keys that sign for each state of an account", () => 
   assert.throws(() => id.planSigners({ address: B }, HRP, []), (error) => error.code === "InvalidArgument");
 });
 
+test("planSigners refuses malformed multisig records and invalid account details", () => {
+  const multisig = accounts.multisig.authentication;
+  const fake = (keyId) => ({ keyId, address: () => "x" });
+  const keys = multisig.members.map((entry) => fake(entry.key_id));
+  const record = (authentication) => ({ ...accounts.multisig, authentication });
+
+  for (const threshold of [0, 1.5, Number.NaN, "2", null]) {
+    assert.throws(
+      () => id.planSigners(record({ ...multisig, threshold }), HRP, keys),
+      (error) => error.code === "InvalidArgument" && error.message === "the authentication has no threshold",
+      `threshold ${String(threshold)}`,
+    );
+  }
+  assert.throws(
+    () => id.planSigners(record({ ...multisig, threshold: multisig.members.length + 1 }), HRP, keys),
+    (error) => error.code === "BuildRefused" && error.details.problem === "missing-signers",
+  );
+  for (const members of [null, 2]) {
+    assert.throws(
+      () => id.planSigners(record({ ...multisig, members }), HRP, keys),
+      (error) => error.code === "InvalidArgument" && error.message === "the authentication has no members",
+      `members ${String(members)}`,
+    );
+  }
+
+  // Every bad member entry refuses the plan even when enough other keys are held.
+  const validTwo = multisig.members.slice(0, 2);
+  const badNumberEntries = [
+    null,
+    2,
+    { member: -1, key_id: multisig.members[2].key_id },
+    { member: 1.5, key_id: multisig.members[2].key_id },
+    { member: 256, key_id: multisig.members[2].key_id },
+    { member: "0", key_id: multisig.members[2].key_id },
+  ];
+  for (const bad of badNumberEntries) {
+    assert.throws(
+      () => id.planSigners(record({ ...multisig, threshold: 2, members: [...validTwo, bad] }), HRP, keys),
+      (error) => error.code === "InvalidArgument" && error.message === "a member has no number",
+      `entry ${JSON.stringify(bad)}`,
+    );
+  }
+  assert.throws(
+    () => id.planSigners(record({ ...multisig, threshold: 2, members: [...validTwo, { member: 2 }] }), HRP, keys),
+    (error) => error.code === "InvalidArgument" && error.message === "a member has no key id",
+  );
+
+  // Other record and state checks match the Rust side.
+  assert.throws(() => id.planSigners("not json", HRP, keys), (error) => error.code === "InvalidArgument");
+  assert.throws(() => id.planSigners(null, HRP, keys), (error) => error.code === "InvalidArgument");
+  assert.throws(() => id.planSigners([], HRP, keys), (error) => error.code === "InvalidArgument");
+  assert.throws(
+    () => id.planSigners({ ...accounts.multisig, address: "tice1x" }, HRP, keys),
+    (error) => error.code === "InvalidAddress",
+  );
+  assert.throws(
+    () => id.planSigners(accounts.multisig, "ice", keys),
+    (error) => error.code === "InvalidAddress",
+  );
+  assert.throws(() => id.planSigners(record([]), HRP, keys), (error) => error.code === "InvalidArgument");
+  assert.throws(() => id.planSigners(record({ state: 1 }), HRP, keys), (error) => error.code === "InvalidArgument");
+  assert.throws(() => id.planSigners(record({ state: "key", key_id: 1 }), HRP, keys), (error) => error.code === "InvalidArgument");
+  assert.throws(
+    () => id.planSigners(record({ state: "key_and_second", key_id: multisig.members[0].key_id, second_key_id: null }), HRP, []),
+    (error) => error.code === "InvalidArgument",
+  );
+
+  // A right record (as object or JSON text) gives the same plan as before.
+  const expected = id.planSigners(accounts.multisig, HRP, [...keys].reverse());
+  assert.equal(expected.address, accounts.multisig.address);
+  assert.equal(expected.state, "multisig");
+  assert.equal(expected.signers.length, multisig.threshold);
+  assert.deepEqual(expected.signers.map(([member]) => member), [0, 1]);
+  assert.deepEqual(expected.options, { signers: [0, 1] });
+  const fromJson = id.planSigners(JSON.stringify(accounts.multisig), HRP, [...keys].reverse());
+  assert.deepEqual(fromJson, expected);
+});
+
+test("planSigners keeps the reason for unreadable account details out of the message", () => {
+  const state = "other-state";
+  assert.throws(
+    () => id.planSigners({ ...accounts.multisig, authentication: { state } }, HRP, []),
+    (error) => error.code === "InvalidArgument" && !error.message.includes(state) && error.details.state === state,
+  );
+  assert.throws(
+    () => id.planSigners("unreadable", HRP, []),
+    (error) => error.code === "InvalidArgument" && error.message === "the account details are not JSON" && !!error.details.detail,
+  );
+});
+
 test("the history reader gives amounts, assets, counterparties and kinds of every type", () => {
   const expected = Object.keys(views).sort();
   assert.ok(expected.length >= 18);
@@ -289,6 +379,56 @@ test("the history reader gives amounts, assets, counterparties and kinds of ever
   assert.equal(id.readActivity(views["htlc-claim"]).detail.secret.length, 64);
   assert.equal(id.readActivity(views.swap).detail.offer.want.asset, ROOT);
   assert.equal(id.readActivity(views["multisig-register"]).detail.threshold, 2);
+});
+
+test("the history reader refuses amounts that cannot exist", () => {
+  const changed = (change) => {
+    const view = structuredClone(views["asset-create"]);
+    change(view.metadata.body, view);
+    return view;
+  };
+  const most = 2n ** 128n - 1n;
+  const recipient = views["asset-create"].metadata.body.distribution[0].recipient;
+
+  // The creator keeps what the distribution leaves, down to nothing.
+  for (const [supply, given] of [["1000", "400"], ["400", "400"], [String(most), String(most)], [String(most), "0"]]) {
+    const { detail } = id.readActivity(changed((body) => Object.assign(body, { supply, distribution: [{ recipient, amount: given }] })));
+    assert.equal(detail.supply, BigInt(supply));
+    assert.equal(detail.creatorRemainder, BigInt(supply) - BigInt(given));
+  }
+  const refused = [
+    ["more given than there is", (body) => Object.assign(body, { supply: "100", distribution: [{ recipient, amount: "400" }] })],
+    ["more given in parts", (body) => Object.assign(body, { supply: "100", distribution: [{ recipient, amount: "60" }, { recipient, amount: "41" }] })],
+    ["a supply of 2^128", (body) => Object.assign(body, { supply: String(most + 1n) })],
+    ["a share of 2^128", (body) => Object.assign(body, { supply: String(most), distribution: [{ recipient, amount: String(most + 1n) }] })],
+    ["a supply of 40 digits", (body) => Object.assign(body, { supply: "1".repeat(40) })],
+    ["a negative supply", (body) => Object.assign(body, { supply: "-1" })],
+    ["a change of 2^128", (_, view) => (view.operations[1].amount.value = String(most + 1n))],
+    ["a debit of 2^128", (_, view) => (view.operations[0].amount.value = `-${most + 1n}`)],
+    ["two signs", (_, view) => (view.operations[0].amount.value = "--1")],
+    ["a plus sign", (_, view) => (view.operations[0].amount.value = "+1")],
+  ];
+  for (const [what, change] of refused) {
+    assert.throws(() => id.readActivity(changed(change)), sdk.BadResponse, what);
+  }
+  const { changes } = id.readActivity(changed((_, view) => (view.operations[0].amount.value = `-${most}`)));
+  assert.equal(changes[0].amount, -most);
+
+  // The length is refused before the text becomes a number, so a huge text costs nothing.
+  const huge = changed((body) => (body.supply = "9".repeat(2_000_000)));
+  const start = performance.now();
+  assert.throws(() => id.readActivity(huge), sdk.BadResponse);
+  assert.ok(performance.now() - start < 1_000);
+});
+
+test("the history reader keeps the type of an unreadable body in the details", () => {
+  const view = structuredClone(views.transfer);
+  view.metadata.type_name = "OTHER_OPERATION";
+  view.metadata.body = [];
+  assert.throws(
+    () => id.readActivity(view),
+    (error) => error.code === "BadResponse" && !error.message.includes("OTHER_OPERATION") && error.details.detail.includes("OTHER_OPERATION"),
+  );
 });
 
 test("burnAsset('ROOT') is the ROOT burn, as the documentation says", () => {

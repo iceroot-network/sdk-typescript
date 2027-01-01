@@ -83,7 +83,8 @@ A keystore this release cannot open is refused before any work: `Malformed` (not
 ```ts
 import { changePassword, inspect, isWeakerThan, reencrypt } from "@iceroot-network/sdk/keystore";
 
-const changed = changePassword(stored, password, newPassword, "web");   // a fresh salt and nonce
+// Each call wipes the password array it is given: a copy keeps the password for the next call.
+const changed = changePassword(stored, password.slice(), newPassword, "web");   // a fresh salt and nonce
 
 // After a successful unlock: move a keystore to the platform's current preset.
 if (isWeakerThan(inspect(stored), "web")) {
@@ -97,7 +98,7 @@ void changed;
 
 ## Secrets in memory
 
-- Phrases and passwords may be `string` or UTF-8 `Uint8Array`. Arrays are overwritten with zeros once used, whatever the outcome, including a refusal before any work; the SDK's own copies, in JavaScript and in WebAssembly memory, are wiped too. A JavaScript string cannot be wiped, so keep a password in a `Uint8Array` where the app can.
+- Phrases and passwords may be `string` or UTF-8 `Uint8Array`. Arrays are overwritten with zeros once used, whatever the outcome, including a refusal before any work, so give each call an array of its own (`password.slice()`), also when a call was refused and you try again: a keystore is not written under an array that an earlier call has wiped (`InvalidPassword`, reason `wiped`). An array wiped before `decrypt` is a wrong password; the SDK's own copies, in JavaScript and in WebAssembly memory, are wiped too. A JavaScript string cannot be wiped, so keep a password in a `Uint8Array` where the app can.
 - Argon2id blocks the thread it runs on for about a second with the web preset. Run the keystore in a Web Worker (or the Manifest V3 service worker) to keep a page responsive; the worker loads the module with `initSync` and the embedded bytes (see [Concepts](concepts.md#loading-a-module)).
 
 ## Errors
@@ -113,7 +114,7 @@ The keystore's errors are `IceRootError`s; their classes are exported by `@icero
 | `UnsupportedPayload` | A payload kind this release does not open (the post-quantum key seed arrives later) | `kind` |
 | `ParamsOutOfRange` | Parameters outside the bounds, or above `maxMemoryKib` | `param` (`memory`, `iterations`, `parallelism`, `work`), `value`, `minimum`, `maximum` |
 | `InvalidPayload` | Secret material of the wrong length for its kind | `kind`, `length` |
-| `InvalidPassword` | An empty or too long password | `reason` (`empty`, `too-long` with `bytes` and `maximum`) |
+| `InvalidPassword` | An empty or too long password, or a new one of zero bytes only | `reason` (`empty`, `too-long` with `bytes` and `maximum`, `wiped`) |
 | `OutOfMemory` | The platform could not give Argon2id the memory it needs | `memoryKib` |
 
 A failing random generator raises the core's `RandomnessUnavailable`, and a phrase keys are not made from raises `InvalidPhrase` or `PhraseTooShort`.

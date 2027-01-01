@@ -556,6 +556,9 @@
       var fromSeed = id.IdKey.fromSeed(seed);
       equal("account " + index + " (seed key)", fromSeed.publicKey, key.publicKey);
       equal("account " + index + " (seed wiped)", Array.prototype.every.call(seed, function (byte) { return byte === 0; }), true);
+      var givenAgain = null;
+      try { id.IdKey.fromSeed(seed).release(); } catch (error) { givenAgain = error; }
+      equal("account " + index + " (a wiped seed is refused)", givenAgain && givenAgain.code + " " + givenAgain.details.reason, "InvalidSeed wiped");
       fromSeed.release();
       count("accounts");
     }

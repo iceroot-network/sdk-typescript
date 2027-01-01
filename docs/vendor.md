@@ -8,15 +8,15 @@ The WebAssembly modules of this package are compiled from the Rust SDK, [sdk-rus
 |---|---|
 | Repository | `iceroot-network/sdk-rust` |
 | Branch | `dev` |
-| Commit | `6df308263bbb8e16a41b81f0488f140fcedb8c19` |
-| What it adds | A lock drops everything a page holds, and the browser module overwrites a password that comes with a refused number |
+| Commit | `e713f70c411f4fb77434fd4f1a4658c682c90ad8` |
+| What it adds | Finality penalties in the vote snapshot of the Rust SDK and the FFI, one verdict for each transaction of a submission, the refusal of a password or a seed that an earlier call has wiped, a repeated transaction in one submission, the check of the signing members against the members of a witness, one address prefix and token rule for every configuration, and error messages without the text of an answer |
 
 To reproduce a build of this package from that commit:
 
 <!-- sample: plain -->
 ```sh
 git clone https://github.com/iceroot-network/sdk-rust.git ../sdk-rust
-git -C ../sdk-rust checkout 6df308263bbb8e16a41b81f0488f140fcedb8c19
+git -C ../sdk-rust checkout e713f70c411f4fb77434fd4f1a4658c682c90ad8
 npm ci && npm run build
 ```
 
@@ -32,4 +32,4 @@ CI checks out this revision for both Linux and macOS. Release builds use the sdk
 
 ## Size
 
-The ID module has a gzip budget of 580 KiB (593,920 bytes) for each build. `scripts/build.mjs` keeps the function name table through `wasm-bindgen` so `wasm-opt --reorder-functions-by-name -O1 --dae --converge --strip-debug` groups related monomorphizations for gzip before stripping all debug sections. Measured with `scripts/check-size.mjs` at gzip level 9, the browser module takes 584,903 bytes and the Node module takes 586,574 bytes. The Node build includes the validator builders.
+The ID module has a gzip budget of 600 KiB (614,400 bytes) for each build. `scripts/build.mjs` keeps the function name table through `wasm-bindgen` so `wasm-opt --reorder-functions-by-name -O1 --dae --converge --strip-debug` groups related monomorphizations for gzip before stripping all debug sections. Measured with `scripts/check-size.mjs` at gzip level 9, the browser module takes 602,720 bytes and the Node module takes 604,628 bytes. The Node build includes the validator builders.

@@ -165,6 +165,63 @@ test("the capabilities follow the relay's configuration: finality is on exactly 
   // The profile itself never says so: the capability is read from the relay, never assumed.
 });
 
+test("capabilities() reads /network/configuration again so asset, lock and swap switches follow a milestone without mutating relay.configuration", async () => {
+  const ASSET_CAPS = ["assets", "migration-exit", "time-locks", "htlc", "swaps"];
+  const withMilestone = (patch) => {
+    const body = json("network-configuration.answer.json");
+    body.milestone = { ...body.milestone, ...patch };
+    return { text: JSON.stringify(body) };
+  };
+  const before = { file: "network-configuration.answer.json" };
+  const allOn = withMilestone({
+    "seedbed.assets": true,
+    "seedbed.timeLocks": true,
+    "seedbed.htlc": true,
+    "seedbed.swaps": true,
+    "timeLocks.maxEntries": 256,
+    "timeLocks.minEntryWholeUnits": 1,
+    "htlc.minLockBlocks": 10,
+  });
+  const noSwaps = withMilestone({
+    "seedbed.assets": true,
+    "seedbed.timeLocks": true,
+    "seedbed.htlc": true,
+    "seedbed.swaps": false,
+    "timeLocks.maxEntries": 256,
+    "timeLocks.minEntryWholeUnits": 1,
+    "htlc.minLockBlocks": 10,
+  });
+  const { relay, sent } = await connect({
+    "/network/configuration": [before, before, allOn, noSwaps, { file: "network-configuration.other-genesis.answer.json" }],
+    "/finality/configuration": [
+      { file: "finality-configuration.not-enforced.answer.json" },
+      { file: "finality-configuration.answer.json" },
+      { file: "finality-configuration.answer.json" },
+      { file: "finality-configuration.answer.json" },
+    ],
+  });
+
+  const initial = await relay.capabilities();
+  for (const name of [...ASSET_CAPS, "finality"]) {
+    assert.equal(initial.has(name), false, `before milestone: ${name}`);
+  }
+
+  const after = await relay.capabilities();
+  for (const name of [...ASSET_CAPS, "finality"]) {
+    assert.equal(after.has(name), true, `after milestone: ${name}`);
+  }
+  assert.equal(relay.configuration.milestone["seedbed.assets"], undefined, "relay.configuration stays as accepted at connect");
+
+  const partial = await relay.capabilities();
+  for (const name of ["assets", "migration-exit", "time-locks", "htlc", "finality"]) {
+    assert.equal(partial.has(name), true, `partial milestone: ${name}`);
+  }
+  assert.equal(partial.has("swaps"), false, "partial milestone: swaps off");
+
+  await assert.rejects(relay.capabilities(), (error) => error instanceof id.WrongChain);
+  assert.equal(requested(sent, "/network/configuration"), 5);
+});
+
 // ---- the wait loop -------------------------------------------------------------------------------
 
 test("a wait from a known block runs to final, sleeping between two requests and never before the first", async () => {

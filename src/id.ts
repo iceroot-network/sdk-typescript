@@ -40,11 +40,12 @@ import type {
   IdSignedHandle,
   IdSignedOfferHandle,
 } from "./internal/id-bindings.js";
+import { isBytes, wipe } from "./internal/bytes.js";
 import { fromHex, messageBytes, toHex } from "./internal/hex.js";
 import { registerRelaySession, relaySessionHandle } from "./internal/id-handles.js";
 import { connectSettings, Relays, type Answer, type RequestJson } from "./internal/http.js";
 import { defaultTransport, decimal, idProfileHandle, uint, ROOT_ASSET, U16, U32, U8, wire } from "./internal/id-wire.js";
-import { pathNumber } from "./internal/key-args.js";
+import { checkText, pathNumber } from "./internal/key-args.js";
 import { expectedWire, fieldsFromWire, requestWire, signingWire } from "./internal/signin-args.js";
 import { profileFromText, profileOf, type Capabilities, type NetworkProfile, type ProfileSource } from "./profiles.js";
 import type { MessageSignature } from "./messages.js";
@@ -79,6 +80,7 @@ import {
 } from "./id-activity.js";
 
 export * from "./id-errors.js";
+export { PreviewMismatch, WrongToken } from "./tauri/errors.js";
 export * from "./id-activity.js";
 export * from "./id-finality.js";
 export * from "./id-signers.js";
@@ -98,14 +100,14 @@ function hexOf(value: Uint8Array | string, what: string): Hex {
   if (typeof value === "string") {
     return value;
   }
-  if (!(value instanceof Uint8Array)) {
+  if (!isBytes(value)) {
     throw new InvalidArgument(`${what} is hex text or a Uint8Array`);
   }
   return toHex(value);
 }
 
 function bytesOf(value: Uint8Array | string, what: string): Uint8Array {
-  if (value instanceof Uint8Array) {
+  if (isBytes(value)) {
     return value;
   }
   const bytes = typeof value === "string" ? fromHex(value) : undefined;
@@ -214,9 +216,10 @@ export class IdKey {
     let phraseBytes: Uint8Array | undefined;
     let passphraseBytes: Uint8Array | undefined;
     try {
-      if (typeof phrase !== "string" && !(phrase instanceof Uint8Array)) {
+      if (typeof phrase !== "string" && !isBytes(phrase)) {
         throw new InvalidArgument("a recovery phrase is a string or a Uint8Array of UTF-8");
       }
+      checkText(phrase, "phrase");
       const phraseArray = typeof phrase === "string" ? new TextEncoder().encode(phrase) : phrase;
       phraseBytes = phraseArray;
       const account = pathNumber(options.account, "account");
@@ -225,6 +228,7 @@ export class IdKey {
       if (typeof passphrase !== "string") {
         throw new InvalidArgument("a passphrase is a string");
       }
+      checkText(passphrase, "passphrase");
       const passphraseArray = new TextEncoder().encode(passphrase);
       passphraseBytes = passphraseArray;
       const profile = idProfileHandle(source);
@@ -232,24 +236,29 @@ export class IdKey {
         idCall((module) => module.IdKeyHandle.fromPhraseBytes(profile, phraseArray, account, index, passphraseArray)),
       );
     } finally {
-      phraseBytes?.fill(0);
-      passphraseBytes?.fill(0);
+      if (phraseBytes !== undefined) {
+        wipe(phraseBytes);
+      }
+      if (passphraseBytes !== undefined) {
+        wipe(passphraseBytes);
+      }
     }
   }
 
   /**
    * The key of a 32-byte seed. The array is overwritten with zeros once the key is made, whatever
-   * the outcome. A validator's keys are made this way and never from a phrase.
+   * the outcome, so each call needs an array of its own: one that an earlier call has wiped is
+   * refused as `InvalidSeed`. A validator's keys are made this way and never from a phrase.
    */
   static fromSeed(seed: Uint8Array): IdKey {
     try {
-      if (!(seed instanceof Uint8Array)) {
+      if (!isBytes(seed)) {
         throw new InvalidArgument("a seed is a Uint8Array of 32 bytes");
       }
       return IdKey.of(idCall((module) => module.IdKeyHandle.fromSeed(seed)));
     } finally {
-      if (seed instanceof Uint8Array) {
-        seed.fill(0);
+      if (isBytes(seed)) {
+        wipe(seed);
       }
     }
   }
@@ -473,6 +482,7 @@ export const IdMessages = {
    */
   sign(key: IdKey, chain: IdChain, message: string | Uint8Array): MessageSignature {
     const handle = keyOf(key);
+    checkText(message, "message");
     const bytes = messageBytes(message);
     return Object.freeze(parse<MessageSignature>(idCall(() => handle.signMessage(chain.handle, bytes))));
   },
@@ -514,6 +524,7 @@ export const IdSignIn = {
    */
   sign(key: IdKey, chain: IdChain, message: string, signing: SignInSigning): MessageSignature {
     const handle = keyOf(key);
+    checkText(message, "message");
     const args = signingWire(message, signing);
     return Object.freeze(
       parse<MessageSignature>(
@@ -938,7 +949,8 @@ export class IdDraft {
   /**
    * What signing this draft commits to, read back from the unsigned bytes and written with the
    * prefix `hrp`. The first transaction of an account (nonce 1) is read back only with the key
-   * that will sign (`key`); without it that preview is made from the builder's own fields.
+   * that will sign (`key`); without it that preview is made from the builder's own fields. Refuses
+   * with `PreviewMismatch` when the draft cannot be read back from its unsigned bytes.
    */
   preview(hrp: Hrp, key?: IdKey): IdDraftPreview {
     const preview = parse<
@@ -995,7 +1007,7 @@ export class IdTransaction {
    * session accepted the relay's configuration.
    */
   static decode(bytes: Uint8Array | string | IdTransactionView, session?: IdSession): IdTransaction {
-    if (typeof bytes === "object" && bytes !== null && !(bytes instanceof Uint8Array)) {
+    if (typeof bytes === "object" && bytes !== null && !isBytes(bytes)) {
       const metadata = bytes.metadata;
       if (metadata?.witness_status === "sealed") {
         throw new SealedTransaction();
@@ -2111,7 +2123,10 @@ export class IdSession {
     return new IdCall(idCall(() => this.#handle.configuration()));
   }
 
-  /** Reads the answer to {@link IdSession.configuration}; a relay of another chain is refused with `WrongChain`. */
+  /**
+   * Reads the answer to {@link IdSession.configuration}; a relay of another chain is refused with
+   * `WrongChain`, and one whose token is not ROOT with 18 decimals with `WrongToken`.
+   */
   acceptConfiguration(response: IdResponse): IdConfiguration {
     const body = bodyBytes(response.body);
     const status = uint(response.status, U16, "the status");
@@ -2228,7 +2243,7 @@ export class IdRelay {
   readonly #relays: Relays;
   readonly #url: string;
   readonly #session: IdSession;
-  /** The relay's configuration, as accepted. */
+  /** The relay's configuration, as accepted when {@link IdRelay.connect} ran. */
   readonly configuration: IdConfiguration;
 
   readonly #source: ProfileSource;
@@ -2331,17 +2346,19 @@ export class IdRelay {
 
   /**
    * The capabilities of the network as this relay shows them: the profile's, with `assets`,
-   * `migration-exit`, `time-locks`, `htlc` and `swaps` on exactly when the milestone of the relay's
+   * `migration-exit`, `time-locks`, `htlc` and `swaps` on exactly when the relay's current
    * configuration switches each on, and `finality` on exactly when
    * {@link IdRelay.finalityConfiguration} says the milestone values enforce finality.
-   * It is off in the shadow mode and on a network that does not lift the finality fields, and it
-   * is never assumed from anything else. Read from the relay's own answer for now; the answer of a
-   * relay can only hide the capability or show `finalized`, which a client believes the relay about
-   * in any case.
+   * Each call reads `/finality/configuration` and `/network/configuration` again so the switches
+   * follow a milestone without changing {@link IdRelay.configuration}.
+   * `finality` is off in the shadow mode and on a network that does not lift the finality fields,
+   * and it is never assumed from anything else. Read from the relay's own answer for now; the
+   * answer of a relay can only hide the capability or show `finalized`, which a client believes the
+   * relay about in any case.
    */
   async capabilities(): Promise<Capabilities> {
     const finality = wire(await this.finalityConfiguration());
-    const milestone = wire(this.configuration);
+    const milestone = wire(await this.request("networkConfiguration"));
     const profile = idProfileHandle(this.#source);
     const names = idCall((module) =>
       module.idProfileWithFinality(module.idProfileWithMilestone(profile, milestone), finality).capabilities(),

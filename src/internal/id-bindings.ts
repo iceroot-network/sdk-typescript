@@ -4,8 +4,29 @@
 
 import type * as Glue from "#glue-id/web";
 
-import { SdkNotInitialized } from "../errors.js";
+import { IceRootError, SdkNotInitialized, type ErrorDetails } from "../errors.js";
+import { PreviewMismatch, WrongToken } from "../tauri/errors.js";
 import { fromBindingError } from "./bindings.js";
+import { MAX_TEXT, bounded, boundedDetails } from "./error-text.js";
+
+type IdSharedErrorClass = new (message: string, details: ErrorDetails) => IceRootError;
+
+const ID_SHARED_ERRORS: ReadonlyMap<string, IdSharedErrorClass> = new Map<string, IdSharedErrorClass>([
+  ["WrongToken", WrongToken],
+  ["PreviewMismatch", PreviewMismatch],
+]);
+
+function fromIdBindingError(error: unknown): unknown {
+  if (error instanceof Error && !(error instanceof IceRootError)) {
+    const raw: unknown = (error as Error & { details?: unknown }).details;
+    const Class = raw !== undefined ? ID_SHARED_ERRORS.get(error.name) : undefined;
+    if (Class !== undefined) {
+      const details: Record<string, unknown> = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {};
+      return new Class(bounded(error.message, MAX_TEXT), boundedDetails(details));
+    }
+  }
+  return fromBindingError(error);
+}
 
 /** The functions and classes of the module, without the loader functions. */
 export type IdBindings = Omit<typeof Glue, "default" | "initSync">;
@@ -77,7 +98,7 @@ export function idCall<T>(f: (bindings: IdBindings) => T): T {
   try {
     return f(module);
   } catch (error) {
-    throw fromBindingError(error);
+    throw fromIdBindingError(error);
   } finally {
     module.wipeStack();
   }

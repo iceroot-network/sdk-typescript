@@ -247,6 +247,45 @@ test("a paged list is read page after page until it ends", async () => {
   assert.equal(pages.length, 2);
   assert.equal(pages[0].next_offset, 1);
   assert.deepEqual(sent.map((request) => [JSON.parse(request.body).offset, JSON.parse(request.body).limit]), [[0, 1], [1, 1]]);
+  assert.deepEqual(sent.map((request) => JSON.parse(request.body).max_block), [undefined, pages[0].block_identifier.index]);
+});
+
+test("later pages keep the first block and any tighter bounds", async () => {
+  const { transport } = indexerTransport(BASIC);
+  const indexer = await id.IdIndexer.connect(pinned(), BASE, { transport });
+  const block = { index: 12, hash: "12".repeat(32) };
+  const validator = { name: "exampleval" };
+  const address = json("indexer-account-received.answer.json").rows[0].address;
+  for (const [operation, args, bound] of [
+    ["accountReceived", { address }, { maxBlock: block.index }],
+    ["searchTransactions", { account: address, minBlock: 2 }, { maxBlock: block.index }],
+    ["searchMissedSlots", { validator, maxBlock: 20n }, { maxBlock: block.index }],
+    ["searchVotes", { maxBlock: "9" }, { maxBlock: "9" }],
+    ["validatorTerms", { validator }, { block }],
+    ["validatorSharing", { validator, windowDays: 30 }, { block }],
+    ["validatorDeclarations", { validator, block: {} }, { block }],
+    ["validatorSnapshot", { block: { index: 12 } }, {}],
+    ["validatorRounds", { validator, maxRound: 7 }, {}],
+  ]) {
+    const sent = [];
+    indexer.request = async (name, query) => {
+      assert.equal(name, operation);
+      sent.push(query);
+      const stamp = sent.length === 1 ? block : { index: 15, hash: "15".repeat(32) };
+      return { block_identifier: stamp, total_count: 3, next_offset: sent.length < 3 ? sent.length : undefined };
+    };
+    const first = Object.freeze({ ...args, page: { limit: 1 } });
+    await collect(indexer.pages(operation, first));
+    assert.deepEqual(sent, [first, ...[1, 2].map((offset) => ({ ...args, ...bound, page: { offset, limit: 1 } }))], operation);
+  }
+});
+
+test("an empty first page ends the read", async () => {
+  const empty = { ...json("indexer-search-blocks.answer.json"), blocks: [], total_count: 0 };
+  const { transport, sent } = indexerTransport({ ...BASIC, "/search/blocks": { text: JSON.stringify(empty) } });
+  const indexer = await id.IdIndexer.connect(pinned(), BASE, { transport });
+  assert.deepEqual(await collect(indexer.pages("searchBlocks")), [empty]);
+  assert.equal(sent.filter(({ path }) => path === "/search/blocks").length, 1);
 });
 
 test("the indexer's height is judged from its status, which is read again once when it is behind", async () => {
@@ -640,11 +679,12 @@ test("the snapshot of the indexer's pages is the text the vote library deseriali
   // The two pages are the recorded answer cut at the validator boundary (a plain list edit).
   const first = { ...both, validators: both.validators.slice(0, 1), next_offset: 1 };
   const second = { ...both, validators: both.validators.slice(1) };
-  const { transport } = indexerTransport({ ...BASIC, "/validator/snapshot": [{ text: JSON.stringify(first) }, { text: JSON.stringify(second) }] });
+  const { transport, sent } = indexerTransport({ ...BASIC, "/validator/snapshot": [{ text: JSON.stringify(first) }, { text: JSON.stringify(second) }] });
   const indexer = await id.IdIndexer.connect(pinned(), BASE, { transport });
   const pages = [];
   for await (const page of indexer.pages("validatorSnapshot", { page: { offset: 0, limit: 1 } })) pages.push(page);
   assert.equal(pages.length, 2);
+  assert.deepEqual(JSON.parse(sent.at(-1).body).block_identifier, first.block_identifier);
   const text = id.voteSnapshotFromIndexer(pages);
   const snapshot = vote.VoteSnapshot.deserialize(text);
   vote.VoteSnapshot.validate(snapshot);
@@ -722,7 +762,7 @@ async function rosterClients(api, profile, edit = () => {}) {
   });
   const indexer = await api.IdIndexer.connect(profile, BASE, { transport });
   const relay = await api.IdRelay.connect(profile, BASE, { transport });
-  return { indexer, relay, sent, tip };
+  return { indexer, relay, sent, tip, transport };
 }
 
 for (const [build, core, api, votes] of [["Node", sdk, id, vote], ["web", webSdk, webId, webVote]]) {
@@ -825,6 +865,68 @@ for (const [build, core, api, votes] of [["Node", sdk, id, vote], ["web", webSdk
     }
   });
 
+  test(`${build} voteSnapshot reads at most 100 pages of the validator list and of the snapshot`, async () => {
+    const profile = await initProfile();
+    const base = json("validator.answer.json").validator;
+    // Both servers list the same `many` validators: one a page on the routes in `single`, else all on one page or two.
+    const read = async (many, single) => {
+      const lists = {};
+      const { transport } = await rosterClients(api, profile, ({ tip, leader, incumbent, first, listPages }) => {
+        const all = [leader, incumbent];
+        for (let at = 0; all.length < many; at++) {
+          all.push({
+            ...leader,
+            name: `v${[...String(at).padStart(3, "0")].map((digit) => "abcdefghij"[digit]).join("")}`,
+            address: api.IdAddress.text("tice", new Uint8Array(32).fill(at + 1)),
+            status: "resigned_permanent",
+            rank: undefined,
+            seated: false,
+          });
+        }
+        lists["/validator/snapshot"] = { ...first, validators: all.toSorted((a, b) => (a.name < b.name ? -1 : 1)) };
+        lists["/validator/list"] = {
+          ...listPages[0],
+          validators: all.map((one) => relayValidatorEntry(one, base, tip.metadata.round, undefined)),
+        };
+      });
+      const reads = { "/validator/list": 0, "/validator/snapshot": 0 };
+      const paged = async (url, init) => {
+        const path = new URL(url).pathname.slice("/api".length);
+        if (!(path in lists)) return transport(url, init);
+        reads[path]++;
+        const { offset = 0, limit = 100 } = JSON.parse(init.body);
+        const end = Math.min(many, offset + (single.includes(path) ? 1 : limit));
+        return new Response(JSON.stringify({
+          ...lists[path],
+          validators: lists[path].validators.slice(offset, end),
+          total_count: many,
+          next_offset: end < many ? end : undefined,
+        }));
+      };
+      const relay = await api.IdRelay.connect(profile, BASE, { transport: paged, rateLimit: false });
+      const indexer = await api.IdIndexer.connect(profile, BASE, { transport: paged, rateLimit: false });
+      return { reads, answer: indexer.voteSnapshot(relay) };
+    };
+
+    const whole = await read(100, ["/validator/list", "/validator/snapshot"]);
+    assert.equal(votes.VoteSnapshot.deserialize(await whole.answer).records.length, 100);
+    assert.deepEqual(whole.reads, { "/validator/list": 100, "/validator/snapshot": 100 });
+
+    // One page more is refused without asking for it.
+    for (const [path, reads] of [
+      ["/validator/list", { "/validator/list": 100, "/validator/snapshot": 0 }],
+      ["/validator/snapshot", { "/validator/list": 2, "/validator/snapshot": 100 }],
+    ]) {
+      const long = await read(101, [path]);
+      await assert.rejects(long.answer, (error) => {
+        assert.ok(error instanceof api.SnapshotPages, String(error));
+        assert.deepEqual({ ...error.details }, { problem: "incomplete", held: 100, total: 101 });
+        return true;
+      });
+      assert.deepEqual(long.reads, reads);
+    }
+  });
+
   test(`${build} accepts the next round's roster at a tip that ends its round`, async () => {
     const profile = await initProfile();
     const { indexer, relay, sent, tip } = await rosterClients(api, profile, ({ tip: status, roster }) => {
@@ -884,11 +986,13 @@ test("the codes of the indexer map to their classes, and a code this wrapper doe
   for (const Class of classes) {
     assert.ok(new Class("x") instanceof sdk.IceRootError);
   }
-  // The original eighteen classes and the two errors for signed history input.
+  // The original eighteen classes, the two errors for signed history input, and the two shared with the Tauri entry.
   const own = Object.keys(id).filter((name) => typeof id[name] === "function" && id[name].prototype instanceof sdk.IceRootError);
   assert.deepEqual(own.filter((name) => name === "InvalidHistoryBytes" || name === "SealedTransaction").sort(),
     ["InvalidHistoryBytes", "SealedTransaction"]);
-  assert.equal(own.length, 20, own.join(", "));
+  assert.deepEqual(own.filter((name) => name === "PreviewMismatch" || name === "WrongToken").sort(),
+    ["PreviewMismatch", "WrongToken"]);
+  assert.equal(own.length, 22, own.join(", "));
 });
 
 test("a search sends the original bytes until this indexer advertises history v1", async () => {

@@ -24,7 +24,7 @@ Register `tauri-plugin-iceroot` in `src-tauri/src/lib.rs` (granting `iceroot:def
 
 ## 2. Draft, sign and submit natively with `IdWallet`
 
-`IdWallet` keeps ML-DSA-65 keys, drafts and signed transactions in Rust behind opaque numbers, and needs neither WebAssembly nor `'wasm-unsafe-eval'`. Open a checked link (`IdWallet.linkOpen`), unlock or derive a key (`IdWallet.keyUnlock` / `IdWallet.keyFromPhrase`), draft a transaction (`IdWallet.draftTransfer`), show the draft's `preview` to the holder, then sign once and submit:
+`IdWallet` keeps ML-DSA-65 keys, drafts and signed transactions in Rust behind opaque numbers, and needs neither WebAssembly nor `'wasm-unsafe-eval'`. Open a checked link (`IdWallet.linkOpen`), unlock or derive a key (`IdWallet.keyUnlock` / `IdWallet.keyFromPhrase`), draft a transaction (`IdWallet.draftTransfer`), show the draft's `preview` to the holder, then sign once and submit. The sample below requires `tauri-plugin-iceroot` from `sdk-rust` commit `2bc6a610` or later, which sets `details.maybeSent: true` on every error where the relay may have received the transaction and omits it on clear refusals and pre-submit recheck failures:
 
 <!-- sample: verified 0.1.0 -->
 ```ts
@@ -41,16 +41,15 @@ export type SendOutcome =
 const UNKNOWN = "No clear answer: the node may have received the transfer. Press again to send the same one. It is applied only once.";
 const CHECK_ACTIVITY = "The transfer may have reached the node. Look at the account's activity before you send again.";
 
-/** Whether the plugin's error clearly says the relay did not take the transaction. */
+/**
+ * Whether the plugin's error clearly says the relay did not take the transaction.
+ *
+ * Requires `tauri-plugin-iceroot` from `sdk-rust` commit `2bc6a610` or later, which marks every
+ * outcome where a send may have reached the relay with `details.maybeSent === true` and leaves it
+ * out on clear refusals and pre-submit recheck failures on a first send.
+ */
 function notTaken(error: unknown): boolean {
-  if (!(error instanceof IceRootError) || error.details["maybeSent"] === true) return false;
-  if (error.code === "NotSent" || error.code === "RateLimited" || error.code === "WrongChain" || error.code === "WrongToken") {
-    return true;
-  }
-  if (error.code !== "Node") return false;
-  const status = error.details["status"];
-  const nodeCode = error.details["code"];
-  return (typeof status === "number" && status >= 400 && status < 500) || nodeCode === 4000 || nodeCode === 5003;
+  return error instanceof IceRootError && error.details["maybeSent"] !== true;
 }
 
 /**
@@ -61,6 +60,9 @@ function notTaken(error: unknown): boolean {
  * `broadcast` is `false`), and spends the signed handle. After an unclear answer, this keeps the
  * held handle so the next press resends only the same transfer. A real wallet also records `id`
  * before sending, because locking the wallet or closing the window drops held handles.
+ *
+ * After `not-sent` or `check-activity` the draft is spent, because `IdWallet.sign` consumes it:
+ * make a new draft and show its preview before the next press.
  */
 export function createTransferSender() {
   let held: IdWalletSigned | null = null;
@@ -103,9 +105,10 @@ export function createTransferSender() {
         }
         if (
           error instanceof IceRootError &&
-          error.code === "BadResponse" &&
-          error.details["maybeSent"] === true &&
-          typeof error.details["reason"] === "string"
+          ((error.code === "BadResponse" &&
+            error.details["maybeSent"] === true &&
+            typeof error.details["reason"] === "string") ||
+            (again && error.code === "NotSent"))
         ) {
           const id = held?.id ?? "";
           open = false;
@@ -129,6 +132,8 @@ export function createTransferSender() {
   };
 }
 ```
+
+After `not-sent` or `check-activity`, the draft is spent because the plugin consumes it on `IdWallet.sign`: make a new draft and show its preview before sending again.
 
 ## 3. Optional: read the node API in the webview through Rust
 
@@ -168,3 +173,16 @@ macOS 11 and iOS 15 may predate `'wasm-unsafe-eval'`; on those systems use the n
 ## 5. Keep the phrase and keys in the plugin
 
 Use the plugin's keystore and `IdWallet.keyUnlock` so the recovery phrase and ML-DSA-65 keys stay in Rust and never enter JavaScript memory. See the [keystore page](../keystore.md) and the [wallet draft table](../id.md#wallet-draft-methods) for the plugin's calls.
+
+## Errors
+
+The plugin's own wallet errors are `IceRootError` subclasses exported by `@iceroot-network/sdk/tauri` (in addition to the common error classes from the root entry):
+
+| Code / Class | Raised for | Details |
+|---|---|---|
+| `NotSent` | The relay refused the signed transaction on a first send, so nothing was sent; the plugin keeps the signed handle | `reason` (the node's refusal or excess code), optional `refusal` |
+| `WrongToken` | The relay's configuration reports a token other than ROOT with 18 decimals (also exported by `@iceroot-network/sdk/id`) | `maybeSent: true` on a retry recheck after an earlier send without a verdict |
+| `ChainNotPinned` | The link's profile does not pin both a chain id and a genesis hash | none |
+| `PreviewMismatch` | A draft, offer or name authorization could not be read back from its bytes or no longer matches its preview (also exported by `@iceroot-network/sdk/id`) | none |
+| `NonceExhausted` | The account has reached the maximum nonce and has no next nonce left | none |
+| `AlreadyShown` | The words of a held recovery phrase were already shown once | none |

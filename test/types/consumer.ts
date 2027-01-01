@@ -151,6 +151,10 @@ export async function idFormatsExample(phrase: string, network: string, transpor
     if (error instanceof idFormats.NodeError) {
       return error.code;
     }
+    if (error instanceof idFormats.WrongToken || error instanceof idFormats.PreviewMismatch) {
+      const base: IceRootError = error;
+      return base.code;
+    }
     if (error instanceof InvalidAddress) {
       const problem: "checksum" | "length" | "wrong-network" | "format" = error.reason;
       return problem;

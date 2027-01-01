@@ -28,8 +28,9 @@ export function App({ session }: { session: Session }) {
 
   const storage = session.pinSaved ? null : (
     <p className="notice" role="status">
-      This browser blocks site storage, so the chain's identity (a public value) is not kept for your next visit. This
-      visit is held to the chain it connected to; allow storage for this site to keep that check across visits.
+      This browser blocks site storage, so the chain's identity (a public value) and any open transfer without a clear
+      answer are not kept across reloads. This visit is held to the chain it connected to; allow storage for this site
+      to keep them across visits.
     </p>
   );
 
@@ -37,7 +38,7 @@ export function App({ session }: { session: Session }) {
     return (
       <main>
         <h1>IceRoot example wallet</h1>
-        <p className="notice">Devnet only. This wallet keeps the key in memory while it is open and nothing else.</p>
+        <p className="notice">Devnet only. This wallet keeps the key in memory while it is open and stores no key, recovery phrase or password.</p>
         {storage}
         <section>
           <h2>Create</h2>

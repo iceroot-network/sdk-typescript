@@ -10,7 +10,10 @@
 
 import { IceRootError, type ErrorDetails } from "./errors.js";
 
-/** A seed is not 32 bytes. `details.actual` is the length it had. */
+/**
+ * A seed is not 32 bytes (`details.actual` is the length it had), or it is zero bytes only, as an
+ * array is once a call has wiped it (`details.reason` is `wiped`).
+ */
 export class InvalidSeed extends IceRootError {
   constructor(message: string, details: ErrorDetails = {}) {
     super("InvalidSeed", message, details);

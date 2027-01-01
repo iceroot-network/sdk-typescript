@@ -46,6 +46,7 @@ export type { MessageSignature, SignedMessage } from "../messages.js";
 export type { SignInExpectations, SignInFields, SignInRequest, SignInSigning } from "../signin.js";
 
 export * from "../errors.js";
+export * from "./errors.js";
 export type * from "../types.js";
 export type * from "../client.js";
 
