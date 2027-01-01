@@ -780,7 +780,7 @@ class Collected {
       this.#chunks.length = 0;
       return false;
     }
-    this.#chunks.push(chunk);
+    this.#chunks.push(new Uint8Array(chunk));
     return true;
   }
 
