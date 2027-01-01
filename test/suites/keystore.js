@@ -212,6 +212,22 @@ export default function suite(test, env) {
     assert.equal(weak.details.param, "memory");
   });
 
+  test("new phrases and passwords require complete characters and an old password still opens the keystore", async () => {
+    const stored = await keystore.encrypt(PHRASE_24, "old\ufffd", LOW);
+    for (const half of ["\ud800", "\udfff"]) {
+      const phrase = new TextEncoder().encode(PHRASE_24);
+      assert.ok((await refusal(() => keystore.encrypt(phrase, half, LOW))) instanceof sdk.InvalidArgument);
+      assert.ok(wiped(phrase));
+      assert.ok((await refusal(() => keystore.encrypt(PHRASE_24 + half, "pw", LOW))) instanceof sdk.InvalidArgument);
+      assert.ok((await refusal(() => keystore.changePassword(stored, "old\ufffd", half, LOW))) instanceof sdk.InvalidArgument);
+    }
+    const old = "old\ud800";
+    assert.equal(text((await keystore.decrypt(stored, old)).phrase), PHRASE_24);
+    const kept = await keystore.reencrypt(stored, old, LOW);
+    const changed = await keystore.changePassword(kept, old, "new🔑", LOW);
+    assert.equal(text((await keystore.decrypt(changed, "new🔑")).phrase), PHRASE_24);
+  });
+
   test("a password change and a re-encryption keep to a lowered memory ceiling", async () => {
     const encoder = new TextEncoder();
     const ceiling = { maxMemoryKib: 19_456 };

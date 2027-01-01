@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { IceRootError, IdWallet, InvalidArgument, KeyReleased, NodeUnavailable, NotSent, capabilitiesOf, profiles } from "../../dist/tauri/index.js";
+import * as keystore from "../../dist/tauri/keystore.js";
 
 test("the wallet routes every draft and signature through the native plugin", async () => {
   const calls = [];
@@ -65,6 +66,35 @@ test("a burn of ROOT by asset name goes through the ROOT burn command, a native 
       ["id_draft_burn", { link: 1, key: 2, amount: "7", memo: "memo" }],
       ["id_draft_burn_asset", { link: 1, key: 2, asset, amount: "8", memo: undefined }],
     ]);
+  } finally {
+    globalThis.__TAURI_INTERNALS__ = original;
+  }
+});
+
+test("Tauri requires complete characters for new secrets and keeps the old password bytes", async () => {
+  const original = globalThis.__TAURI_INTERNALS__;
+  const passwords = [];
+  globalThis.__TAURI_INTERNALS__ = {
+    async invoke(command, args) {
+      passwords.push(args.password?.slice() ?? args.oldPassword?.slice());
+      return command.endsWith("keystore_decrypt") ? [1] : "01";
+    },
+  };
+  try {
+    const stored = new Uint8Array([1]);
+    const phrase = new Uint8Array([1]);
+    const old = "old\ud800";
+    await assert.rejects(IdWallet.keyFromPhrase("saved", old), InvalidArgument);
+    await assert.rejects(keystore.encrypt(old, "pw", "web"), InvalidArgument);
+    await assert.rejects(keystore.encrypt(phrase, old, "web"), InvalidArgument);
+    assert.equal(phrase[0], 0);
+    await assert.rejects(keystore.changePassword(stored, "pw", "\udfff", "web"), InvalidArgument);
+    assert.deepEqual(passwords, []);
+    await IdWallet.keyUnlock("saved", stored, old);
+    await keystore.decrypt(stored, old);
+    await keystore.reencrypt(stored, old, "web");
+    await keystore.changePassword(stored, old, "new🔑", "web");
+    assert.deepEqual(passwords, Array(4).fill([...new TextEncoder().encode("old\ufffd")]));
   } finally {
     globalThis.__TAURI_INTERNALS__ = original;
   }

@@ -247,6 +247,45 @@ test("a paged list is read page after page until it ends", async () => {
   assert.equal(pages.length, 2);
   assert.equal(pages[0].next_offset, 1);
   assert.deepEqual(sent.map((request) => [JSON.parse(request.body).offset, JSON.parse(request.body).limit]), [[0, 1], [1, 1]]);
+  assert.deepEqual(sent.map((request) => JSON.parse(request.body).max_block), [undefined, pages[0].block_identifier.index]);
+});
+
+test("later pages keep the first block and any tighter bounds", async () => {
+  const { transport } = indexerTransport(BASIC);
+  const indexer = await id.IdIndexer.connect(pinned(), BASE, { transport });
+  const block = { index: 12, hash: "12".repeat(32) };
+  const validator = { name: "exampleval" };
+  const address = json("indexer-account-received.answer.json").rows[0].address;
+  for (const [operation, args, bound] of [
+    ["accountReceived", { address }, { maxBlock: block.index }],
+    ["searchTransactions", { account: address, minBlock: 2 }, { maxBlock: block.index }],
+    ["searchMissedSlots", { validator, maxBlock: 20n }, { maxBlock: block.index }],
+    ["searchVotes", { maxBlock: "9" }, { maxBlock: "9" }],
+    ["validatorTerms", { validator }, { block }],
+    ["validatorSharing", { validator, windowDays: 30 }, { block }],
+    ["validatorDeclarations", { validator, block: {} }, { block }],
+    ["validatorSnapshot", { block: { index: 12 } }, {}],
+    ["validatorRounds", { validator, maxRound: 7 }, {}],
+  ]) {
+    const sent = [];
+    indexer.request = async (name, query) => {
+      assert.equal(name, operation);
+      sent.push(query);
+      const stamp = sent.length === 1 ? block : { index: 15, hash: "15".repeat(32) };
+      return { block_identifier: stamp, total_count: 3, next_offset: sent.length < 3 ? sent.length : undefined };
+    };
+    const first = Object.freeze({ ...args, page: { limit: 1 } });
+    await collect(indexer.pages(operation, first));
+    assert.deepEqual(sent, [first, ...[1, 2].map((offset) => ({ ...args, ...bound, page: { offset, limit: 1 } }))], operation);
+  }
+});
+
+test("an empty first page ends the read", async () => {
+  const empty = { ...json("indexer-search-blocks.answer.json"), blocks: [], total_count: 0 };
+  const { transport, sent } = indexerTransport({ ...BASIC, "/search/blocks": { text: JSON.stringify(empty) } });
+  const indexer = await id.IdIndexer.connect(pinned(), BASE, { transport });
+  assert.deepEqual(await collect(indexer.pages("searchBlocks")), [empty]);
+  assert.equal(sent.filter(({ path }) => path === "/search/blocks").length, 1);
 });
 
 test("the indexer's height is judged from its status, which is read again once when it is behind", async () => {
@@ -640,11 +679,12 @@ test("the snapshot of the indexer's pages is the text the vote library deseriali
   // The two pages are the recorded answer cut at the validator boundary (a plain list edit).
   const first = { ...both, validators: both.validators.slice(0, 1), next_offset: 1 };
   const second = { ...both, validators: both.validators.slice(1) };
-  const { transport } = indexerTransport({ ...BASIC, "/validator/snapshot": [{ text: JSON.stringify(first) }, { text: JSON.stringify(second) }] });
+  const { transport, sent } = indexerTransport({ ...BASIC, "/validator/snapshot": [{ text: JSON.stringify(first) }, { text: JSON.stringify(second) }] });
   const indexer = await id.IdIndexer.connect(pinned(), BASE, { transport });
   const pages = [];
   for await (const page of indexer.pages("validatorSnapshot", { page: { offset: 0, limit: 1 } })) pages.push(page);
   assert.equal(pages.length, 2);
+  assert.deepEqual(JSON.parse(sent.at(-1).body).block_identifier, first.block_identifier);
   const text = id.voteSnapshotFromIndexer(pages);
   const snapshot = vote.VoteSnapshot.deserialize(text);
   vote.VoteSnapshot.validate(snapshot);

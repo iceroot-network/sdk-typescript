@@ -14,6 +14,7 @@
  */
 
 import { BadResponse } from "./errors.js";
+import { boundedDetails } from "./internal/error-text.js";
 import type { Hex } from "./types.js";
 
 /** The id of ROOT: 64 zeros. */
@@ -216,7 +217,8 @@ export interface IdOfferSummaryOfSwap {
 type Fields = Readonly<Record<string, unknown>>;
 
 function fail(what: string): never {
-  throw new BadResponse(`${what} does not have the shape of its type`);
+  const detail = `${what} does not have the shape of its type`;
+  throw new BadResponse("the transaction does not have the expected shape", boundedDetails({ detail }));
 }
 
 function record(value: unknown, what: string): Fields {

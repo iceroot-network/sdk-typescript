@@ -59,6 +59,8 @@ const check = Mnemonic.check(userInput);  // { ok, words, reason?, position? }, 
 
 New accounts come from 24-word phrases; imports accept 18, 21 or 24 words. The keys made from a phrase are the chain's own: [the ID page](id.md). A phrase is stored only encrypted: [the keystore](keystore.md).
 
+The SDK refuses unpaired surrogates in recovery phrases used for keys or encryption, passphrases, new keystore passwords and messages to sign, but still accepts an existing keystore's password when opening it or changing the password.
+
 ## Errors
 
 Every SDK error is an `IceRootError` with a stable `code`, a readable `message` and structured `details`. Subclasses exist for `instanceof` checks. The codes are part of the API.
