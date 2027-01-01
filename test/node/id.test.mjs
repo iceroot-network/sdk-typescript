@@ -83,6 +83,35 @@ test("the same checks in the browser build run as a second module instance", asy
   assert.equal(report.ok, true);
 });
 
+for (const [build, core, api] of [["Node", sdk, id], ["web", webSdk, webId]]) {
+  test(`${build} keys and signatures require complete characters`, async () => {
+    if (api === webId) {
+      await core.init(readFileSync(join(dist, "web", "iceroot_sdk_bg.wasm")));
+      await api.initId(readFileSync(join(dist, "web", "iceroot_sdk_id_bg.wasm")));
+    }
+    const profile = core.profiles.idDevnet();
+    const chain = api.IdChain.load(profile, JSON.parse(files().native).network);
+    const words = text("devnet-fixtures/devnet-phrase.txt").trim();
+    const key = api.IdKey.fromPhrase(words, profile, { passphrase: "🔑" });
+    try {
+      for (const half of ["\ud800", "\udfff"]) {
+        assert.throws(() => api.IdKey.fromPhrase(words + half, profile), core.InvalidArgument);
+        const bytes = new TextEncoder().encode(words);
+        assert.throws(
+          () => api.IdKey.fromPhrase(bytes, profile, { passphrase: half }),
+          (error) => error instanceof core.InvalidArgument && error.message.includes("U+FFFD"),
+        );
+        assert.ok(bytes.every((byte) => byte === 0));
+        assert.throws(() => api.IdMessages.sign(key, chain, half), core.InvalidArgument);
+        assert.throws(() => api.IdSignIn.sign(key, chain, half, { origin: "https://example.org", now: new Date() }), core.InvalidArgument);
+      }
+      assert.ok(api.IdMessages.sign(key, chain, "🔑").signature);
+    } finally {
+      key.release();
+    }
+  });
+}
+
 function assetTransferVector() {
   // ac-bodies:725 in the frozen core's vectors/ac/ac-bodies.jsonl.
   const vector = JSON.parse(text("asset-transfer.json"));
@@ -370,6 +399,16 @@ test("the fee schedule is read from the configuration and from the next block's 
   assert.equal(id.FeeSchedule.fromValues(JSON.stringify(fromFees)).floor("transfer", 5426, 1), expected);
   // A configuration without the fee values gives no schedule.
   assert.throws(() => id.FeeSchedule.fromConfiguration(json("network-configuration.answer.json")), (error) => error.code === "FeeUnavailable");
+});
+
+test("fee schedules keep the decoder's reason in the details", () => {
+  const text = JSON.stringify("unexpected-value");
+  for (const read of [id.FeeSchedule.fromConfiguration, id.FeeSchedule.fromNextBlockFees]) {
+    assert.throws(
+      () => read(text),
+      (error) => error.code === "InvalidArgument" && !error.message.includes("unexpected-value") && error.details.detail.includes("unexpected-value"),
+    );
+  }
 });
 
 test("a relay is asked its network and its configuration, then serves the routes", async () => {

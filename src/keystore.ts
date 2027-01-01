@@ -28,6 +28,7 @@ import "./init.js";
 import { InvalidArgument } from "./errors.js";
 import { call, parse } from "./internal/bindings.js";
 import { isBytes, wipe } from "./internal/bytes.js";
+import { checkText } from "./internal/key-args.js";
 import { memoryLimit, paramsWire } from "./internal/keystore-args.js";
 
 export * from "./keystore-errors.js";
@@ -118,6 +119,8 @@ export interface DecryptOptions {
  */
 export function encrypt(phrase: string | Uint8Array, password: string | Uint8Array, params: Preset | KeystoreParams): Uint8Array {
   return withSecrets([phrase, password], ([phraseBytes, passwordBytes]) => {
+    checkText(phrase, "phrase");
+    checkText(password, "password");
     const wire = paramsWire(params);
     return call((module) => module.keystoreEncrypt(phraseBytes, passwordBytes, wire));
   });
@@ -166,6 +169,7 @@ export function changePassword(
   options: DecryptOptions = {},
 ): Uint8Array {
   return withSecrets([oldPassword, newPassword], ([oldBytes, newBytes]) => {
+    checkText(newPassword, "password");
     const bytes = keystoreBytes(keystore);
     const wire = paramsWire(params);
     const limit = memoryLimit(options);

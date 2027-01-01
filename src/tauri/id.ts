@@ -13,7 +13,7 @@ import type {
   NameAuthorizationFields,
 } from "../id.js";
 import { decimal, ROOT_ASSET, U32, U8, uint, wire } from "../internal/id-wire.js";
-import { pathNumber } from "../internal/key-args.js";
+import { checkText, pathNumber } from "../internal/key-args.js";
 import type { KeystoreData } from "../keystore.js";
 import { invoke, withSecrets } from "./invoke.js";
 import { keystoreHex } from "./keys.js";
@@ -86,9 +86,10 @@ const submitting = new Map<number, Promise<{ readonly id: string; readonly broad
 export const IdWallet = {
   /** Derives a held key from a recovery phrase for `profile` (a profile object, or a saved profile id). */
   keyFromPhrase(profile: TauriProfileSource, phrase: string | Uint8Array, path: KeyPath = {}): Promise<IdWalletKey> {
-    return withSecrets([phrase], "a recovery phrase", ([bytes]) =>
-      invoke("id_key_from_phrase", { profile: profileJson(profile), phrase: bytes, ...keyPath(path) }),
-    );
+    return withSecrets([phrase], "a recovery phrase", ([bytes]) => {
+      checkText(phrase, "phrase");
+      return invoke("id_key_from_phrase", { profile: profileJson(profile), phrase: bytes, ...keyPath(path) });
+    });
   },
 
   /** Opens a keystore and derives a held key for `profile` (a profile object, or a saved profile id). */

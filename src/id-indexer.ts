@@ -1134,14 +1134,33 @@ export class IdIndexer {
    * Every page of a paged `operation`, one request at a time as the iteration goes, starting at the
    * `page` of `args` (the first page without one). A list that ends is the end of the iteration;
    * the paging of the node that cannot reach the rest is the `InvalidRequest` of {@link nextPage}.
+   * Later pages stay at the first answer's block or an earlier bound. Only `validatorRounds`
+   * takes no block bound, so its rows can repeat as new rounds arrive.
    */
   async *pages<K extends IndexerPagedOperation>(
     operation: K,
     args?: IndexerOperations[K]["args"],
   ): AsyncGenerator<IndexerOperations[K]["answer"], void, undefined> {
     let current: IndexerOperations[K]["args"] = args ?? ({} as IndexerOperations[K]["args"]);
+    let answer = await this.request(operation, current);
+    if (answer.next_offset !== undefined && operation !== "validatorRounds") {
+      const { index, hash } = answer.block_identifier;
+      if (
+        operation === "validatorTerms" || operation === "validatorSharing" ||
+        operation === "validatorDeclarations" || operation === "validatorSnapshot"
+      ) {
+        const block = "block" in current ? current.block : undefined;
+        if (block?.index === undefined && block?.hash === undefined) {
+          current = { ...current, block: { index, hash } };
+        }
+      } else {
+        const max = "maxBlock" in current ? current.maxBlock : undefined;
+        if (max === undefined || max === null || BigInt(max) > index) {
+          current = { ...current, maxBlock: index };
+        }
+      }
+    }
     for (;;) {
-      const answer = await this.request(operation, current);
       yield answer;
       const asked = (current as IdPageArgument).page;
       const next = nextPage(answer, asked);
@@ -1149,6 +1168,7 @@ export class IdIndexer {
         return;
       }
       current = { ...current, page: next };
+      answer = await this.request(operation, current);
     }
   }
 

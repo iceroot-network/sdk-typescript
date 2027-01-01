@@ -419,6 +419,8 @@ for (;;) {
 
 A validator's declaration is a memo of the form `iceroot:decl:v1 operator=... host=... country=...`. `IdDeclaration.parse(memo)` reads it (a memo that breaks the grammar is `InvalidDeclaration`, and exists in history without applying), `IdDeclaration.build({ operator, host, country })` writes one with every value escaped, and `IdDeclaration.escape(text)` makes any text a validator chose safe to show. `nameFacts(answer, blockTimeSeconds)` turns a `name` answer of a relay into the facts a display shows beside a name, counted in blocks (and in seconds when the block time is given). `nextPage(answer, asked)` is the page after a paged answer, or `null` (an omitted `offset` in `asked` defaults to `0` and an omitted `limit` to `100`).
 
+`IdIndexer.pages` holds later pages to the first answer's block. If you use `nextPage` yourself, set `maxBlock` to the first answer's `block_identifier.index` for searches and `accountReceived` (keep any lower limit), or set `block` to its `block_identifier` for `validatorTerms`, `validatorSharing`, `validatorDeclarations` and `validatorSnapshot`. The `validatorRounds` route takes no block bound, so rows can repeat as new rounds arrive.
+
 `accountReceived` accepts the known row kinds `issue`, `transfer`, `donation`, `reward`, `asset_create`, `time_lock_claim`, `htlc_claim`, `htlc_refund` and `swap` in its `kinds` filter; decoded rows keep any kind a later release adds as a string. `indexer.status.release` carries the indexer's build stamp when present, `validatorSnapshot` records keep optional `resignation` details, and `validatorRounds` entries carry optional `within_cutoff`, `ranking_rank` and `consensus_key_id`.
 
 ## Errors
