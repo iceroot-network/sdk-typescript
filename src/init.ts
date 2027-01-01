@@ -38,7 +38,9 @@ export function init(source?: WasmSource): Promise<void> {
   }
   pending ??= loadModule(source).then(
     (bindings) => {
-      setBindings(bindings);
+      if (!isReady()) {
+        setBindings(bindings);
+      }
     },
     (error: unknown) => {
       pending = undefined;
@@ -62,6 +64,7 @@ export function initSync(module: WasmModuleBytes): void {
   }
   try {
     setBindings(loadModuleSync(module));
+    pending = undefined;
   } catch (error) {
     throw new WasmLoadFailed(`the WebAssembly module could not be loaded: ${describe(error)}`, error);
   }

@@ -41,7 +41,9 @@ export function initId(source?: WasmSource): Promise<void> {
   }
   pending ??= loadIdModule(source).then(
     (bindings) => {
-      setIdBindings(bindings);
+      if (!isIdReady()) {
+        setIdBindings(bindings);
+      }
     },
     (error: unknown) => {
       pending = undefined;
@@ -62,6 +64,7 @@ export function initIdSync(module: WasmModuleBytes): void {
   }
   try {
     setIdBindings(loadIdModuleSync(module));
+    pending = undefined;
   } catch (error) {
     throw new WasmLoadFailed(`the ID WebAssembly module could not be loaded: ${describe(error)}`, error);
   }
