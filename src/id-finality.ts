@@ -428,8 +428,8 @@ export interface IdWaitFinalOptions {
    * `block.finalized` events wake the wait and make it read the transaction again. An
    * {@link IdEventStream} can be read once, so passing one that is already being read or was
    * already read is refused with `InvalidArgument` before any request is sent. The wait closes
-   * the stream when the wait ends, and carries on by polling if the stream ends or fails before
-   * then.
+   * the stream when the wait ends, carries on by polling if the stream ends or fails before
+   * then, and coalesces bursts of `block.finalized` events to keep the highest pending block height.
    */
   readonly events?: AsyncIterable<IdStreamOutput>;
   /** The time between two requests, in milliseconds (0 to 2^31 - 1); 2,000 by default. A rate limit that names a longer wait is waited out, up to a minute. */
@@ -543,6 +543,30 @@ function untilDeadlineOrAbort(pending: Promise<IdResponse>, deadline: number, si
   });
 }
 
+function noticeHeight(data: unknown): number | undefined {
+  if (typeof data !== "object" || data === null || Array.isArray(data)) {
+    return undefined;
+  }
+  const block = (data as { readonly block_identifier?: unknown }).block_identifier;
+  if (typeof block !== "object" || block === null || Array.isArray(block)) {
+    return undefined;
+  }
+  const index = (block as { readonly index?: unknown }).index;
+  return typeof index === "number" && Number.isSafeInteger(index) && index >= 0 ? index : undefined;
+}
+
+function choosePendingNotice(current: unknown, incoming: unknown, noNotice: symbol): unknown {
+  if (current === noNotice) {
+    return incoming;
+  }
+  const currentHeight = noticeHeight(current);
+  const incomingHeight = noticeHeight(incoming);
+  if (currentHeight !== undefined && incomingHeight !== undefined && incomingHeight < currentHeight) {
+    return current;
+  }
+  return incoming;
+}
+
 /**
  * Waits for `transaction` to be final, asking `relay` (and, for the step `locate`, the indexer of
  * the options) and sleeping between two requests. See {@link IdRelay.waitFinal}.
@@ -563,8 +587,10 @@ export async function waitFinal(relay: IdFinalityRelay, transaction: Hex, option
   const wait = options.block === undefined ? IdFinalityWait.start(transaction) : IdFinalityWait.inBlock(transaction, options.block);
   const deadline = timeout === undefined ? Number.POSITIVE_INFINITY : Date.now() + timeout;
 
-  // The events wake the sleep and are handed to the wait between two requests.
-  const notices: unknown[] = [];
+  // The events wake the sleep and are handed to the wait between two requests. Coalescing
+  // bursts to the highest pending height keeps memory and drain time O(1).
+  const NO_NOTICE = Symbol("no-notice");
+  let pendingNotice: unknown = NO_NOTICE;
   let wake: (() => void) | undefined;
   const woken = (): Promise<void> =>
     new Promise((resolve) => {
@@ -584,7 +610,7 @@ export async function waitFinal(relay: IdFinalityRelay, transaction: Hex, option
               return;
             }
             if (item.value.kind === "event" && item.value.name === "block.finalized") {
-              notices.push(item.value.data);
+              pendingNotice = choosePendingNotice(pendingNotice, item.value.data, NO_NOTICE);
               wake?.();
             }
           }
@@ -596,7 +622,9 @@ export async function waitFinal(relay: IdFinalityRelay, transaction: Hex, option
     for (;;) {
       checkAborted(signal);
       let step = wait.next();
-      for (let notice = notices.shift(); notice !== undefined; notice = notices.shift()) {
+      if (pendingNotice !== NO_NOTICE) {
+        const notice = pendingNotice;
+        pendingNotice = NO_NOTICE;
         step = wait.finalizedBlock(notice);
       }
       if (step.next === "final") {
@@ -636,7 +664,7 @@ export async function waitFinal(relay: IdFinalityRelay, transaction: Hex, option
       // A first request goes at once; after each answer the host's pace applies, or the node's when it asked for more (up to a minute).
       const pause = Math.max(interval, Math.min((step.retryAfterSeconds ?? 0) * 1_000, MAX_RETRY_WAIT_MS));
       const remaining = deadline - Date.now();
-      if (notices.length === 0 && pause > 0) {
+      if (pendingNotice === NO_NOTICE && pause > 0) {
         await Promise.race([sleep(Math.min(pause, Math.max(remaining, 0)), signal), woken()]);
       }
     }

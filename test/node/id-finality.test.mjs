@@ -612,6 +612,87 @@ test("the overall deadline and an abort bind a request in flight, and a late ans
   await assert.rejects(aborting.relay.waitFinal(GENESIS_TX, { block: genesis, signal: before.signal }), (error) => error.name === "AbortError");
 });
 
+test("waitFinal coalesces a burst of block.finalized notices to the highest height and times out cleanly", async (t) => {
+  const routes = {
+    ...base,
+    "/block/transaction": { file: "block-transaction.pending.answer.json" },
+    "/network/status": { file: "network-status.enforced.answer.json" },
+  };
+  const baseRelay = transportOf(RELAY, routes);
+  let txReads = 0;
+  let markFirstReadStarted;
+  const firstReadStarted = new Promise((resolve) => {
+    markFirstReadStarted = resolve;
+  });
+  let finishBurst;
+  const burstFinished = new Promise((resolve) => {
+    finishBurst = resolve;
+  });
+  const relay = await id.IdRelay.connect(profile(), RELAY, {
+    rateLimit: false,
+    transport: async (url, init) => {
+      const path = new URL(url).pathname.slice(new URL(RELAY).pathname.length);
+      if (path === "/block/transaction") {
+        txReads += 1;
+        if (txReads === 1) {
+          markFirstReadStarted();
+          await burstFinished;
+        }
+      }
+      return baseRelay.transport(url, init);
+    },
+  });
+
+  const networkIdentifier = { blockchain: "iceroot", network: "iceroot-devnet" };
+  const notice = (indexNum, block) => ({
+    kind: "event",
+    id: String(indexNum),
+    name: "block.finalized",
+    data: { network_identifier: networkIdentifier, block_identifier: block },
+    cursor: { lastId: String(indexNum), epoch: null },
+  });
+  async function* burstThenStop() {
+    await firstReadStarted;
+    for (let i = 1; i <= 500; i += 1) {
+      yield notice(i, genesis);
+    }
+    yield notice(501, tip);
+    // Out-of-order lower height after the target height must not clobber the highest pending notice.
+    yield notice(502, genesis);
+    finishBurst();
+  }
+
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  try {
+    const progressHeights = [];
+    const sleeps = [];
+    const res = await relay.waitFinal(TX, {
+      block: tip,
+      intervalMs: 10,
+      timeoutMs: 50,
+      events: burstThenStop(),
+      onProgress: (progress) => progressHeights.push(progress.finalizedHeight),
+      sleep: async (ms) => {
+        sleeps.push(ms);
+        t.mock.timers.tick(ms);
+      },
+    });
+    assert.deepEqual([res.final, res.reason], [false, "timeout"]);
+    assert.equal(requested(baseRelay.sent, "/block/transaction"), 2);
+    assert.ok(requested(baseRelay.sent, "/network/status") >= 1);
+    assert.deepEqual(baseRelay.sent.slice(2, 5).map((entry) => entry.path), [
+      "/block/transaction",
+      "/block/transaction",
+      "/network/status",
+    ]);
+    assert.deepEqual(progressHeights.slice(0, 2), [null, 2]);
+    assert.equal(res.progress.finalizedHeight, 1);
+    assert.ok(sleeps.length >= 1);
+  } finally {
+    t.mock.timers.reset();
+  }
+});
+
 test("the wait's state machine is exported for hosts with a transport of their own", async () => {
   const wait = id.IdFinalityWait.inBlock(GENESIS_TX, genesis);
   const session = new id.IdSession(profile(), "iceroot-devnet");
