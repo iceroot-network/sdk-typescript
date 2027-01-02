@@ -14,14 +14,15 @@ export function checkText(value: string | Uint8Array, field: "phrase" | "passphr
 /**
  * The options that choose a key. A value that is no object, or a member that the call does not
  * know, such as a misspelt `index`, is refused: left out, it would give the key of another account.
+ * A member that is `undefined` counts as absent.
  */
 export function keyOptions<T extends object>(options: T, known: readonly (keyof T & string)[]): void {
   if (typeof options !== "object" || options === null || Array.isArray(options)) {
     throw new InvalidArgument("the options of a key are an object");
   }
-  const unknown = Object.keys(options).find((name) => !(known as readonly string[]).includes(name));
+  const unknown = Object.entries(options).find(([name, value]) => value !== undefined && !(known as readonly string[]).includes(name));
   if (unknown !== undefined) {
-    throw new InvalidArgument(`the options of a key have no member ${unknown}`);
+    throw new InvalidArgument(`the options of a key have no member ${unknown[0]}`);
   }
 }
 

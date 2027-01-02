@@ -133,6 +133,7 @@ for (const [build, core, api] of [["Node", sdk, id], ["web", webSdk, webId]]) {
       [undefined, "m/44'/1'/0'/0'/0'"],
       [{}, "m/44'/1'/0'/0'/0'"],
       [{ account: 1, index: 2, passphrase: "x" }, "m/44'/1'/1'/0'/2'"],
+      [{ index: 2, maxMemoryKib: undefined }, "m/44'/1'/0'/0'/2'"],
     ]) {
       const key = api.IdKey.fromPhrase(words, profile, options);
       assert.equal(key.path, path);

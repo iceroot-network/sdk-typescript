@@ -122,7 +122,7 @@ test("the key calls refuse a path they cannot read, and do not ask for the key o
     }
     await assert.rejects(IdWallet.keyFromPhrase("saved", "phrase", { maxMemoryKib: 65536 }), InvalidArgument);
     assert.deepEqual(calls, []);
-    await IdWallet.keyFromPhrase("saved", "phrase", { account: 1, index: 2 });
+    await IdWallet.keyFromPhrase("saved", "phrase", { account: 1, index: 2, passphrase: undefined });
     await IdWallet.keyUnlock("saved", stored, "password", { index: 2, maxMemoryKib: 65536 });
     await IdWallet.keyUnlock("saved", stored, "password");
     assert.deepEqual(calls, [[1, 2, undefined], [0, 2, 65536], [0, 0, undefined]]);
