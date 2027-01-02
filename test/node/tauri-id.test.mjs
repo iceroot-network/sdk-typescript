@@ -100,6 +100,37 @@ test("Tauri requires complete characters for new secrets and keeps the old passw
   }
 });
 
+test("the key calls refuse a path they cannot read, and do not ask for the key of account 0 instead", async () => {
+  const calls = [];
+  const original = globalThis.__TAURI_INTERNALS__;
+  globalThis.__TAURI_INTERNALS__ = {
+    async invoke(command, args) {
+      calls.push([args.account, args.index, args.maxMemoryKib]);
+      return { key: 1, address: "tice1example", publicKey: "ab" };
+    },
+  };
+  try {
+    const stored = new Uint8Array([1]);
+    // The plugin's calls take no passphrase, so one that is given is refused and not left out.
+    for (const path of [2, "2", true, [2], [], { idx: 2 }, { index: 2, passphrase: "x" }]) {
+      const phrase = new Uint8Array([1]);
+      await assert.rejects(IdWallet.keyFromPhrase("saved", phrase, path), InvalidArgument, JSON.stringify(path));
+      assert.equal(phrase[0], 0);
+      const password = new Uint8Array([1]);
+      await assert.rejects(IdWallet.keyUnlock("saved", stored, password, path), InvalidArgument, JSON.stringify(path));
+      assert.equal(password[0], 0);
+    }
+    await assert.rejects(IdWallet.keyFromPhrase("saved", "phrase", { maxMemoryKib: 65536 }), InvalidArgument);
+    assert.deepEqual(calls, []);
+    await IdWallet.keyFromPhrase("saved", "phrase", { account: 1, index: 2, passphrase: undefined });
+    await IdWallet.keyUnlock("saved", stored, "password", { index: 2, maxMemoryKib: 65536 });
+    await IdWallet.keyUnlock("saved", stored, "password");
+    assert.deepEqual(calls, [[1, 2, undefined], [0, 2, 65536], [0, 0, undefined]]);
+  } finally {
+    globalThis.__TAURI_INTERNALS__ = original;
+  }
+});
+
 test("profile calls accept a saved profile id as well as a profile object", async () => {
   const calls = [];
   const original = globalThis.__TAURI_INTERNALS__;

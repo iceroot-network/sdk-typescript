@@ -45,7 +45,7 @@ import { fromHex, messageBytes, toHex } from "./internal/hex.js";
 import { registerRelaySession, relaySessionHandle } from "./internal/id-handles.js";
 import { connectSettings, Relays, type Answer, type RequestJson } from "./internal/http.js";
 import { defaultTransport, decimal, idProfileHandle, uint, ROOT_ASSET, U16, U32, U8, wire } from "./internal/id-wire.js";
-import { checkText, pathNumber } from "./internal/key-args.js";
+import { checkText, keyOptions, pathNumber } from "./internal/key-args.js";
 import { expectedWire, fieldsFromWire, requestWire, signingWire } from "./internal/signin-args.js";
 import { profileFromText, profileOf, type Capabilities, type NetworkProfile, type ProfileSource } from "./profiles.js";
 import type { MessageSignature } from "./messages.js";
@@ -222,6 +222,7 @@ export class IdKey {
       checkText(phrase, "phrase");
       const phraseArray = typeof phrase === "string" ? new TextEncoder().encode(phrase) : phrase;
       phraseBytes = phraseArray;
+      keyOptions(options, ["account", "index", "passphrase"]);
       const account = pathNumber(options.account, "account");
       const index = pathNumber(options.index, "index");
       const passphrase = options.passphrase ?? "";
