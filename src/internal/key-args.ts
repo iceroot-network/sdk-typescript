@@ -11,6 +11,20 @@ export function checkText(value: string | Uint8Array, field: "phrase" | "passphr
   }
 }
 
+/**
+ * The options that choose a key. A value that is no object, or a member that the call does not
+ * know, such as a misspelt `index`, is refused: left out, it would give the key of another account.
+ */
+export function keyOptions<T extends object>(options: T, known: readonly (keyof T & string)[]): void {
+  if (typeof options !== "object" || options === null || Array.isArray(options)) {
+    throw new InvalidArgument("the options of a key are an object");
+  }
+  const unknown = Object.keys(options).find((name) => !(known as readonly string[]).includes(name));
+  if (unknown !== undefined) {
+    throw new InvalidArgument(`the options of a key have no member ${unknown}`);
+  }
+}
+
 /** An account number or address index: 0 when absent, else an integer from 0 to 2^31 - 1. */
 export function pathNumber(value: number | undefined, name: string): number {
   if (value === undefined) {

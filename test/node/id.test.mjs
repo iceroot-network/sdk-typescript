@@ -112,6 +112,35 @@ for (const [build, core, api] of [["Node", sdk, id], ["web", webSdk, webId]]) {
   });
 }
 
+for (const [build, core, api] of [["Node", sdk, id], ["web", webSdk, webId]]) {
+  test(`${build} IdKey.fromPhrase refuses options it cannot read, and does not give the key of account 0 for them`, async () => {
+    if (api === webId) {
+      await core.init(readFileSync(join(dist, "web", "iceroot_sdk_bg.wasm")));
+      await api.initId(readFileSync(join(dist, "web", "iceroot_sdk_id_bg.wasm")));
+    }
+    const profile = core.profiles.idDevnet();
+    const words = text("devnet-fixtures/devnet-phrase.txt").trim();
+    for (const options of [2, "2", true, null, [2], [], { idx: 2 }, { account: 0, Index: 2 }, { passPhrase: "x" }]) {
+      const bytes = new TextEncoder().encode(words);
+      assert.throws(
+        () => api.IdKey.fromPhrase(bytes, profile, options).release(),
+        (error) => error instanceof core.InvalidArgument,
+        JSON.stringify(options),
+      );
+      assert.ok(bytes.every((byte) => byte === 0));
+    }
+    for (const [options, path] of [
+      [undefined, "m/44'/1'/0'/0'/0'"],
+      [{}, "m/44'/1'/0'/0'/0'"],
+      [{ account: 1, index: 2, passphrase: "x" }, "m/44'/1'/1'/0'/2'"],
+    ]) {
+      const key = api.IdKey.fromPhrase(words, profile, options);
+      assert.equal(key.path, path);
+      key.release();
+    }
+  });
+}
+
 function assetTransferVector() {
   // ac-bodies:725 in the frozen core's vectors/ac/ac-bodies.jsonl.
   const vector = JSON.parse(text("asset-transfer.json"));

@@ -13,7 +13,7 @@ import type {
   NameAuthorizationFields,
 } from "../id.js";
 import { decimal, ROOT_ASSET, U32, U8, uint, wire } from "../internal/id-wire.js";
-import { checkText, pathNumber } from "../internal/key-args.js";
+import { checkText, keyOptions, pathNumber } from "../internal/key-args.js";
 import type { KeystoreData } from "../keystore.js";
 import { invoke, withSecrets } from "./invoke.js";
 import { keystoreHex } from "./keys.js";
@@ -71,7 +71,8 @@ interface KeyPath {
   readonly index?: number;
 }
 
-function keyPath(path: KeyPath) {
+function keyPath<T extends KeyPath>(path: T, known: readonly (keyof T & string)[]) {
+  keyOptions(path, known);
   return { account: pathNumber(path.account, "account"), index: pathNumber(path.index, "index") };
 }
 
@@ -88,7 +89,7 @@ export const IdWallet = {
   keyFromPhrase(profile: TauriProfileSource, phrase: string | Uint8Array, path: KeyPath = {}): Promise<IdWalletKey> {
     return withSecrets([phrase], "a recovery phrase", ([bytes]) => {
       checkText(phrase, "phrase");
-      return invoke("id_key_from_phrase", { profile: profileJson(profile), phrase: bytes, ...keyPath(path) });
+      return invoke("id_key_from_phrase", { profile: profileJson(profile), phrase: bytes, ...keyPath(path, ["account", "index"]) });
     });
   },
 
@@ -105,7 +106,7 @@ export const IdWallet = {
         keystore: await keystoreHex(keystore),
         password: bytes,
         maxMemoryKib: path.maxMemoryKib,
-        ...keyPath(path),
+        ...keyPath(path, ["account", "index", "maxMemoryKib"]),
       }),
     );
   },
