@@ -251,7 +251,8 @@ export class InvalidSignature extends IceRootError {
 /**
  * An error of the node's own table. `details`: `status`, `code`, `retriable` (the table's flag: a
  * client reads it, the node's message is advice), and `message`, `refusal`, `field`,
- * `currentRound` and `servedBy` where the node gave them.
+ * `currentRound`, `servedBy` and `dropped` (the refusal code with which a pool took a transaction out)
+ * where the node gave them.
  */
 export class NodeError extends IceRootError {
   constructor(message: string, details: ErrorDetails = {}) {

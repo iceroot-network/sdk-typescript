@@ -2378,7 +2378,8 @@ export class IdRelay {
    * Waits until the transaction `transaction` is final, asking the relay and sleeping between two
    * requests. It resolves with the block the transaction is final in, or with the reason the wait
    * ended without that: the network does not enforce finality (`notEnforced`, never read as
-   * "not final yet"), the block is unknown (`blockUnknown`) or the time ran out (`timeout`). An
+   * "not final yet"), the block is unknown (`blockUnknown`), the relay's pool took the transaction
+   * out (`dropped`) or the time ran out (`timeout`). An
    * error that repeating the request does not mend (including a node error that contradicts its
    * HTTP status) is thrown with its code; a non-node-error HTTP 502, 503 or 504 page from a web
    * server in front of the relay is asked again like the node's own 503; a transport failure is

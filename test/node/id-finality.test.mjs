@@ -282,6 +282,22 @@ test("without an indexer and without a block, the wait says the block is unknown
   assert.equal(requested(held.sent, "/mempool/transaction"), 2);
 });
 
+test("a transaction the pool took out itself ends the wait with the node's code, with and without an indexer", async () => {
+  const gone = { text: JSON.stringify({ ...json("error-transaction-not-found.answer.json"), details: { dropped: "unlock_not_in_future" } }), status: 404 };
+  const nothing = { block_identifier: tip, timestamp: 1767225608000, transactions: [], total_count: 0 };
+  const { relay, sent } = await connect({ "/mempool/transaction": [{ file: "mempool-transaction.answer.json" }, gone] });
+  const { indexer, sent: asked } = await connectIndexer({ "/search/transactions": { text: JSON.stringify(nothing) } });
+  // The timeout is only there for a wait that would not end.
+  const result = await relay.waitFinal(TX, { indexer, intervalMs: 1, timeoutMs: 2000 });
+  assert.deepEqual([result.final, result.reason, result.progress.dropped], [false, "dropped", "unlock_not_in_future"]);
+  assert.equal(requested(sent, "/mempool/transaction"), 2);
+  assert.equal(requested(asked, "/search/transactions"), 1);
+  const alone = await connect({ "/mempool/transaction": gone });
+  const ended = await alone.relay.waitFinal(TX, { sleep: sleeps().sleep });
+  assert.deepEqual([ended.reason, ended.progress.dropped], ["dropped", "unlock_not_in_future"]);
+  await assert.rejects(alone.relay.request("mempoolTransaction", { transaction: TX }), (error) => error.code === "Node" && error.details.dropped === "unlock_not_in_future");
+});
+
 test("a block that was replaced sends the wait back to the pool and, without an indexer, ends it as unknown", async () => {
   const { relay, sent } = await connect({
     "/block/transaction": { file: "error-block-not-found.answer.json", status: 404 },

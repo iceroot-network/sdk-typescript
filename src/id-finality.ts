@@ -290,6 +290,8 @@ export type IdWaitStep =
   | { readonly next: "final"; readonly block: BlockIdentifier }
   /** The network does not enforce finality: there is nothing to wait for. */
   | { readonly next: "stop"; readonly reason: "notEnforced" }
+  /** The relay's pool took the transaction out with this refusal code because the tip moved under it, and the search found it in no block. */
+  | { readonly next: "stop"; readonly reason: "dropped"; readonly dropped: string }
   /** An error that repeating the request does not mend. */
   | {
       readonly next: "stop";
@@ -313,6 +315,8 @@ export interface IdWaitProgress {
         readonly roundsSinceProgress: number;
         readonly lastFinalizedAt: number;
       };
+  /** The refusal code with which the relay's pool took the transaction out, when its last answer named one. */
+  readonly dropped?: string;
 }
 
 /**
@@ -447,9 +451,11 @@ export interface IdWaitFinalOptions {
 /**
  * How a wait ended without the transaction being final: `notEnforced` (the network does not
  * enforce finality), `blockUnknown` (the pool let go of the transaction and nothing says where it is
- * now), or `timeout`.
+ * now), `dropped` (the relay's pool took it out because the tip moved under it, for example a time
+ * lock whose slot passed, and no block is known to have it; `progress.dropped` is the refusal
+ * code), or `timeout`.
  */
-export type IdWaitEnd = "notEnforced" | "blockUnknown" | "timeout";
+export type IdWaitEnd = "notEnforced" | "blockUnknown" | "dropped" | "timeout";
 
 /** The result of a wait: the block the transaction is final in, or why the wait ended. */
 export type IdWaitFinalResult =
@@ -620,8 +626,8 @@ export async function waitFinal(relay: IdFinalityRelay, transaction: Hex, option
         return { final: true, block: step.block, progress: wait.progress };
       }
       if (step.next === "stop") {
-        if (step.reason === "notEnforced") {
-          return end("notEnforced");
+        if (step.reason === "notEnforced" || step.reason === "dropped") {
+          return end(step.reason);
         }
         throw errorFromCode(step.error.code, step.error.message, { ...step.error.details });
       }
@@ -631,7 +637,7 @@ export async function waitFinal(relay: IdFinalityRelay, transaction: Hex, option
       let pending: Promise<IdResponse>;
       if (step.want === "locate") {
         if (options.indexer === undefined) {
-          return end("blockUnknown");
+          return end(wait.progress.dropped === undefined ? "blockUnknown" : "dropped");
         }
         pending = options.indexer.exchange(wait.requestLocate(options.indexer.session));
       } else {
