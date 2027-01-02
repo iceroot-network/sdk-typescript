@@ -321,6 +321,65 @@ test("the Tauri quickstart sender keeps maybeSent outcomes for retry, stays open
   }
 });
 
+test("the Tauri quickstart sender repeats its final answer when the same draft is confirmed again", async () => {
+  const { createTransferSender } = await loadSender();
+  const saved = globalThis.__TAURI_INTERNALS__;
+  const refusal = (code, details = {}) => ({ code, message: code, details, retryable: false });
+  let submit;
+  let signs;
+  let refuseSigning = false;
+  const spent = new Set();
+  globalThis.__TAURI_INTERNALS__ = {
+    async invoke(command, args) {
+      const name = command.replace(/^plugin:iceroot\|/, "");
+      if (name === "id_draft_sign") {
+        if (refuseSigning) throw refusal("InvalidArgument");
+        // The plugin spends a draft when it signs it, and does not know its handle after that.
+        if (spent.has(args.draft)) throw refusal("KeyReleased");
+        spent.add(args.draft);
+        signs += 1;
+        return { signed: 41, id: "ab".repeat(32), summary: "{}" };
+      }
+      if (name === "id_signed_submit") return submit();
+      if (name === "id_signed_release") return undefined;
+      throw new Error(`unexpected command: ${name}`);
+    },
+  };
+  const taken = () => ({ id: "ab".repeat(32), broadcast: true });
+  const fail = (code, details) => () => {
+    throw refusal(code, details);
+  };
+  try {
+    for (const [kind, answer] of [
+      ["sent", taken],
+      ["not-sent", fail("NotSent")],
+      ["check-activity", fail("KeyReleased", { maybeSent: true })],
+    ]) {
+      const sender = createTransferSender();
+      signs = 0;
+      spent.clear();
+      submit = answer;
+      const first = await sender.confirm(10);
+      assert.equal(first.kind, kind);
+      submit = taken;
+      assert.deepEqual(await sender.confirm(10), first, `${kind}, pressed again`);
+      assert.equal(signs, 1, kind);
+      // A new draft is a new transfer.
+      assert.equal((await sender.confirm(11)).kind, "sent", `${kind}, then a new draft`);
+      assert.deepEqual(await sender.confirm(10), first, `${kind}, the old draft after the new one`);
+    }
+    // A draft whose signing was refused is not spent: it can still be sent.
+    const sender = createTransferSender();
+    spent.clear();
+    refuseSigning = true;
+    assert.equal((await sender.confirm(12)).kind, "not-sent");
+    refuseSigning = false;
+    assert.equal((await sender.confirm(12)).kind, "sent");
+  } finally {
+    globalThis.__TAURI_INTERNALS__ = saved;
+  }
+});
+
 test("the Tauri quickstart sender does not stay stuck open after a pre-submit recheck failure without maybeSent", async () => {
   const { createTransferSender } = await loadSender();
   const recheckFailures = [
