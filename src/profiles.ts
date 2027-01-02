@@ -98,29 +98,32 @@ export interface Capabilities {
   list(): readonly Capability[];
 }
 
+function checkEndpointUrl(raw: string, kind: "relay" | "indexer"): string {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new InvalidProfile(`a ${kind} URL is not a URL`);
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    throw new InvalidProfile(`a ${kind} URL must use http or https`);
+  }
+  if (url.username || url.password || url.search || url.hash || raw.includes("?") || raw.includes("#")) {
+    throw new InvalidProfile(`a ${kind} URL cannot have credentials, a query or a fragment`);
+  }
+  // Route paths are appended to the endpoint URL, which includes the API base path.
+  let end = raw.length;
+  while (end > 0 && raw.charCodeAt(end - 1) === 47) {
+    end -= 1;
+  }
+  return raw.slice(0, end);
+}
+
 function checkRelays(relays: readonly string[]): string[] {
   if (relays.length === 0) {
     throw new InvalidProfile("a profile needs at least one relay URL");
   }
-  return relays.map((relay) => {
-    let url: URL;
-    try {
-      url = new URL(relay);
-    } catch {
-      throw new InvalidProfile(`the relay URL ${JSON.stringify(relay)} is not a URL`, { relay });
-    }
-    if (url.protocol !== "http:" && url.protocol !== "https:") {
-      throw new InvalidProfile(`the relay URL ${JSON.stringify(relay)} is not http or https`, {
-        relay,
-      });
-    }
-    // Route paths are appended to the relay URL, which includes the API base path.
-    let end = relay.length;
-    while (end > 0 && relay.charCodeAt(end - 1) === 47) {
-      end -= 1;
-    }
-    return relay.slice(0, end);
-  });
+  return relays.map((relay) => checkEndpointUrl(relay, "relay"));
 }
 
 function checkNethash(nethash: string): string {
@@ -231,7 +234,10 @@ export const profiles = {
     return freeze({
       id: "id-devnet",
       backend: "iceroot",
-      api: { relays: checkRelays(options.relays), ...(options.indexer === undefined ? {} : { indexer: options.indexer }) },
+      api: {
+        relays: checkRelays(options.relays),
+        ...(options.indexer === undefined ? {} : { indexer: checkEndpointUrl(options.indexer, "indexer") }),
+      },
       chain,
       keyScheme: "slip10-mldsa65",
       coinType: 1,
