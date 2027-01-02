@@ -683,6 +683,28 @@
       count("proofs");
     });
 
+    // An account that already holds a name registers without one: the draft, the signed transaction and its bytes
+    // all show an empty name, as the node's view does.
+    if (validators) {
+      var proven = [sender1.prove("consensus", sibling), sender1.prove("node", third)];
+      var named = sender1.validatorRegister("alpha", proven[0], proven[1]).preview("tice", made).detail;
+      equal("a registration with a name shows it", [named.kind, named.name], ["validator-register", "alpha"]);
+      var unnamed = sender1.validatorRegister(undefined, proven[0], proven[1]);
+      var unnamedTx = unnamed.sign(made);
+      [
+        ["draft", unnamed.preview("tice", made)],
+        ["signed transaction", unnamedTx.summary("tice")],
+        ["transaction read back", id.IdTransaction.decode(unnamedTx.bytes).summary("tice")],
+      ].forEach(function (entry) {
+        equal("a registration without a name (" + entry[0] + ")", entry[1].detail, {
+          kind: "validator-register",
+          name: "",
+          consensusKeyId: named.consensusKeyId,
+          nodeKeyId: named.nodeKeyId,
+        });
+      });
+    }
+
     // Both proofs of a validator's registration, in the genesis block under the ceremony.
     var ceremonyNonce = "09".repeat(32);
     var ceremony = id.IdCeremony.forChain(chain, ceremonyNonce);
