@@ -17,14 +17,16 @@ SHELL := /bin/bash
 NODE ?= node
 STAMP := $(shell date -u +%Y%m%dT%H%M%SZ)
 E2E_ARTIFACTS ?= build/e2e/$(STAMP)
-SDK_RUST_DIR ?= ../sdk-rust
 E2E_RUNNERS ?= node,chromium,rust,go
-E2E_STRICT ?= 0
 
 export ICEROOT_E2E_ARTIFACTS := $(E2E_ARTIFACTS)
-export ICEROOT_E2E_RUST_DIR ?= $(SDK_RUST_DIR)
 export ICEROOT_E2E_RUNNERS := $(E2E_RUNNERS)
+ifneq ($(strip $(SDK_RUST_DIR)),)
+export ICEROOT_E2E_RUST_DIR := $(SDK_RUST_DIR)
+endif
+ifneq ($(strip $(E2E_STRICT)),)
 export ICEROOT_E2E_STRICT := $(E2E_STRICT)
+endif
 ifneq ($(strip $(E2E_ENV)),)
 export ICEROOT_E2E_ENV_FILE := $(E2E_ENV)
 endif
