@@ -381,6 +381,20 @@ test("the history reader gives amounts, assets, counterparties and kinds of ever
   assert.equal(id.readActivity(views["multisig-register"]).detail.threshold, 2);
 });
 
+test("the history reader finds an account whose address is given in upper case", () => {
+  for (const [kind, view] of Object.entries(views)) {
+    const activity = id.readActivity(view);
+    for (const address of [activity.sender, ...activity.counterparties]) {
+      assert.ok(activity.of(address) !== undefined, kind);
+      assert.deepEqual(activity.of(address.toUpperCase()), activity.of(address), kind);
+    }
+  }
+  const create = id.readActivity(views["asset-create"]);
+  const stranger = create.sender.slice(0, -1) + (create.sender.endsWith("q") ? "p" : "q");
+  assert.equal(create.of(stranger), undefined);
+  assert.equal(create.of(stranger.toUpperCase()), undefined);
+});
+
 test("the history reader refuses amounts that cannot exist", () => {
   const changed = (change) => {
     const view = structuredClone(views["asset-create"]);

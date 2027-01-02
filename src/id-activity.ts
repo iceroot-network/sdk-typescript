@@ -757,8 +757,11 @@ export function readActivity(view: unknown): IdActivity {
     changes: Object.freeze(changes),
     counterparties: Object.freeze(named),
     of(address: string): IdAccountEffect | undefined {
-      const mine = changes.filter((change) => change.address === address);
-      if (address !== sender && !named.includes(address)) {
+      // An address in upper case, as in a QR code, is the same account.
+      const wanted = address.toLowerCase();
+      const same = (other: string): boolean => other.toLowerCase() === wanted;
+      const mine = changes.filter((change) => same(change.address));
+      if (!same(sender) && !named.some(same)) {
         return undefined;
       }
       const net = new Map<string, { asset: string; symbol: string; decimals: number; amount: bigint }>();
@@ -773,7 +776,7 @@ export function readActivity(view: unknown): IdActivity {
         net.set(change.asset, entry);
       }
       return {
-        role: address === sender ? "sender" : "counterparty",
+        role: same(sender) ? "sender" : "counterparty",
         net: [...net.values()].filter((entry) => entry.amount !== 0n),
       };
     },
