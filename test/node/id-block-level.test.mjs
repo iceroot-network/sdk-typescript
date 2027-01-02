@@ -94,3 +94,14 @@ test("history retains the block credit and every account effect, including the f
   delete invalid.metadata.size;
   assert.throws(() => id.readActivity(invalid), { code: "BadResponse" });
 });
+
+test("a double-sign record is in the history of the validator it accuses, though it changes no balance", () => {
+  const view = JSON.parse(readFileSync(join(root, "test", "fixtures", "v2", "block-transaction.evidence.answer.json"), "utf8")).transaction;
+  const accused = view.metadata.body.object.accused;
+  const activity = id.readActivity(view);
+  assert.equal(activity.typeName, "EVIDENCE");
+  assert.deepEqual(activity.changes, []);
+  assert.deepEqual(activity.counterparties, [accused]);
+  assert.deepEqual(activity.of(accused), { role: "counterparty", net: [] });
+  assert.equal(activity.of(VALIDATOR), undefined);
+});
