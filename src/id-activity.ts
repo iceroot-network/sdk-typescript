@@ -559,10 +559,14 @@ export function detailOfView(typeName: string, bodyValue: unknown): IdOperationD
       return { kind, asset: text(b["asset_id"], what), lockId: text(b["lock_id"], what) };
     case "swap": {
       const witness = list(b["offer_witness"], what).map((entry) => record(entry, what));
+      const offerId = text(b["offer_id"], what);
+      if (!/^[0-9a-f]{64}$/.test(offerId)) {
+        fail(what);
+      }
       return {
         kind,
         offer: {
-          id: typeof b["offer_id"] === "string" ? b["offer_id"] : "",
+          id: offerId,
           maker: text(b["maker"], what),
           give: { asset: text(b["give_asset"], what), amount: units(b["give_amount"], what) },
           want: { asset: text(b["want_asset"], what), amount: units(b["want_amount"], what) },
