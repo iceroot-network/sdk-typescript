@@ -14,6 +14,7 @@ import type {
 } from "../id.js";
 import { decimal, ROOT_ASSET, U32, U8, uint, wire } from "../internal/id-wire.js";
 import { checkText, pathNumber } from "../internal/key-args.js";
+import { memoryLimit } from "../internal/keystore-args.js";
 import type { KeystoreData } from "../keystore.js";
 import { invoke, withSecrets } from "./invoke.js";
 import { keystoreHex } from "./keys.js";
@@ -104,7 +105,7 @@ export const IdWallet = {
         profile: profileJson(profile),
         keystore: await keystoreHex(keystore),
         password: bytes,
-        maxMemoryKib: path.maxMemoryKib,
+        maxMemoryKib: memoryLimit(path),
         ...keyPath(path),
       }),
     );

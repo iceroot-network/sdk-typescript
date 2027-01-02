@@ -281,3 +281,31 @@ test("IdWallet.submit preserves KeyReleased maybeSent details and NotSent refusa
     globalThis.__TAURI_INTERNALS__ = original;
   }
 });
+
+test("keyUnlock refuses a memory ceiling that is not a whole number of KiB, before the plugin is asked", async () => {
+  const calls = [];
+  const original = globalThis.__TAURI_INTERNALS__;
+  const key = { key: 1, address: "tice1example", publicKey: "ab".repeat(32) };
+  globalThis.__TAURI_INTERNALS__ = {
+    // As the webview does: the arguments cross as JSON, where NaN and Infinity become null, "no ceiling".
+    async invoke(command, args) {
+      calls.push(JSON.parse(JSON.stringify(args)).maxMemoryKib);
+      return key;
+    },
+  };
+  try {
+    const keystore = new Uint8Array([0x01, 0x02]);
+    for (const maxMemoryKib of [Number.NaN, Number.POSITIVE_INFINITY, -1, 1.5, 2 ** 32, "65536", null]) {
+      const password = new Uint8Array([0x70, 0x77]);
+      await assert.rejects(IdWallet.keyUnlock("saved-devnet", keystore, password, { maxMemoryKib }), InvalidArgument, String(maxMemoryKib));
+      assert.deepEqual([...password], [0, 0]);
+    }
+    assert.deepEqual(calls, []);
+    await IdWallet.keyUnlock("saved-devnet", keystore, "password", { maxMemoryKib: 65_536 });
+    await IdWallet.keyUnlock("saved-devnet", keystore, "password", { maxMemoryKib: 0 });
+    await IdWallet.keyUnlock("saved-devnet", keystore, "password");
+    assert.deepEqual(calls, [65_536, 0, undefined]);
+  } finally {
+    globalThis.__TAURI_INTERNALS__ = original;
+  }
+});
