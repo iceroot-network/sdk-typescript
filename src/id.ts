@@ -645,6 +645,10 @@ function floorDetailWire(detail?: FeeFloorDetail): string | undefined {
   if (typeof detail !== "object" || detail === null || Array.isArray(detail)) {
     throw new InvalidArgument("the fee floor facts are an object");
   }
+  const unknown = Object.keys(detail).find((name) => name !== "burnsRoot" && name !== "entries");
+  if (unknown !== undefined) {
+    throw new InvalidArgument(`the fee floor facts have no member ${unknown}`);
+  }
   const body: { burnsRoot?: boolean; entries?: number } = {};
   if (detail.burnsRoot !== undefined) {
     if (typeof detail.burnsRoot !== "boolean") {

@@ -553,6 +553,9 @@ test("FeeSchedule.floor and signingFacts honour FeeFloorDetail for asset burns a
     { entries: Number.NaN },
     { burnsRoot: "no" },
     { burnsRoot: null },
+    // A misspelled fact is not the kind-only floor without notice.
+    { burnRoot: false },
+    { burnsRoot: false, entry: 1 },
   ]) {
     assert.throws(
       () => schedule.floor("burn", assetBurnLength, 1, bad),
