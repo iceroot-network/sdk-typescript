@@ -87,12 +87,36 @@ async function send(from, to, amount, memo) {
     }
     throw new Error(unknown);
   }
-  for (;;) {                                              // in a block when the confirmed nonce has passed
-    const now = await relay.request("accountDetails", { address });
+  console.log(`${draft.id} was taken by the node`);
+  // From here on a read that fails says nothing about the transfer: ask again, for five minutes at most.
+  const until = Date.now() + 5 * 60_000;
+  const wait = () => new Promise((resolve) => setTimeout(resolve, 2500));
+  const read = async (operation, args) => {
+    for (;;) {
+      const answer = await relay.request(operation, args).catch(() => null);
+      if (answer !== null) return answer;
+      if (Date.now() > until) throw new Error(unknown);
+      await wait();
+    }
+  };
+  let tip;
+  for (;;) {                                              // the nonce is used when the confirmed nonce has reached it
+    const now = await read("accountDetails", { address });
+    tip = now.block_identifier.index;
     if (BigInt(now.nonce) >= nonce) break;
-    await new Promise((resolve) => setTimeout(resolve, 2500));
+    if (Date.now() > until) throw new Error(unknown);
+    await wait();
   }
-  console.log(`${draft.id} is in a block`);
+  // Something else can have used the nonce, so look for this transaction by its id.
+  for (let index = details.block_identifier.index + 1; index <= tip; index += 1) {
+    const { block, other_transactions: others = [] } = await read("block", { block: { index } });
+    const ids = [...block.transactions.map((entry) => entry.transaction_identifier), ...others];
+    if (ids.some((entry) => entry.hash === draft.id)) {
+      console.log(`${draft.id} is in block ${index}`);
+      return;
+    }
+  }
+  throw new Error(`${draft.id} is in no block up to ${tip}: something else used nonce ${nonce} of ${address}`);
 }
 
 try {
@@ -124,6 +148,7 @@ The output ends with two transaction ids, each in a block, and the new account's
 - The nonce comes from the node (`mempool_nonce` plus one) and the fee floor from the next block's fees, so the draft is checked against the rules that will judge it before anything is signed.
 - Amounts are `bigint` base units from `Root.parse`. The draft's `summary` is what a review screen shows; a script prints it, an app renders it.
 - The first transaction of an account carries its public key (nonce 1); the SDK does that by itself.
+- A confirmed nonce that has reached the payment's nonce says that this nonce is used, not by which transaction: another copy of the script or a wallet with the same account may have been faster, and so may a swap with an offer the account signed. The script therefore looks for its own id in the blocks. A block with many operations names its last transactions in `other_transactions`.
 - Keys stay in WebAssembly memory: `release()` wipes them.
 - `already_in_pool` and `already_confirmed` naming this transaction count as sent, while a lost answer, a server error or an answer without a verdict for this transaction leaves the outcome unknown. A real wallet stores `transaction.hex` before sending it so it can resend the same signed transaction instead of building a new one at the next nonce.
 
