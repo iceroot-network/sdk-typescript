@@ -295,9 +295,10 @@ function slotOf(session: Session, address: string): string {
   return `${OPEN_PREFIX}${chainId}.${genesisHash ?? ""}.${address}`;
 }
 
-function saveOpen(slot: string, hex: string): void {
+/** Saves `<hex>.<sender>`: the signed bytes, and which attempt, of this tab or another, sent them last. */
+function saveOpen(slot: string, hex: string, sender: string): void {
   try {
-    localStorage.setItem(slot, hex);
+    localStorage.setItem(slot, `${hex}.${sender}`);
     openInMemory.delete(slot);
   } catch {
     // Blocked site storage still keeps the open transfer in memory until the page reloads.
@@ -309,9 +310,19 @@ function clearOpen(slot: string, hex: string): void {
   if (openInMemory.get(slot) === hex) openInMemory.delete(slot);
   try {
     // Another tab may have stored a different open transfer for this account: remove only this one.
-    if (localStorage.getItem(slot) === hex) localStorage.removeItem(slot);
+    if (localStorage.getItem(slot)?.split(".")[0] === hex) localStorage.removeItem(slot);
   } catch {
     // Nothing to remove when site storage is blocked.
+  }
+}
+
+/** Whether another tab sent the same transfer after `sender` did: a refusal of `sender` then settles nothing. */
+function sentElsewhere(slot: string, hex: string, sender: string): boolean {
+  try {
+    const [saved, last] = (localStorage.getItem(slot) ?? "").split(".");
+    return saved === hex && last !== sender;
+  } catch {
+    return false;
   }
 }
 
@@ -335,7 +346,7 @@ async function withSlotLock<T>(slot: string, work: () => T | Promise<T>): Promis
 function loadOpen(slot: string, session: Session, address: string): HeldTransfer | null {
   let hex: string | null = null;
   try {
-    hex = localStorage.getItem(slot);
+    hex = localStorage.getItem(slot)?.split(".")[0] ?? null;
   } catch {
     // Fall back to memory when site storage is blocked.
   }
@@ -389,25 +400,30 @@ function startSubmit(session: Session, slot: string, tx: HeldTransfer, again: bo
   if (existing !== undefined && existing.tx.hex === tx.hex) return existing;
   const attempt = (slotAttempt.get(slot) ?? 0) + 1;
   slotAttempt.set(slot, attempt);
-  saveOpen(slot, tx.hex);
+  const sender = Math.random().toString(36).slice(2);
+  saveOpen(slot, tx.hex, sender);
   const done: Promise<SettledSubmit> = session.relay
     .request("submit", { transactions: [tx.hex] })
     .then(
       async (answer): Promise<SettledSubmit> => {
         const outcome = submitOutcome(answer, tx.id);
         if (outcome === "unknown") return { kind: "unknown" };
+        let elsewhere = false;
         if (slotAttempt.get(slot) === attempt) {
           await withSlotLock(slot, () => {
-            if (slotAttempt.get(slot) === attempt) clearOpen(slot, tx.hex);
+            elsewhere = outcome === "refused" && sentElsewhere(slot, tx.hex, sender);
+            if (!elsewhere && slotAttempt.get(slot) === attempt) clearOpen(slot, tx.hex);
           });
         }
+        if (elsewhere) return { kind: "unknown" };
         return outcome === "sent" ? { kind: "sent", id: tx.id } : { kind: "refused", again };
       },
       async (error: unknown): Promise<SettledSubmit> => {
-        const unknown = again || !notTaken(error);
+        let unknown = again || !notTaken(error);
         if (!unknown && slotAttempt.get(slot) === attempt) {
           await withSlotLock(slot, () => {
-            if (slotAttempt.get(slot) === attempt) clearOpen(slot, tx.hex);
+            unknown = sentElsewhere(slot, tx.hex, sender);
+            if (!unknown && slotAttempt.get(slot) === attempt) clearOpen(slot, tx.hex);
           });
         }
         return unknown

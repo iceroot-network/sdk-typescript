@@ -330,7 +330,7 @@ test("Lock, reload and unlock keep an open transfer without storing secrets, iso
   expect(stored.session).toHaveLength(0);
   const openEntries = stored.local.filter(([key]) => key !== "iceroot.devnet.pin");
   expect(openEntries).toHaveLength(1);
-  expect(openEntries[0]![1]).toBe(firstHex);
+  expect(openEntries[0]![1].split(".")[0]).toBe(firstHex);
   for (const [, value] of stored.local) {
     expect(value).not.toContain(PHRASE);
   }
@@ -553,6 +553,62 @@ test("two tabs pressing Sign and send together send only one transfer, and a set
   await expect(page.getByLabel("Amount (ROOT)")).toHaveValue("9");
   await expect(page.getByLabel("Memo")).toHaveValue("keep");
 });
+
+for (const late of ["rate limit", "refusal"] as const) {
+  test(`a late ${late} in one tab does not forget the transfer that another tab has sent again`, async ({ context, page }) => {
+    let releaseFirst = (): void => {};
+    let submitted = 0;
+    held.hook = async (path, body, answer) => {
+      if (path !== "/transaction/submit") return answer();
+      submitted += 1;
+      const hash = id.IdTransaction.decode(body.transactions[0].signed_transaction).id;
+      if (submitted === 1) {
+        await new Promise<void>((resolve) => (releaseFirst = resolve));
+        if (late === "rate limit") {
+          return { status: 429, text: JSON.stringify({ code: 5000, message: "rate_limited", retriable: true, details: { retry_after_seconds: 120 } }) };
+        }
+        const refused = model.refusal(0, hash, "fee_too_low");
+        return { status: refused.status, text: JSON.stringify(refused.body) };
+      }
+      if (submitted === 2) {
+        // The node takes the second tab's attempt, then the reply is lost.
+        await answer();
+        return { status: 503, text: JSON.stringify({ code: 6001, message: "unavailable", retriable: true }) };
+      }
+      const already = model.refusal(0, hash, "already_in_pool");
+      return { status: already.status, text: JSON.stringify(already.body) };
+    };
+
+    const second = await context.newPage();
+    await open(page);
+    await open(second);
+    await prepareReview(page, "5");
+    await page.getByRole("button", { name: "Sign and send" }).click();
+    await expect.poll(() => submittedHex().length).toBe(1);
+
+    // The second tab shows the transfer that the first one is still waiting for, and sends it again.
+    await second.getByLabel("To", { exact: true }).fill(addressOf(1));
+    await second.getByLabel("Amount (ROOT)").fill("5");
+    await second.getByRole("button", { name: "Review" }).click();
+    await expect(second.getByRole("status")).toContainText("may have received the transfer");
+    await second.getByRole("button", { name: "Sign and send" }).click();
+    await expect.poll(() => submittedHex().length).toBe(2);
+    await expect(second.getByRole("button", { name: "Sign and send" })).toBeEnabled();
+
+    // The first tab's answer is about its own attempt only: both tabs keep the transfer open.
+    releaseFirst();
+    await expect(page.getByRole("status")).toContainText("may have received the transfer");
+    await expect(page.getByLabel("Amount (ROOT)")).toBeDisabled();
+    const openRecords = () => second.evaluate(() => Object.keys(localStorage).filter((key) => key !== "iceroot.devnet.pin"));
+    expect(await openRecords()).toHaveLength(1);
+
+    // Sending again settles it, with the same signed bytes every time.
+    await page.getByRole("button", { name: "Sign and send" }).click();
+    await expect(page.getByRole("status")).toContainText("Sent:");
+    expect(await openRecords()).toHaveLength(0);
+    expect(new Set(submittedHex()).size).toBe(1);
+  });
+}
 
 test("without Web Locks, an already-open tab still sees another tab's open transfer and settles it", async ({ context, page }) => {
   await context.addInitScript(() => {
