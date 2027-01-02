@@ -28,7 +28,9 @@ const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 const LINK = /!?\[(?:[^\]\\]|\\.)*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
 // What a reader copies into a wallet decides what its users confirm, so these samples are the example's files word for word.
 const FROM_EXAMPLE = {
-  "docs/quickstart/vite-react.md": ["examples/vite-react-wallet/src/Send.tsx", "examples/vite-react-wallet/src/SignIn.tsx"],
+  "docs/quickstart/vite-react.md": ["chain.ts", "main.tsx", "App.tsx", "Overview.tsx", "Send.tsx", "SignIn.tsx"].map(
+    (name) => `examples/vite-react-wallet/src/${name}`,
+  ),
 };
 const FORBIDDEN = [
   ["—", "em dash"],
