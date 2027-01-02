@@ -628,7 +628,12 @@ export type IdStreamRequest = IdRequest;
  * piece it handled (the cursor of {@link IdIndexerStream} has already counted the whole chunk).
  */
 export type IdStreamOutput =
-  /** An event: its id (`null` for an event outside the log, such as `hello`), its name, and its data in the node's JSON. */
+  /**
+   * An event: its id (`null` for `hello` and `reset`, which are outside the log), its name, and its
+   * data in the node's JSON. A `reset` says that events were missed: the index was built again, or
+   * the cursor is outside the range the indexer keeps. The stream goes on after the newest event, so
+   * read the blocks since the last event you handled with `eventsBlocks` or a search.
+   */
   | { readonly kind: "event"; readonly id: string | null; readonly name: string; readonly data: unknown; readonly cursor: IdStreamCursor }
   /** A keep-alive comment. */
   | { readonly kind: "keepalive"; readonly cursor: IdStreamCursor }
