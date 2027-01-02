@@ -135,6 +135,7 @@ test("the finality surface runs in the browser from the ID entry alone, and the 
       "POST /network/configuration",
       "POST /block/transaction",
       "POST /network/status",
+      "POST /finality/stall",
       "POST /network/status",
       "POST /block/transaction",
     ],

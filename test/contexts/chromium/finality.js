@@ -46,6 +46,7 @@ async function main() {
     "/network/configuration": ["network-configuration.answer.json"],
     "/block/transaction": ["block-transaction.pending.answer.json", "block-transaction.pending-final.answer.json"],
     "/network/status": ["network-status.enforced.answer.json", "network-status.enforced-two.answer.json"],
+    "/finality/stall": ["finality-stall.ok.answer.json"],
   };
   const seen = [];
   const transport = async (url, init) => {

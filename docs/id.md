@@ -331,6 +331,8 @@ The relay serves the figures behind these members on routes of their own (the in
 
 `relay.waitFinal(transaction, options)` waits until a transaction is final. It owns the sleeping around `IdFinalityWait`, a state machine that never sleeps, and it asks for what the machine names: the transaction in the pool, in its block, and the finalized height. Only the transaction's own view, read in its block, makes it final; the finalized height only says when to read it again. A block that was replaced is noticed when the finalized height reaches it or the tip falls below it, which is a delay and never a wrong answer.
 
+While it asks for the finalized height it also asks for `finalityStall`, at most once a minute: `progress.stall`, in `onProgress` and in the result, tells a network that makes no block final from one that is only slow. The wait does not wait for that answer, and a relay that does not give it ends nothing.
+
 <!-- sample: verified 0.1.0 -->
 ```ts
 import { profiles } from "@iceroot-network/sdk";

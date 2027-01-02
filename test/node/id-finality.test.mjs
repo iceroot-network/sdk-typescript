@@ -63,7 +63,7 @@ test("the same checks in the browser build run as a second module instance", asy
 
 /**
  * A transport that answers by path. A route is an object, or an array of them taken in turn (the
- * last one stays). `file` is a fixture, `text` a body.
+ * last one stays). `file` is a fixture, `text` a body, `until` a promise the answer waits for.
  */
 function transportOf(base, routes) {
   const sent = [];
@@ -73,6 +73,9 @@ function transportOf(base, routes) {
     const route = routes[path];
     assert.ok(route, `no route for ${path}`);
     const next = Array.isArray(route) ? (route.length > 1 ? route.shift() : route[0]) : route;
+    if (next.until !== undefined) {
+      await next.until;
+    }
     if (next.delayMs !== undefined) {
       await new Promise((resolve) => setTimeout(resolve, next.delayMs));
     }
@@ -228,6 +231,7 @@ test("a wait from a known block runs to final, sleeping between two requests and
   const { relay, sent } = await connect({
     "/block/transaction": [{ file: "block-transaction.pending.answer.json" }, { file: "block-transaction.pending-final.answer.json" }],
     "/network/status": [{ file: "network-status.enforced.answer.json" }, { file: "network-status.enforced-two.answer.json" }],
+    "/finality/stall": { file: "finality-stall.ok.answer.json" },
   });
   const { asked, sleep } = sleeps();
   const progress = [];
@@ -235,8 +239,8 @@ test("a wait from a known block runs to final, sleeping between two requests and
   assert.equal(result.final, true);
   assert.deepEqual(result.block, tip);
   assert.equal(result.progress.finalizedHeight, 2);
-  // Four requests, in the order the machine asked: the block, the status twice, the block again.
-  assert.deepEqual(sent.filter((request) => request.path !== "/network/list" && request.path !== "/network/configuration").map((request) => request.path), ["/block/transaction", "/network/status", "/network/status", "/block/transaction"]);
+  // Four requests, in the order the machine asked: the block, the status twice, the block again. The stall state goes beside the first status.
+  assert.deepEqual(sent.filter((request) => request.path !== "/network/list" && request.path !== "/network/configuration").map((request) => request.path), ["/block/transaction", "/network/status", "/finality/stall", "/network/status", "/block/transaction"]);
   // One sleep between two requests (the interval, 2 seconds by default), none after the last answer.
   assert.deepEqual(asked, [2000, 2000, 2000]);
   assert.deepEqual(progress.map(([, next]) => next), ["ask", "ask", "ask", "final"]);
@@ -612,6 +616,85 @@ test("the overall deadline and an abort bind a request in flight, and a late ans
   await assert.rejects(aborting.relay.waitFinal(GENESIS_TX, { block: genesis, signal: before.signal }), (error) => error.name === "AbortError");
 });
 
+test("the progress of a wait says that the network has stalled, asked for at most once a minute", async (t) => {
+  const { relay, sent } = await connect({
+    "/block/transaction": [{ file: "block-transaction.pending.answer.json" }, { file: "block-transaction.pending-final.answer.json" }],
+    "/network/status": [...Array(8).fill({ file: "network-status.enforced.answer.json" }), { file: "network-status.enforced-two.answer.json" }],
+    "/finality/stall": [{ file: "finality-stall.stalled.answer.json" }, { status: 503, file: "error-unavailable.answer.json" }, { file: "finality-stall.paused.answer.json" }, { file: "finality-stall.ok.answer.json" }],
+  });
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const levels = [];
+  const result = await relay.waitFinal(TX, {
+    block: tip,
+    intervalMs: 25_000,
+    sleep: async (ms) => {
+      await new Promise((resolve) => setImmediate(resolve));
+      t.mock.timers.tick(ms);
+    },
+    onProgress: (known) => levels.push(known.stall?.level ?? null),
+  });
+  assert.equal(result.final, true);
+  // The level of an answer is seen from the next step on. The second question fails and leaves the last level.
+  assert.deepEqual([...new Set(levels)], [null, "stalled", "paused"]);
+  assert.deepEqual(result.progress.stall, { enforced: true, level: "paused", roundsSinceProgress: 40, lastFinalizedAt: 1 });
+  // Nine questions for the finalized height, 25 seconds apart, and three for the stall state, 75 seconds apart.
+  assert.equal(requested(sent, "/network/status"), 9);
+  assert.equal(requested(sent, "/finality/stall"), 3);
+});
+
+test("a stall state that is refused, unreadable or of another chain ends no wait, and the state is not known then", async () => {
+  for (const route of [
+    { status: 501, file: "error-not-supported.answer.json" },
+    { status: 404, text: "<html><body>404 Not Found</body></html>", headers: { "content-type": "text/html" } },
+    { status: 429, file: "rate-limited.answer.json" },
+    { text: "{" },
+    { file: "finality-stall.other-genesis.answer.json" },
+  ]) {
+    const { relay, sent } = await connect({
+      "/block/transaction": [{ file: "block-transaction.pending.answer.json" }, { file: "block-transaction.pending-final.answer.json" }],
+      "/network/status": [{ file: "network-status.enforced.answer.json" }, { file: "network-status.enforced.answer.json" }, { file: "network-status.enforced-two.answer.json" }],
+      "/finality/stall": route,
+    });
+    const { asked, sleep } = sleeps();
+    const result = await relay.waitFinal(TX, { block: tip, sleep });
+    assert.equal(result.final, true, JSON.stringify(route));
+    assert.equal(result.progress.stall, null, JSON.stringify(route));
+    assert.deepEqual(asked, [2000, 2000, 2000, 2000], JSON.stringify(route));
+    assert.equal(requested(sent, "/finality/stall"), 1);
+  }
+});
+
+test("a stall state that is slow to come delays neither the steps, the deadline nor an abort of a wait", async () => {
+  let release;
+  const until = new Promise((resolve) => {
+    release = resolve;
+  });
+  const slow = (last) => ({
+    "/block/transaction": [{ file: "block-transaction.pending.answer.json" }, { file: "block-transaction.pending-final.answer.json" }],
+    "/network/status": [{ file: "network-status.enforced.answer.json" }, { file: last }],
+    "/finality/stall": { file: "finality-stall.stalled.answer.json", until },
+  });
+  const passing = await connect(slow("network-status.enforced-two.answer.json"));
+  const done = await passing.relay.waitFinal(TX, { block: tip, intervalMs: 0 });
+  assert.deepEqual([done.final, done.progress.stall], [true, null]);
+
+  const late = await connect(slow("network-status.enforced.answer.json"));
+  const timedOut = await late.relay.waitFinal(TX, { block: tip, intervalMs: 5, timeoutMs: 60 });
+  assert.deepEqual([timedOut.final, timedOut.reason, timedOut.progress.stall], [false, "timeout", null]);
+  // One question stays open however long the wait goes on.
+  assert.equal(requested(late.sent, "/finality/stall"), 1);
+
+  const aborting = await connect(slow("network-status.enforced.answer.json"));
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(new Error("stop now")), 30);
+  await assert.rejects(aborting.relay.waitFinal(TX, { block: tip, intervalMs: 5, signal: controller.signal }), (error) => error.message === "stop now");
+
+  // The answer that comes after the end changes no result.
+  release();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual([done.progress.stall, timedOut.progress.stall], [null, null]);
+});
+
 test("the wait's state machine is exported for hosts with a transport of their own", async () => {
   const wait = id.IdFinalityWait.inBlock(GENESIS_TX, genesis);
   const session = new id.IdSession(profile(), "iceroot-devnet");
@@ -643,7 +726,7 @@ test("a wait negotiates on the same step and checks the sealed row's own finalit
   assert.deepEqual(result.block, finalBlock);
   assert.deepEqual(sent.slice(2).map(({ path, body }) => [path, JSON.parse(body).history_version]), [
     ["/block/transaction", undefined], ["/network/options", undefined], ["/block/transaction", 1],
-    ["/network/status", undefined], ["/block/transaction", 1],
+    ["/network/status", undefined], ["/finality/stall", undefined], ["/block/transaction", 1],
   ]);
 });
 
