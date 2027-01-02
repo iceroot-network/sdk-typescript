@@ -16,6 +16,7 @@ import type {
   VoteRules,
   VoteSnapshot,
 } from "../vote.js";
+import { jsonText } from "./json-text.js";
 
 /** Every mode, Diversity (the recommended default) first. */
 export const MODES: readonly Mode[] = Object.freeze(["diversity", "reliability", "maximum-rewards", "support-newcomers"]);
@@ -66,8 +67,11 @@ export type Wire = Record<string, unknown>;
 /** JSON text of `value`, `bigint`s as decimal strings, as the module reads it. */
 export function toWire(value: unknown): string {
   try {
-    return JSON.stringify(value, (_key, item: unknown) => (typeof item === "bigint" ? item.toString() : item));
+    return jsonText(value);
   } catch (error) {
+    if (error instanceof InvalidArgument) {
+      throw error;
+    }
     throw new InvalidArgument(`the value cannot be passed to the vote library: ${String(error)}`);
   }
 }
