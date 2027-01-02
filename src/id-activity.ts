@@ -676,7 +676,8 @@ function changesOf(operations: unknown): IdBalanceChange[] {
     }
     const a = record(amount, "an amount");
     const currency = record(a["currency"], "a currency");
-    const metadata = currency["metadata"] === undefined ? undefined : record(currency["metadata"], "a currency");
+    // Every currency names its asset, ROOT as well: one without an id is not taken for ROOT.
+    const metadata = record(currency["metadata"], "a currency");
     const extra = o["metadata"] === undefined || o["metadata"] === null ? undefined : record(o["metadata"], "an operation");
     const value = text(a["value"], "an amount");
     const debit = value.startsWith("-");
@@ -684,7 +685,7 @@ function changesOf(operations: unknown): IdBalanceChange[] {
     const change: IdBalanceChange = {
       type: text(o["type"], "an operation"),
       address: text(record(o["account"], "an account")["address"], "an account"),
-      asset: metadata === undefined ? ROOT_ASSET_ID : text(metadata["asset_id"], "a currency"),
+      asset: text(metadata["asset_id"], "a currency"),
       symbol: text(currency["symbol"], "a currency"),
       decimals: whole(currency["decimals"], "a currency"),
       amount: debit ? -size : size,
