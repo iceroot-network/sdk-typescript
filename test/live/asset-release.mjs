@@ -2,7 +2,7 @@
 // release on (docs/devnet.md, "The asset release"). It builds, signs and submits each type with the
 // built package, waits for each to be taken, reads the history back with `readActivity`, and checks
 // the refusals that need a chain. It needs the fixture accounts 0, 1 and 2 of the development
-// genesis (the fixture phrase), and about twelve minutes on a fresh devnet: the refund of a hash
+// genesis (the fixture phrase), and about twenty minutes on a fresh devnet: the refund of a hash
 // lock waits for finality, and a time lock for the round to end.
 //
 //   ICEROOT_LIVE_RELAY=http://127.0.0.1:4003/api ICEROOT_LIVE_GENESIS_HASH=<hash> \
@@ -96,7 +96,8 @@ const slotNow = () => Math.floor((Date.now() / 1000 - cfg.epoch_unix) / 8);
 async function builderFor(address, options = {}) {
   const details = await relay.request("accountDetails", { address });
   const fees = id.FeeSchedule.fromNextBlockFees(await relay.request("networkFees", {}));
-  return id.IdBuilder.create(chain, fees, address, BigInt(details.nonce) + 1n, options).withRelayMilestone(relay.session);
+  // After the last transaction of the account that this node holds, also one that still waits for a block.
+  return id.IdBuilder.create(chain, fees, address, BigInt(details.mempool_nonce) + 1n, options).withRelayMilestone(relay.session);
 }
 
 /** Signs, submits and waits until the account's confirmed nonce has taken the transaction. */
@@ -105,28 +106,46 @@ async function send(label, draft, signers, address) {
   const preview = draft.preview(HRP, Array.isArray(signers) ? signers[0][1] : signers);
   const transaction = draft.sign(signers);
   let answer;
+  let unclear; // set while nobody has said whether the node holds the transaction
   try {
     answer = await relay.request("submit", { transactions: [transaction.hex] });
   } catch (error) {
     const clear =
       error?.code === "RateLimited" ||
       (error?.code === "Node" && typeof error.details?.status === "number" && error.details.status >= 400 && error.details.status < 500);
-    note(false, label, clear ? `${error.code}: ${error.message}` : `outcome unknown (the node may have received ${transaction.id.slice(0, 12)}): ${error?.message ?? error}`);
-    return undefined;
+    if (clear) {
+      note(false, label, `${error.code}: ${error.message}`);
+      return undefined;
+    }
+    unclear = `${error?.message ?? error}`;
   }
-  const verdict = submitVerdict(answer, transaction.id);
-  if (verdict.kind !== "sent") {
-    note(false, label, verdict.kind === "unknown" ? `outcome unknown: ${verdict.detail}` : verdict.detail);
-    return undefined;
+  if (answer !== undefined) {
+    const verdict = submitVerdict(answer, transaction.id);
+    if (verdict.kind === "refused") {
+      note(false, label, verdict.detail);
+      return undefined;
+    }
+    if (verdict.kind === "unknown") unclear = verdict.detail;
   }
+  // An unclear answer is waited for too, and a read that fails now says nothing about the transaction.
+  let unread;
   for (let i = 0; i < 120; i++) {
     await sleep(1000);
-    if (BigInt((await relay.request("accountDetails", { address })).nonce) > before) {
+    let nonce;
+    try {
+      nonce = BigInt((await relay.request("accountDetails", { address })).nonce);
+      unread = undefined;
+    } catch (error) {
+      unread = `${error?.message ?? error}`;
+      continue;
+    }
+    if (nonce > before) {
       note(true, label, `${preview.detail?.kind ?? preview.kind} ${transaction.id.slice(0, 12)}`);
       return transaction;
     }
   }
-  note(false, label, "not taken in 120 seconds");
+  const why = unclear ?? unread;
+  note(false, label, why === undefined ? `${transaction.id} not taken in 120 seconds` : `outcome unknown (the node may have taken ${transaction.id}): ${why}`);
   return undefined;
 }
 
